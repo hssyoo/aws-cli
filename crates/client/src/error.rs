@@ -88,7 +88,7 @@ impl std::fmt::Display for ServiceError {
     /// `ClientError.MSG_TEMPLATE`, with `_get_retry_info`'s note when the
     /// attempts ran out.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let text = cli_core::botocore_error::client_error(
+        let text = botocore_runtime::exceptions::client_error(
             &self.field_text("Code"),
             self.operation.as_bytes(),
             self.max_attempts_reached
@@ -234,8 +234,8 @@ impl std::fmt::Display for CallError {
         match self {
             Self::Validation(report) => f.write_str(&report.message()),
             Self::Endpoint(text) | Self::Credentials(text) => f.write_str(text),
-            Self::NoRegion => f.write_str(cli_core::botocore_error::NO_REGION),
-            Self::NoCredentials => f.write_str(cli_core::botocore_error::NO_CREDENTIALS),
+            Self::NoRegion => f.write_str(botocore_runtime::exceptions::NO_REGION),
+            Self::NoCredentials => f.write_str(botocore_runtime::exceptions::NO_CREDENTIALS),
             Self::Serialize(error) => error.fmt(f),
             Self::Hook(error) => error.fmt(f),
             Self::Transport {
@@ -262,7 +262,7 @@ fn transport_text(
     error: &TransportError,
     url: &str,
 ) -> std::fmt::Result {
-    use cli_core::botocore_error as text;
+    use botocore_runtime::exceptions as text;
     match error {
         TransportError::Connect => f.write_str(&text::endpoint_connection(url)),
         TransportError::ConnectTimeout => f.write_str(&text::connect_timeout(url)),

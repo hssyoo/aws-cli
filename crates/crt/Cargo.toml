@@ -13,6 +13,7 @@ loopback = ["crt-sys/testing"]
 
 [dependencies]
 crt-sys = { path = "../crt-sys" }
+botocore-runtime = { path = "../botocore-runtime" }
 cli-core = { path = "../cli-core" }
 numa = { path = "../numa" }
 sigv4 = { path = "../sigv4" }
