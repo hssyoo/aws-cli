@@ -20,7 +20,7 @@ pub mod token;
 pub mod tool;
 pub mod unpack;
 #[doc(inline)]
-pub use argument::{Action, Argument, CliType, DefaultValue, Nargs};
+pub use argument::{Action, Argument, CliType, DefaultValue, Nargs, OsBytes};
 #[doc(inline)]
 pub use chain::{Options, ParseResult, complete, parse, parse_os};
 #[doc(inline)]
