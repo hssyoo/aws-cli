@@ -70,17 +70,22 @@ fn the_committed_list_covers_what_redirects_or_silences_an_oracle() {
         "tests/diff/capture.py",
         "crates/a/Cargo.toml",
         "xtask/src/guard.rs",
+        "crates/model-tools/tests/verdicts/verdicts.tsv",
+        "crates/model-tools/tests/projection/digests.tsv",
+        "crates/model-tools/tests/verdicts.rs",
+        "crates/model-tools/tests/projection.rs",
     ] {
         assert!(
             list.iter().any(|pattern| diff::matches(pattern, path)),
             "{path}"
         );
     }
-    assert!(
-        !list
-            .iter()
-            .any(|pattern| diff::matches(pattern, "crates/a/src/lib.rs"))
-    );
+    for open in ["crates/a/src/lib.rs", "crates/model-tools/src/verdicts.rs"] {
+        assert!(
+            !list.iter().any(|pattern| diff::matches(pattern, open)),
+            "{open}"
+        );
+    }
 }
 
 #[test]
