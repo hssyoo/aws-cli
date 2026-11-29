@@ -78,7 +78,10 @@ pub fn copy_runtime_options(
         .map(str::to_owned);
     options.proxy_bypass_netloc = proxies.bypass(netloc).then(|| netloc.to_owned());
     options.region = region.to_owned();
-    options.signing_region = endpoint.signing_region;
+    // The rules' signing region, else the region a FIPS pseudo-region
+    // names, which botocore's client signs with.
+    options.signing_region =
+        (endpoint.signing_region).or_else(|| crate::endpoint::fips_pseudo_region(region));
     options.endpoint_url = endpoint_url;
     options.credentials = credentials;
     embedded_ca(context, &mut options);
