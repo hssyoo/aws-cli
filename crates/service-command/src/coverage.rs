@@ -251,7 +251,8 @@ pub static CLI: &[Row] = &[
         table: TableEdit::None,
         // Its input decoder acts on a supplied blob member
         // (base64_decode_input_blobs, binaryformat.py:38), which unpacks as
-        // Deferred; its output parser is the client's identity blob hook
+        // Deferred, or on a blob inside a structured value, which the
+        // unpacker defers (UnsupportedValue); its output parser is the client's identity blob hook
         // (invoke::cli_parse_hooks); an unknown cli_binary_format is a
         // ClientSetting refusal.
         basis: Basis::Inert {
