@@ -546,7 +546,9 @@ fn quoted(text: &str) -> Vec<&str> {
 /// The entries of the dict `name` assigns at the top level of `source`: each
 /// logical name with every text its entry quotes (environment variables,
 /// config keys, defaults). A top-level line that opens no entry fails.
-fn session_variables<'s>(source: &'s str, name: &str) -> Vec<(&'s str, Vec<&'s str>)> {
+type Entries<'s> = Vec<(&'s str, Vec<&'s str>)>;
+
+fn session_variables<'s>(source: &'s str, name: &str) -> Result<Entries<'s>, String> {
     let body = source
         .split_once(&format!("\n{name} = {{\n"))
         .and_then(|(_, rest)| rest.split_once("\n}\n"))
@@ -565,23 +567,21 @@ fn session_variables<'s>(source: &'s str, name: &str) -> Vec<(&'s str, Vec<&'s s
                 let key = top
                     .strip_prefix('\'')
                     .and_then(|rest| rest.split_once("': "));
-                let (key, rest) = key.unwrap_or_else(|| panic!("unread entry {line:?}"));
+                let (key, rest) = key.ok_or(format!("unread entry {line:?}"))?;
                 entries.push((key, quoted(rest)));
             }
             None => {
-                let last = entries.last_mut();
-                last.unwrap_or_else(|| panic!("{line:?}"))
-                    .1
-                    .extend(quoted(line));
+                let last = entries.last_mut().ok_or(format!("unread line {line:?}"))?;
+                last.1.extend(quoted(line));
             }
         }
     }
-    entries
+    Ok(entries)
 }
 
 /// The CLI's own chains (`CLIDriver._update_config_chain`): each logical
 /// name with the variables and keys its chain method names.
-fn cli_chains(source: &str) -> Vec<(&str, Vec<&str>)> {
+fn cli_chains(source: &str) -> Result<Entries<'_>, String> {
     let body = source
         .split_once("    def _update_config_chain(self):\n")
         .and_then(|(_, rest)| rest.split_once("\n    def "))
@@ -598,13 +598,13 @@ fn cli_chains(source: &str) -> Vec<(&str, Vec<&str>)> {
         let definition = source
             .split_once(&format!("    def {method}(self):\n"))
             .and_then(|(_, rest)| rest.split("\n    def ").next())
-            .unwrap_or_else(|| panic!("no chain method {method:?} for {logical}"));
+            .ok_or(format!("no chain method {method:?} for {logical}"))?;
         let names = (definition.split("name='").skip(1))
             .filter_map(|rest| rest.split_once('\'').map(|(name, _)| name))
             .collect();
         chains.push((logical, names));
     }
-    chains
+    Ok(chains)
 }
 
 /// The session variables that need no row, each with why.
@@ -666,9 +666,9 @@ fn every_session_variable_has_a_row_or_is_listed() -> Result<(), Box<dyn std::er
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../aws-cli/awscli");
     let botocore = std::fs::read_to_string(root.join("botocore/configprovider.py"))?;
     let cli = std::fs::read_to_string(root.join("clidriver.py"))?;
-    let session = session_variables(&botocore, "BOTOCORE_DEFAUT_SESSION_VARIABLES");
-    let s3 = session_variables(&botocore, "DEFAULT_S3_CONFIG_VARS");
-    let chains = cli_chains(&cli);
+    let session = session_variables(&botocore, "BOTOCORE_DEFAUT_SESSION_VARIABLES")?;
+    let s3 = session_variables(&botocore, "DEFAULT_S3_CONFIG_VARS")?;
+    let chains = cli_chains(&cli)?;
     assert!(session.len() >= 30 && s3.len() >= 6 && chains.len() >= 7);
     let s3 = s3.into_iter().map(|(logical, names)| {
         let names = names
@@ -706,11 +706,14 @@ fn the_settings_check_fails_closed() {
     assert!(uncovered(region, &rows, &[("region", "x")]).is_err());
     assert!(uncovered(new.clone(), &rows, &[("brand_new", "x"), ("gone", "x")]).is_err());
     let source = "\nT = {\n    'a': ('a', 'AWS_A',\n        None),\n    # note\n}\n";
-    assert_eq!(session_variables(source, "T"), [("a", vec!["a", "AWS_A"])]);
-    assert!(session_variables(source, "U").is_empty());
+    assert_eq!(
+        session_variables(source, "T"),
+        Ok(vec![("a", vec!["a", "AWS_A"])])
+    );
+    assert_eq!(session_variables(source, "U"), Ok(Vec::new()));
     let unread = "\nT = {\n    \"a\": ('a', 'AWS_A'),\n}\n";
-    assert!(std::panic::catch_unwind(|| session_variables(unread, "T")).is_err());
+    assert!(session_variables(unread, "T").is_err());
     let cli = "    def _update_config_chain(self):\n        x.set_config_provider(\n            \
                'output', self._construct_missing()\n        )\n\n    def other(self):\n";
-    assert!(std::panic::catch_unwind(|| cli_chains(cli)).is_err());
+    assert!(cli_chains(cli).is_err());
 }

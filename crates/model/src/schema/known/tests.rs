@@ -44,7 +44,6 @@ fn known_ids_are_unique_shape_ids_and_round_trip() -> Result<()> {
             (text, known.storage, index)
         );
     }
-    assert_eq!(TraitId::all().len(), KNOWN.len());
     assert_eq!(traits::JSON_NAME.as_str(), "smithy.api#jsonName");
     assert_eq!(traits::RESULT_WRAPPER.as_str(), "c2j#resultWrapper");
     assert_eq!(traits::DOCUMENTATION.storage(), Storage::Ignored);
@@ -81,6 +80,7 @@ fn every_slot_id_has_one_home() {
 /// says why.
 #[test]
 fn every_declaration_is_whole() {
+    assert_eq!(TraitId::all().len(), KNOWN.len());
     for known in KNOWN {
         if known.flag.is_some() {
             assert_eq!(known.c2j.len(), 1, "{}", known.id);

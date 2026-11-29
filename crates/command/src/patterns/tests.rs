@@ -285,7 +285,7 @@ const NEVER_EMITTED: [(&str, &str); 5] = [
 /// The keys of `PLUGIN_REGISTRY` in `source`, each a line `    '<pattern>': [`
 /// at the dict's top level; any other top-level line but a closing one
 /// fails, so a key the scan cannot read is never skipped.
-fn registry_patterns(source: &str) -> Vec<String> {
+fn registry_patterns(source: &str) -> Result<Vec<String>, String> {
     let body = source
         .split_once("\nPLUGIN_REGISTRY = {\n")
         .and_then(|(_, rest)| rest.split_once("\n}\n"))
@@ -306,11 +306,11 @@ fn registry_patterns(source: &str) -> Vec<String> {
             .and_then(|rest| rest.strip_suffix("': ["))
             .filter(|key| !key.contains(['\'', '"']));
         patterns.push(
-            key.unwrap_or_else(|| panic!("unread registry line {line:?}"))
+            key.ok_or(format!("unread registry line {line:?}"))?
                 .to_owned(),
         );
     }
-    patterns
+    Ok(patterns)
 }
 
 /// A subject whose names are the pattern's parts, so that each event the
@@ -361,10 +361,10 @@ fn leak(text: String) -> &'static str {
 /// an event upstream adds or renames then fails here, where it would
 /// otherwise stop matching and its handlers silently not run natively.
 #[test]
-fn every_registry_pattern_is_emitted_or_listed() -> Result<(), std::io::Error> {
+fn every_registry_pattern_is_emitted_or_listed() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../aws-cli/awscli/handlers_registry.py");
-    let patterns = registry_patterns(&std::fs::read_to_string(path)?);
+    let patterns = registry_patterns(&std::fs::read_to_string(path)?)?;
     assert!(patterns.len() >= 200, "{} patterns read", patterns.len());
     let mut listed_used = BTreeSet::new();
     for pattern in &patterns {
@@ -408,11 +408,13 @@ fn the_registry_check_fails_closed() {
         assert!(emits_a_match(pattern), "{pattern}");
     }
     let source = "x\nPLUGIN_REGISTRY = {\n    'a.b': [\n        ('m', 'f')\n    ],\n}\n";
-    assert_eq!(registry_patterns(source), ["a.b"]);
-    assert!(registry_patterns("no registry").is_empty());
+    assert_eq!(registry_patterns(source), Ok(vec!["a.b".to_owned()]));
+    assert_eq!(registry_patterns("no registry"), Ok(Vec::new()));
     for unread in ["    \"a.b\": [", "    'a' 'b': [", "    PATTERN: ["] {
         let source = format!("PLUGIN_REGISTRY = {{\n{unread}\n}}\n");
-        let caught = std::panic::catch_unwind(|| registry_patterns(&format!("\n{source}")));
-        assert!(caught.is_err(), "{unread}");
+        assert!(
+            registry_patterns(&format!("\n{source}")).is_err(),
+            "{unread}"
+        );
     }
 }
