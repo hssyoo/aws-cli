@@ -1,6 +1,6 @@
 use super::*;
 use crate::tests::{TestResult, Time, env, files, no_container};
-use crate::{Profile, RoleFetcher, default_resolver};
+use crate::{Profile, RoleFetcher};
 use http_wire::{Headers, HttpRequest, HttpResponse, Timeouts};
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -382,7 +382,8 @@ fn the_chain_asks_the_container_after_the_profiles_and_before_the_instance() -> 
             }
         });
         let (variables, parsed) = (env(variables), files(config, ""));
-        let resolver = default_resolver(&variables, &parsed, ambient, fetcher.into(), counted);
+        let resolver =
+            crate::tests::assemble(&variables, &parsed, ambient, fetcher.into(), counted);
         let found = resolver.load_credentials()?.ok_or("no credentials")?;
         assert_eq!((found.method(), script.seen().len()), (method, requests));
         assert_eq!(instance.load(Ordering::SeqCst), 0);
@@ -390,7 +391,7 @@ fn the_chain_asks_the_container_after_the_profiles_and_before_the_instance() -> 
     let empty = env(&[]);
     let parsed = files("", "");
     let no_role = RoleFetcher::new(|| Ok(None));
-    let resolver = default_resolver(&empty, &parsed, ambient, no_container(), no_role);
+    let resolver = crate::tests::assemble(&empty, &parsed, ambient, no_container(), no_role);
     let methods: Vec<_> = resolver.methods().collect();
     assert_eq!(methods[methods.len() - 2..], ["container-role", "iam-role"]);
     Ok(())

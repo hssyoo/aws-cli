@@ -26,6 +26,18 @@ pub(crate) fn sent(request: &http_wire::HttpRequest) -> crate::imds::Request {
     }
 }
 
+/// The default chain's providers over stand-in fetchers, which a test of
+/// the chain alone gives.
+pub(crate) fn assemble<'a>(
+    env: &'a SnapshotEnv,
+    files: &'a ParsedFiles,
+    profile: Profile<'a>,
+    container: ContainerFetch<'a>,
+    instance: RoleFetcher,
+) -> Resolver<'a> {
+    providers(env, files, profile, container, instance, Runner::system())
+}
+
 pub(crate) type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// A clock that a test moves, in whole seconds since the epoch.
@@ -115,8 +127,7 @@ fn resolve(
     files: &ParsedFiles,
     profile: Profile<'_>,
 ) -> Result<Option<Credentials>, LoadError> {
-    let loaded =
-        default_resolver(env, files, profile, no_container(), no_role()).load_credentials()?;
+    let loaded = assemble(env, files, profile, no_container(), no_role()).load_credentials()?;
     Ok(loaded.and_then(|loaded| loaded.outside_advisory()))
 }
 
@@ -139,7 +150,7 @@ fn the_chain_asks_the_environment_then_the_credentials_file_then_the_config_file
     ]);
     let ambient = Profile::Ambient("default");
     assert_eq!(
-        default_resolver(&full, &parsed, ambient, no_container(), no_role())
+        assemble(&full, &parsed, ambient, no_container(), no_role())
             .methods()
             .collect::<Vec<_>>(),
         [

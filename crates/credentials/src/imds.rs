@@ -32,6 +32,12 @@ pub use settings::{InstanceMetadataSettings, Timeout};
 pub(crate) use settings::{PROFILE_KEYS, VARIABLES, masked};
 
 const METHOD: &str = "iam-role";
+
+/// botocore's `session.user_agent(truncate=True)`, which its fetcher sends
+/// (`create_credential_resolver`).
+pub(crate) fn user_agent() -> String {
+    format!("aws-cli/{}", cli_core::AWS_CLI_VERSION)
+}
 const DISABLED: &str = "AWS_EC2_METADATA_DISABLED";
 
 /// What the service returned for the instance's role: botocore's metadata

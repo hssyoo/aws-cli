@@ -51,14 +51,18 @@ pub struct MetadataConnector(Arc<Shared>);
 struct Shared {
     trust: Trust,
     proxies: SnapshotEnv,
-    logger: Arc<Logger>,
+    /// Whether `--debug` is on. The logger is made when something is sent,
+    /// as the runtime is: making one installs the CRT's, which a command
+    /// handed to Python must find as the router left it.
+    debug: bool,
+    logger: OnceLock<Arc<Logger>>,
     runtime: OnceLock<Result<(crate::HttpRuntime, Client), TransportError>>,
 }
 
 impl MetadataConnector {
     /// Sessions that verify TLS with `trust`, read their proxies from
-    /// `env`, and record to `logger`.
-    pub fn new(trust: Trust, env: &impl EnvMap, logger: Arc<Logger>) -> Self {
+    /// `env`, and record under `--debug` (`debug`).
+    pub fn new(trust: Trust, env: &impl EnvMap, debug: bool) -> Self {
         let proxies = SnapshotEnv::from_pairs(
             PROXY_VARIABLES
                 .iter()
@@ -67,7 +71,8 @@ impl MetadataConnector {
         Self(Arc::new(Shared {
             trust,
             proxies,
-            logger,
+            debug,
+            logger: OnceLock::new(),
             runtime: OnceLock::new(),
         }))
     }
@@ -89,6 +94,9 @@ impl http_wire::Connector for MetadataConnector {
 }
 
 impl Shared {
+    fn logger(&self) -> &Arc<Logger> {
+        self.logger.get_or_init(|| Logger::new(self.debug))
+    }
     /// The runtime's client, the runtime built on the first call.
     fn client(&self) -> Result<&Client, TransportError> {
         let built = self.runtime.get_or_init(|| {
@@ -98,10 +106,10 @@ impl Shared {
                 event_loop_count: 1,
                 ..crate::RuntimeOptions::default()
             };
-            let runtime = crate::HttpRuntime::new_with_logger(options, Arc::clone(&self.logger))
+            let runtime = crate::HttpRuntime::new_with_logger(options, Arc::clone(self.logger()))
                 .map_err(|failure| TransportError::Client {
-                    reason: failure.to_string(),
-                })?;
+                reason: failure.to_string(),
+            })?;
             let client = runtime.http_client();
             Ok((runtime, client))
         });
@@ -138,7 +146,7 @@ impl Transport for Session {
             Forward::Unsupported => {
                 if !self.told.swap(true, Ordering::Relaxed) {
                     self.shared
-                        .logger
+                        .logger()
                         .record("awscli.native.credentials", PROXY_UNSUPPORTED);
                 }
                 return Err(TransportError::NoRoute);

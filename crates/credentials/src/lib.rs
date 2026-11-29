@@ -25,6 +25,7 @@ mod imds;
 mod process;
 mod profile;
 mod refresh;
+mod services;
 
 #[doc(inline)]
 pub use container::{
@@ -43,6 +44,8 @@ pub use process::{ProcessOutput, ProcessProvider, Runner};
 pub use profile::{ConfigProvider, SharedCredentialsProvider};
 #[doc(inline)]
 pub use refresh::{Clock, RefreshError, Refreshable};
+#[doc(inline)]
+pub use services::{CredentialCache, Prompter, ServiceCall, Services};
 
 use awscli_config::ParsedFiles;
 use cli_core::{EnvMap, SnapshotEnv};
@@ -408,11 +411,21 @@ pub trait Provider: fmt::Debug {
 #[derive(Debug)]
 pub struct Resolver<'a> {
     providers: Vec<Box<dyn Provider + 'a>>,
+    clock: Option<Clock>,
 }
 
 impl<'a> Resolver<'a> {
     pub fn new(providers: Vec<Box<dyn Provider + 'a>>) -> Self {
-        Self { providers }
+        Self {
+            providers,
+            clock: None,
+        }
+    }
+    /// Credentials it finds read the time from `clock`.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = Some(clock);
+        self
     }
     /// The providers' methods, in the order the chain asks them.
     pub fn methods(&self) -> impl Iterator<Item = &'static str> {
@@ -430,7 +443,10 @@ impl<'a> Resolver<'a> {
     pub fn load_credentials(&self) -> Result<Option<Loaded>, LoadError> {
         for provider in &self.providers {
             if let Some(credentials) = provider.load()? {
-                return Ok(Some(credentials));
+                return Ok(Some(match &self.clock {
+                    Some(clock) => credentials.with_clock(clock.clone()),
+                    None => credentials,
+                }));
             }
         }
         Ok(None)
@@ -488,23 +504,58 @@ pub fn reads_expiry(expiry: &str) -> bool {
 }
 
 /// The chain botocore's `create_credential_resolver` builds, limited to
-/// the providers this crate has.
+/// the providers this crate has ([`chain::PROVIDERS`]), with what
+/// `services` gives them.
 ///
 /// botocore's full order is env, assume-role, web identity, SSO, shared
 /// credentials file, login, process, config file, EC2 credentials file, boto
 /// config, container, instance metadata (`create_credential_resolver`,
 /// `ProfileProviderBuilder.providers`).
 ///
-/// A profile's `credential_process` runs through [`Runner::system`], the
-/// container's endpoint is asked through `container`, which a
-/// [`ContainerFetcher`] is, and the instance metadata service through
-/// `instance_metadata`, which a [`Fetcher`] is.
+/// A profile's `credential_process` runs through `services.runner`, and the
+/// container's endpoint and the instance metadata service are asked, when
+/// the walk reaches them, through sessions `services.metadata` opens: the
+/// container's without proxies (`ContainerMetadataFetcher`), the
+/// instance's with the environment's proxies for its URL (`IMDSFetcher`).
+///
+/// # Errors
+/// Instance metadata settings botocore refuses as it builds its fetcher,
+/// before any provider is asked.
 pub fn default_resolver<'a, E>(
+    env: &'a E,
+    files: &'a ParsedFiles,
+    profile: Profile<'a>,
+    services: &Services,
+) -> Result<Resolver<'a>, LoadError>
+where
+    E: EnvMap + Clone + Send + Sync + 'static,
+{
+    let (Profile::Explicit(name) | Profile::Ambient(name)) = profile;
+    let settings = InstanceMetadataSettings::resolve(env, files, name)?;
+    let instance = services.metadata.session(&settings.base_url, true);
+    let instance = Fetcher::new(settings, Some(imds::user_agent()), instance)
+        .with_clock(services.clock.clone());
+    let container = ContainerFetcher::new(services.metadata.session("", false));
+    let providers = providers(
+        env,
+        files,
+        profile,
+        container.into(),
+        instance.into(),
+        services.runner.clone(),
+    );
+    Ok(providers.with_clock(services.clock.clone()))
+}
+
+/// The native providers in botocore's order, asking the metadata services
+/// through `container` and `instance_metadata`.
+fn providers<'a, E>(
     env: &'a E,
     files: &'a ParsedFiles,
     profile: Profile<'a>,
     container: ContainerFetch<'a>,
     instance_metadata: RoleFetcher,
+    runner: Runner,
 ) -> Resolver<'a>
 where
     E: EnvMap + Clone + Send + Sync + 'static,
@@ -518,7 +569,9 @@ where
         }
     };
     providers.push(Box::new(SharedCredentialsProvider::new(files, name)));
-    providers.push(Box::new(ProcessProvider::new(files, name)));
+    providers.push(Box::new(ProcessProvider::new_with_runner(
+        files, name, runner,
+    )));
     providers.push(Box::new(ConfigProvider::new(files, name)));
     providers.push(Box::new(ContainerProvider::new(env, container)));
     providers.push(Box::new(InstanceMetadataProvider::new(

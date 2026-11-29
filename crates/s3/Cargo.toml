@@ -16,7 +16,6 @@ numa = { path = "../numa" }
 crt = { path = "../crt" }
 endpoint-rules = { path = "../endpoint-rules" }
 credentials = { path = "../credentials" }
-http-wire = { path = "../http-wire" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }
 model = { path = "../model" }
@@ -27,6 +26,7 @@ awscli-argparse = { path = "../awscli-argparse" }
 arbitrary = { workspace = true, optional = true }
 
 [dev-dependencies]
+http-wire = { path = "../http-wire" }
 arbitrary.workspace = true
 pyload = { path = "../pyload", features = ["testing"] }
 

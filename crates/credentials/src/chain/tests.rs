@@ -1,6 +1,5 @@
 use super::*;
-use crate::{ContainerFetch, Profile, RoleFetcher, default_resolver};
-use awscli_config::ParsedFiles;
+use crate::{Profile, Services, default_resolver};
 use cli_core::SnapshotEnv;
 use cli_core::command::CredentialSource;
 use std::collections::BTreeSet;
@@ -18,22 +17,17 @@ fn native_methods() -> Vec<&'static str> {
 #[test]
 fn the_default_chain_is_the_tables_native_providers_in_order() {
     let env = SnapshotEnv::default();
-    let files = ParsedFiles::default();
+    let files = crate::tests::files("", "");
+    let services = Services::offline();
     let walked = |profile| {
-        default_resolver(
-            &env,
-            &files,
-            profile,
-            ContainerFetch::new(|_| Ok(None)),
-            RoleFetcher::new(|| Ok(None)),
-        )
-        .methods()
-        .collect::<Vec<_>>()
+        default_resolver(&env, &files, profile, &services)
+            .map(|resolver| resolver.methods().collect::<Vec<_>>())
+            .map_err(|error| error.to_string())
     };
-    assert_eq!(walked(Profile::Ambient("default")), native_methods());
+    assert_eq!(walked(Profile::Ambient("default")), Ok(native_methods()));
     let mut explicit = native_methods();
     explicit.retain(|method| *method != "env");
-    assert_eq!(walked(Profile::Explicit("work")), explicit);
+    assert_eq!(walked(Profile::Explicit("work")), Ok(explicit));
 }
 
 /// Every method in the table is botocore's, once.

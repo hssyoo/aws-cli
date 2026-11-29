@@ -45,39 +45,24 @@
 //! # Container and instance metadata
 //!
 //! The chain's last two providers ask the container's endpoint and the
-//! instance metadata service with botocore's own fetchers
-//! ([`::credentials::ContainerFetcher`], [`::credentials::Fetcher`]), whose
-//! requests go out through the HTTP client of the runtime that will sign
-//! ([`crt::http::Client`]). So a walk that reaches either provider with
-//! something to ask stops there, and the service is asked once the runtime
-//! exists: the runtime hands itself to its delegate ([`Delegate::attach`])
-//! before it is returned to the command, so before any request. The
-//! container provider then answers or fails, and no provider follows the
-//! instance's, so the result is the single walk botocore makes as it
-//! creates the client, and an error the fetcher raises fails the client's
-//! creation as it does botocore's.
-//!
-//! The fetch waits for each answer. The first runs on the thread that
-//! builds the runtime, and a refresh runs it on the refresh thread; the
-//! CRT's threads, which deliver the answers, never wait for one. Each wait
-//! ends at the service's configured timeout: see [`crt::http`].
+//! instance metadata service through sessions of their own
+//! ([`crt::transport::metadata::MetadataConnector`]), on an HTTP-only
+//! runtime built when the first request is sent. So the walk is botocore's
+//! single walk as it creates the client, made before the client exists,
+//! and an error a fetcher raises fails the command before any request, as
+//! it fails botocore's client creation. A refresh asks through the same
+//! sessions, on the refresh thread; the CRT's threads, which deliver the
+//! answers, never wait for one. Each wait ends at the service's configured
+//! timeout: see [`crt::http`].
 use ::credentials::{
-    Clock, ContainerEndpoint, ContainerFetch, ContainerFetcher, Credentials, Fetcher,
-    InstanceMetadataSettings, LoadError, Loaded, Profile, RefreshError, Resolver, RoleFetcher,
-    default_resolver,
+    Credentials, InstanceMetadataSettings, LoadError, Loaded, Profile, RefreshError, Resolver,
+    Services, default_resolver,
 };
 use awscli_config::ParsedFiles;
 use cli_core::EnvMap;
-use cli_core::proxy::{Forward, ForwardProxy};
-use crt::credentials::{Delegate, Query, Source, Unavailable, View};
-use crt::http::{Client, Error as HttpError};
-use http_wire::{
-    Headers, HttpRequest, HttpResponse, Location, Timeouts, Transport, TransportError,
-};
-use std::cell::RefCell;
+use crt::credentials::{Delegate, Query, Source, View};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The credentials a chain found, as botocore's session holds the result of
 /// `get_credentials()` for a client: found once, then asked for by every
@@ -144,168 +129,66 @@ impl Delegate for Resolved {
     }
 }
 
-/// A command's signing credentials: its chain, walked once.
+/// A command's signing credentials: its chain, walked once, for real,
+/// before the client exists.
 ///
 /// Clones share the walk. A command reads why a request failed to sign
 /// from the runtime's own option ([`Source::failure`]).
 #[derive(Clone, Debug)]
-pub struct Chain(Arc<Walked>);
-
-#[derive(Debug)]
-struct Walked {
-    /// The service to ask, for a walk that reached the container provider
-    /// with an endpoint, or the instance provider with nothing found.
-    metadata: Option<Metadata>,
-    /// What the credentials are compared with, when not the system's clock.
-    clock: Option<Clock>,
-    /// What the chain found, or the error that stopped it, once every
-    /// provider the walk reached has answered.
-    found: OnceLock<Result<Resolved, LoadError>>,
-}
-
-/// The container's endpoint or the instance metadata service, as the chain
-/// asks it.
-#[derive(Debug)]
-struct Metadata {
-    /// The runtimes the requests go out through.
-    service: Arc<Service>,
-    /// botocore's fetcher, sending through `service`.
-    fetcher: Remote,
-}
-
-#[derive(Debug)]
-enum Remote {
-    Container(ContainerFetcher, ContainerEndpoint),
-    Instance(RoleFetcher),
-}
-
-impl Metadata {
-    /// The container's endpoint, asked directly: botocore's container
-    /// fetcher has a session of its own, without proxies
-    /// (`ContainerMetadataFetcher`).
-    fn container(endpoint: ContainerEndpoint) -> Self {
-        let service = Arc::new(Service {
-            forward: Forward::Direct,
-            clients: Mutex::default(),
-        });
-        let transport = Arc::clone(&service) as Arc<dyn Transport>;
-        Self {
-            service,
-            fetcher: Remote::Container(ContainerFetcher::new(transport), endpoint),
-        }
-    }
-}
-
-impl Remote {
-    fn load(&self) -> Result<Option<Loaded>, LoadError> {
-        match self {
-            Self::Container(fetcher, endpoint) => fetcher.load(endpoint.clone()).map(Some),
-            Self::Instance(fetcher) => fetcher.load(),
-        }
-    }
-}
+pub struct Chain(Resolved);
 
 impl Chain {
-    /// Walks botocore's chain for `profile`, as botocore does when it
-    /// creates the client (`Session.create_client`), up to the container or
-    /// instance metadata provider, which waits for the runtime.
+    /// Walks botocore's chain for `profile` with `services`, as botocore
+    /// does when it creates the client (`Session.create_client`).
     ///
     /// # Errors
-    /// A provider that is configured wrongly or that failed, which
-    /// botocore raises before any request, and settings of the instance
-    /// metadata service that botocore refuses as it builds its chain.
+    /// A provider that is configured wrongly or that failed, and settings
+    /// of the instance metadata service that botocore refuses as it builds
+    /// its chain, each of which botocore raises before any request.
     pub fn walk(
         env: &impl EnvMap,
         files: &ParsedFiles,
         profile: Profile<'_>,
+        services: &Services,
     ) -> Result<Self, LoadError> {
-        Self::walk_with_clock(env, files, profile, None)
-    }
-    /// [`Chain::walk`], comparing what is found with `clock`.
-    pub(crate) fn walk_with_clock(
-        env: &impl EnvMap,
-        files: &ParsedFiles,
-        profile: Profile<'_>,
-        clock: Option<Clock>,
-    ) -> Result<Self, LoadError> {
-        let proxies = cli_core::proxy::Environment::from_map(env);
-        let (Profile::Explicit(name) | Profile::Ambient(name)) = profile;
-        // botocore builds its fetcher, and refuses its settings, before any
-        // provider is asked (`create_credential_resolver`). The settings refuse
-        // variables that are not Unicode too, which the copy leaves out.
-        let settings = InstanceMetadataSettings::resolve(env, files, name)?;
         let env = ::credentials::environment(env);
-        // Stands for the service until a runtime can ask it, and notes
-        // that the walk came this far.
-        let reached = Arc::new(AtomicBool::new(false));
-        let noted = Arc::clone(&reached);
-        let probe = RoleFetcher::new(move || {
-            noted.store(true, Ordering::Relaxed);
-            Ok(None)
-        });
-        // Stands for the container's endpoint the same way, and keeps the
-        // endpoint the provider found. Only the instance's probe follows,
-        // which finds nothing.
-        let endpoint = RefCell::new(None);
-        let container = ContainerFetch::new(|found| {
-            endpoint.replace(Some(found));
-            Ok(None)
-        });
-        let found = default_resolver(&env, files, profile, container, probe).load_credentials()?;
-        let metadata = if let Some(endpoint) = endpoint.into_inner() {
-            Some(Metadata::container(endpoint))
-        } else {
-            (found.is_none() && reached.load(Ordering::Relaxed)).then(|| {
-                // botocore's fetcher takes the environment's proxies for its
-                // own URL (`IMDSFetcher.__init__`).
-                let forward = proxies.forward(&settings.base_url);
-                let service = Arc::new(Service {
-                    forward,
-                    clients: Mutex::default(),
-                });
-                let transport = Arc::clone(&service) as Arc<dyn Transport>;
-                let fetcher = Fetcher::new(settings, Some(user_agent()), transport);
-                Metadata {
-                    service,
-                    fetcher: Remote::Instance(fetcher.into()),
-                }
-            })
-        };
-        let walked = Walked {
-            found: match metadata {
-                Some(_) => OnceLock::new(),
-                None => OnceLock::from(Ok(resolved(found, clock.as_ref()))),
-            },
-            metadata,
-            clock,
-        };
-        Ok(Self(Arc::new(walked)))
+        let resolver = default_resolver(&env, files, profile, services)?;
+        Resolved::load(&resolver).map(Self)
     }
     /// The runtime option that signs with what the chain found.
     pub fn source(&self) -> Source {
         Source::Delegate(Arc::new(self.clone()))
     }
-    /// What the chain found: `None` for one that failed, and for one whose
-    /// service has not been asked yet.
-    fn found(&self) -> Option<&Resolved> {
-        self.0.found.get()?.as_ref().ok()
-    }
     /// The provider that found the credentials, botocore's `method`:
-    /// `None` for a chain that found none, and for one whose service has
-    /// not been asked yet.
+    /// `None` for a chain that found none.
     pub fn method(&self) -> Option<&'static str> {
-        self.found()?.method()
+        self.0.method()
     }
     /// Why the latest request that waited for a refresh failed to sign;
     /// see [`Resolved::refresh_error`].
     pub fn refresh_error(&self) -> Option<RefreshError> {
-        self.found()?.refresh_error()
+        self.0.refresh_error()
     }
-    /// The error the container or instance metadata provider raised when a
-    /// runtime asked it, which botocore raises as it creates the client.
-    pub fn load_error(&self) -> Option<&LoadError> {
-        self.0.found.get()?.as_ref().err()
-    }
+}
+
+/// The services a command's walk has: sessions to the metadata services
+/// that verify TLS with `trust`, the trust the command's client has, take
+/// their proxies from `env`, and record under `--debug` (`debug`).
+pub fn services(trust: crt::runtime::Trust, env: &impl EnvMap, debug: bool) -> Services {
+    let connector = crt::transport::metadata::MetadataConnector::new(trust, env, debug);
+    // This crate's tests build clients for commands whose environment
+    // names no service, and none of them may reach the instance's own
+    // address: there the service is one that cannot be reached.
+    #[cfg(test)]
+    let connector = tests::LoopbackOnly {
+        connector,
+        proxies: cli_core::SnapshotEnv::from_pairs(
+            cli_core::proxy::VARIABLES
+                .iter()
+                .filter_map(|name| Some((*name, env.var_os(name)?.to_owned()))),
+        ),
+    };
+    Services::new(Arc::new(connector))
 }
 
 /// What botocore raises for the instance metadata settings as the CLI's
@@ -315,199 +198,14 @@ pub fn settings_refusal(env: &impl EnvMap, files: &ParsedFiles, profile: &str) -
     InstanceMetadataSettings::refusal(env, files, profile).map(|error| error.to_string())
 }
 
-/// botocore's `session.user_agent(truncate=True)`, which its fetcher sends
-/// (`create_credential_resolver`).
-fn user_agent() -> String {
-    format!("aws-cli/{}", cli_core::AWS_CLI_VERSION)
-}
-
-fn resolved(found: Option<Loaded>, clock: Option<&Clock>) -> Resolved {
-    Resolved::new(found.map(|found| match clock {
-        Some(clock) => found.with_clock(clock.clone()),
-        None => found,
-    }))
-}
-
 impl Delegate for Chain {
-    /// A request signed before the service was asked, or by a chain that
-    /// failed, fails as one whose chain found nothing does.
     fn credentials(&self, query: Query) {
-        match self.found() {
-            Some(resolved) => resolved.credentials(query),
-            None => query.fail(),
-        }
+        self.0.credentials(query);
     }
-    /// botocore's error for the chain that failed as the client was
-    /// created, else for the refresh the latest failed request waited for.
+    /// botocore's error for the refresh the latest failed request waited
+    /// for.
     fn failure(&self) -> Option<String> {
-        match self.load_error() {
-            Some(error) => Some(error.to_string()),
-            None => self.refresh_error().map(|error| error.to_string()),
-        }
-    }
-    /// Asks the service, for a walk that reached its provider, on the first
-    /// runtime that signs with this chain. A runtime built later,
-    /// such as a redirect's regional client, signs with what that one
-    /// found, and a refresh asks through the newest runtime still there.
-    fn attach(&self, runtime: &crt::HttpRuntime) -> Result<(), Unavailable> {
-        let Some(metadata) = &self.0.metadata else {
-            return Ok(());
-        };
-        lock(&metadata.service.clients).push(runtime.http_client());
-        let found = self.0.found.get_or_init(|| {
-            if let (Forward::Unsupported, Some(logger)) =
-                (&metadata.service.forward, runtime.logger())
-            {
-                logger.record("awscli.native.credentials", PROXY_UNSUPPORTED);
-            }
-            let loaded = metadata.fetcher.load()?;
-            Ok(resolved(loaded, self.0.clock.as_ref()))
-        });
-        found.as_ref().map(drop).map_err(|_| Unavailable)
-    }
-}
-
-/// botocore's HTTP session for the instance metadata service
-/// (`IMDSFetcher`) or the container's (`ContainerMetadataFetcher`), over the
-/// HTTP clients of the runtimes that sign with the chain.
-///
-/// An `https` endpoint is verified with the trust of the runtime that
-/// sends, the CA bundle the command's S3 client has. botocore's session
-/// for either service has its own bundle whatever the CLI's settings name;
-/// that difference is deliberate.
-///
-/// So is the proxy: a proxy in front of the service is not an AWS product.
-/// One botocore would use and this transport does not is sent nothing, and
-/// the fetch ends at once as it does for a service that cannot be reached.
-#[derive(Debug)]
-struct Service {
-    /// Where a request leaves for: the service, the environment's proxy
-    /// for the service's URL, or nowhere.
-    forward: Forward,
-    /// The client of each runtime that signs with this chain, the newest
-    /// last.
-    clients: Mutex<Vec<Client>>,
-}
-
-impl Transport for Service {
-    /// Sends through the newest runtime that is still there.
-    ///
-    /// The requests carry what `http.client` adds to botocore's own: the
-    /// Host header and `Accept-Encoding: identity` first, and the body's
-    /// framing last, a zero `Content-Length` on a PUT, which has no body
-    /// ([`crt::http::Request::body`]).
-    fn send(
-        &self,
-        request: &HttpRequest,
-        timeouts: Timeouts,
-    ) -> Result<HttpResponse, TransportError> {
-        let url = request.url.to_string();
-        let proxy = match &self.forward {
-            Forward::Direct => None,
-            Forward::Proxy(proxy) => Some(proxy),
-            Forward::Unsupported => return Err(TransportError::NoRoute),
-        };
-        let location = Location::parse(&url, proxy.is_some()).ok_or(TransportError::InvalidUrl)?;
-        if location.tls && proxy.is_some() {
-            return Err(tunnel_unsupported());
-        }
-        let (host, port) = match proxy {
-            Some(proxy) => (proxy.host.as_str(), proxy.port),
-            None => (location.host.as_str(), location.port),
-        };
-        // This crate's tests build clients for commands whose environment
-        // names no service, and none of them may reach the instance's own
-        // address: there the service is one that cannot be reached.
-        #[cfg(test)]
-        if host != "127.0.0.1" {
-            return Err(TransportError::Connect);
-        }
-        let mut headers = vec![
-            ("Host", location.host_header.as_str()),
-            ("Accept-Encoding", "identity"),
-        ];
-        headers.extend(request.headers.iter());
-        let sent = crt::http::Request {
-            host,
-            port,
-            tls: location.tls,
-            method: request.method.as_str(),
-            target: &location.target,
-            headers: &headers,
-            body: &[],
-            tunnel: None,
-            signing: None,
-            // botocore's metadata fetchers build their session with
-            // urllib3's default socket options, whatever `tcp_keepalive` says.
-            keep_alive: false,
-            connect_timeout: timeouts.connect,
-            read_timeout: timeouts.read,
-        };
-        // Copied out, so nothing is sent under the lock.
-        let clients = lock(&self.clients).clone();
-        let mut answer = Err(HttpError::Closed);
-        for client in clients.iter().rev() {
-            answer = client.send(&sent);
-            if answer != Err(HttpError::Closed) {
-                break;
-            }
-        }
-        match answer {
-            Ok(response) => Ok(HttpResponse {
-                status: response.status,
-                headers: Headers::new(),
-                body: response.body,
-            }),
-            Err(error) => Err(transport_error(error, proxy)),
-        }
-    }
-}
-
-/// The `--debug` record of a fetch that sends nothing, for a proxy botocore
-/// would use and this transport does not ([`Forward::Unsupported`]). It
-/// names no part of the proxy's URL, which may hold a password.
-const PROXY_UNSUPPORTED: &str = "The proxy for the instance metadata service is not supported \
-    (only an http:// proxy given as host:port, without a username or password, is), so the \
-    service is not asked for credentials";
-
-/// Why no request for an `https` endpoint goes to a proxy: that is a
-/// tunnel, which this transport, for the metadata services only, does not
-/// make, though `crt::http` can ([`crt::http::Request::tunnel`]). The
-/// endpoint is one the user named, so the fetch fails and says why, with
-/// the HTTPClientError that botocore's fetcher does not try again.
-fn tunnel_unsupported() -> TransportError {
-    TransportError::Client {
-        reason: "cannot ask the instance metadata service for credentials: an https endpoint is \
-            not supported through a proxy"
-            .to_owned(),
-    }
-}
-
-/// The error botocore's session raises for a request that failed as
-/// `error` says (`URLLib3Session.send`).
-fn transport_error(error: HttpError, proxy: Option<&ForwardProxy>) -> TransportError {
-    match error {
-        HttpError::ReadTimeout => TransportError::ReadTimeout,
-        // A connection that closed or broke before the response was whole
-        // is urllib3's ProtocolError.
-        HttpError::Response(_) => TransportError::ConnectionClosed,
-        // http.client sends what aws-c-http refuses to, so this has no
-        // error of botocore's; it names the CRT's.
-        HttpError::Connect(code) if crt::http::is_refusal(code) => TransportError::Client {
-            reason: String::from_utf8_lossy(&crt::s3::error_message(code)).into_owned(),
-        },
-        // urllib3 raises every failure to reach a proxy, a timeout among
-        // them, as its ProxyError.
-        HttpError::Connect(_) if proxy.is_some() => TransportError::Proxy {
-            url: proxy.map(|proxy| proxy.url.clone()).unwrap_or_default(),
-        },
-        HttpError::Connect(
-            crt::http::SOCKET_TIMEOUT_ERROR_CODE | crt::http::TLS_TIMEOUT_ERROR_CODE,
-        ) => TransportError::ConnectTimeout,
-        // Every other failure to connect, a certificate the runtime's
-        // trust does not verify among them, and a chain whose runtimes are
-        // all gone, is a service that cannot be reached.
-        _ => TransportError::Connect,
+        self.refresh_error().map(|error| error.to_string())
     }
 }
 
@@ -638,4 +336,4 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

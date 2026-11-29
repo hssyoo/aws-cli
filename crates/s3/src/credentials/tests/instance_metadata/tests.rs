@@ -2,17 +2,24 @@
 //! service on loopback, onto the wire and through a refresh.
 use super::super::{MINUTE, TestResult, access_key, clock, list, parse, serve};
 use crate::credentials::Chain;
+use crate::credentials::tests::{walk, walk_with_clock};
 use ::credentials::{InstanceMetadataSettings, Profile};
-use cli_core::proxy::{Forward, ForwardProxy};
 use cli_core::{EnvMap, SnapshotEnv};
 use crt::s3::NO_CREDENTIALS_ERROR_CODE;
 use http_wire::{Headers, HttpRequest, Method, Timeouts, Transport, TransportError, Url};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+
+/// A session of the connector a command's walk asks the services through.
+fn metadata_session(env: &SnapshotEnv, base_url: &str, proxies: bool) -> Arc<dyn Transport> {
+    use http_wire::Connector;
+    crt::transport::metadata::MetadataConnector::new(crt::runtime::Trust::Platform, env, false)
+        .session(base_url, proxies)
+}
 
 const ROLE_PATH: &str = "/latest/meta-data/iam/security-credentials/";
 const LOOPBACK: &str = "http://127.0.0.1:";
@@ -176,7 +183,7 @@ impl Signed {
         let server = std::thread::spawn(move || serve(listener, listings));
         let (clock, seconds) = clock();
         let profile = Profile::Ambient("default");
-        let resolved = Chain::walk_with_clock(env, &files, profile, Some(clock))?;
+        let resolved = walk_with_clock(env, &files, profile, Some(clock))?;
         let runtime = crt::Runtime::new(crt::RuntimeOptions {
             endpoint_url: format!("http://{address}/bucket"),
             credentials: resolved.source(),
@@ -331,7 +338,7 @@ fn a_refresh_asks_through_the_runtime_that_is_still_there() -> TestResult {
     let service = Service::start(vec![document(0), document(1)])?;
     let (clock, seconds) = clock();
     let profile = Profile::Ambient("default");
-    let chain = Chain::walk_with_clock(&service.env(&[]), &parse(b"", b""), profile, Some(clock))?;
+    let chain = walk_with_clock(&service.env(&[]), &parse(b"", b""), profile, Some(clock))?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let address = listener.local_addr()?;
     let server = std::thread::spawn(move || serve(listener, 1));
@@ -377,38 +384,21 @@ fn the_service_is_asked_through_the_environment_s_proxy() -> TestResult {
 }
 
 /// An error botocore's fetcher raises stops the chain as the client is
-/// created (`Session.create_client`): the runtime is not built, and the chain
-/// keeps botocore's error for the command to print.
+/// created (`Session.create_client`): the walk, which comes first, fails
+/// with botocore's error for the command to print, and no client is built.
 #[test]
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
-fn a_fetch_that_raises_fails_the_runtime_with_botocore_s_error() -> TestResult {
+fn a_fetch_that_raises_fails_the_walk_with_botocore_s_error() -> TestResult {
     let service = Service::start_with_token(vec![document(0)], false)?;
     let env = service.env(&[("AWS_EC2_METADATA_V1_DISABLED", "true")]);
-    let chain = Chain::walk(&env, &parse(b"", b""), Profile::Ambient("default"))?;
-    let source = chain.source();
-    assert_eq!(source.failure(), None);
-    let options = || crt::RuntimeOptions {
-        endpoint_url: "http://127.0.0.1:9/bucket".into(),
-        credentials: source.clone(),
-        event_loop_count: 1,
-        ..crt::RuntimeOptions::default()
-    };
-    // A second client of the same command fails the same way, unasked.
-    for _ in 0..2 {
-        let refused = crt::Runtime::new(options()).map(drop);
-        assert_eq!(
-            refused.map_err(|failure| failure.error_code),
-            Err(NO_CREDENTIALS_ERROR_CODE)
-        );
-    }
+    let failed = walk(&env, &parse(b"", b""), Profile::Ambient("default"));
     assert_eq!(
-        source.failure().as_deref(),
+        failed.err().map(|error| error.to_string()).as_deref(),
         Some(
             "Error retrieving metadata: Unable to retrieve token for use in IMDSv2 call and \
              IMDSv1 has been disabled"
         )
     );
-    assert_eq!(chain.method(), None);
     assert_eq!(service.finish()?, ["PUT /latest/api/token"]);
     Ok(())
 }
@@ -495,14 +485,10 @@ fn an_https_service_whose_handshake_fails_leaves_the_chain_with_nothing() -> Tes
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn the_transport_names_a_handshake_that_fails_or_stalls_as_a_connection_s() -> TestResult {
     const TIMEOUT: Duration = Duration::from_millis(200);
-    let runtime = crt::Runtime::new(crt::RuntimeOptions {
-        endpoint_url: "http://127.0.0.1:9/bucket".into(),
-        event_loop_count: 1,
-        ..crt::RuntimeOptions::default()
-    })?;
-    let session = |forward| crate::credentials::Service {
-        forward,
-        clients: Mutex::new(vec![runtime.http_client()]),
+    // A session for the service with the proxy `proxy` names, if any.
+    let session = |proxy: Option<&str>| {
+        let env = SnapshotEnv::from_pairs(proxy.map(|proxy| ("HTTPS_PROXY", proxy)));
+        metadata_session(&env, "https://127.0.0.1/", proxy.is_some())
     };
     let token = |address: SocketAddr| HttpRequest {
         method: Method::Put,
@@ -521,8 +507,7 @@ fn the_transport_names_a_handshake_that_fails_or_stalls_as_a_connection_s() -> T
     ] {
         let endpoint = Handshakes::start(alert)?;
         let started = std::time::Instant::now();
-        let answer =
-            session(Forward::Direct).send(&token(endpoint.address), Timeouts::both(TIMEOUT));
+        let answer = session(None).send(&token(endpoint.address), Timeouts::both(TIMEOUT));
         let waited = started.elapsed();
         assert_eq!(answer.map(drop), Err(error));
         assert!(alert || waited >= TIMEOUT, "{waited:?}");
@@ -530,10 +515,8 @@ fn the_transport_names_a_handshake_that_fails_or_stalls_as_a_connection_s() -> T
         assert_eq!(endpoint.finish()?, 1);
     }
     let endpoint = Handshakes::start(true)?;
-    let proxy = ForwardProxy::parse(&format!("http://{}", endpoint.address));
-    let proxy = proxy.ok_or("the proxy's URL does not parse")?;
-    let tunnelled =
-        session(Forward::Proxy(proxy)).send(&token(endpoint.address), Timeouts::both(TIMEOUT));
+    let proxy = format!("http://{}", endpoint.address);
+    let tunnelled = session(Some(&proxy)).send(&token(endpoint.address), Timeouts::both(TIMEOUT));
     assert!(
         matches!(tunnelled, Err(TransportError::Client { .. })),
         "{tunnelled:?}"
@@ -550,15 +533,7 @@ fn the_transport_names_a_handshake_that_fails_or_stalls_as_a_connection_s() -> T
 fn a_header_value_with_a_line_end_is_refused_without_being_shown() -> TestResult {
     // Takes the connection; the request is refused before it is written.
     let listener = TcpListener::bind("127.0.0.1:0")?;
-    let runtime = crt::Runtime::new(crt::RuntimeOptions {
-        endpoint_url: "http://127.0.0.1:9/bucket".into(),
-        event_loop_count: 1,
-        ..crt::RuntimeOptions::default()
-    })?;
-    let session = crate::credentials::Service {
-        forward: Forward::Direct,
-        clients: Mutex::new(vec![runtime.http_client()]),
-    };
+    let session = metadata_session(&SnapshotEnv::default(), "http://127.0.0.1/", false);
     let request = HttpRequest {
         method: Method::Get,
         url: Url::parse(&format!("http://{}{ROLE_PATH}", listener.local_addr()?))
@@ -609,7 +584,6 @@ fn a_proxy_the_transport_does_not_use_leaves_the_service_unasked() -> TestResult
     ] {
         let signed = Signed::start(&environment(&pairs), 0)?;
         assert_eq!(signed.resolved.method(), None, "{pairs:?}");
-        assert_eq!(signed.resolved.load_error(), None, "{pairs:?}");
         assert_eq!(list(&signed.runtime), NO_CREDENTIALS_ERROR_CODE);
         signed.finish()?;
     }
@@ -620,25 +594,16 @@ fn a_proxy_the_transport_does_not_use_leaves_the_service_unasked() -> TestResult
         ),
         (&[SECURE, ("HTTPS_PROXY", plain.as_str())], TUNNEL),
     ] {
-        let chain = Chain::walk(
+        let failed = walk(
             &environment(pairs),
             &parse(b"", b""),
             Profile::Ambient("default"),
-        )?;
-        let source = chain.source();
-        let refused = crt::Runtime::new(crt::RuntimeOptions {
-            endpoint_url: "http://127.0.0.1:9/bucket".into(),
-            credentials: source.clone(),
-            event_loop_count: 1,
-            ..crt::RuntimeOptions::default()
-        });
+        );
         assert_eq!(
-            refused.map(drop).map_err(|failure| failure.error_code),
-            Err(NO_CREDENTIALS_ERROR_CODE),
+            failed.err().map(|error| error.to_string()).as_deref(),
+            Some(message),
             "{pairs:?}"
         );
-        assert_eq!(source.failure().as_deref(), Some(message), "{pairs:?}");
-        assert_eq!(chain.method(), None);
     }
     assert_eq!(proxy.finish()?, 0);
     Ok(())

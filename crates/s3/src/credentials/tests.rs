@@ -2,18 +2,94 @@
 //! onto the wire, before and after a refresh.
 use super::{Chain, Resolved};
 use ::credentials::{
-    Clock, ContainerFetch, Credentials, LoadError, Loaded, ProcessOutput, ProcessProvider, Profile,
-    RefreshError, Refreshable, Resolver, RoleFetcher, Runner, default_resolver,
+    Clock, Credentials, LoadError, Loaded, ProcessOutput, ProcessProvider, Profile, RefreshError,
+    Refreshable, Resolver, Runner, Services, default_resolver,
 };
 use awscli_config::{Contents, Inputs, ParsedFiles};
 use cli_core::SnapshotEnv;
 use crt::credentials::{Delegate, Query, Source};
 use crt::s3::{ListOptions, NO_CREDENTIALS_ERROR_CODE};
+use http_wire::{
+    Connector, HttpRequest, HttpResponse, Location, Timeouts, Transport, TransportError,
+};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// A connector that reaches loopback services only, directly or through a
+/// loopback proxy: a test's environment that names no service would
+/// otherwise send to the instance's own address, which is there a service
+/// that cannot be reached.
+#[derive(Debug)]
+pub(crate) struct LoopbackOnly<C> {
+    pub(crate) connector: C,
+    /// The environment's proxy variables.
+    pub(crate) proxies: SnapshotEnv,
+}
+
+#[derive(Debug)]
+struct Loopback {
+    session: Arc<dyn Transport>,
+    /// The host a request connects to through its proxy.
+    proxy: Option<String>,
+}
+
+impl<C: Connector> Connector for LoopbackOnly<C> {
+    fn session(&self, base_url: &str, proxies: bool) -> Arc<dyn Transport> {
+        let forward = cli_core::proxy::Environment::from_map(&self.proxies).forward(base_url);
+        let proxy = match forward {
+            cli_core::proxy::Forward::Proxy(proxy) if proxies => Some(proxy.host),
+            _ => None,
+        };
+        Arc::new(Loopback {
+            session: self.connector.session(base_url, proxies),
+            proxy,
+        })
+    }
+}
+
+impl Transport for Loopback {
+    fn send(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+    ) -> Result<HttpResponse, TransportError> {
+        let url = request.url.to_string();
+        let host = match &self.proxy {
+            Some(proxy) => Some(proxy.clone()),
+            None => Location::parse(&url, false).map(|location| location.host),
+        };
+        if host.is_some_and(|host| host != "127.0.0.1") {
+            return Err(TransportError::Connect);
+        }
+        self.session.send(request, timeouts)
+    }
+}
+
+/// [`Chain::walk`] with the services a command's walk has, comparing what
+/// is found with `clock` when there is one.
+pub(crate) fn walk_with_clock(
+    env: &SnapshotEnv,
+    files: &ParsedFiles,
+    profile: Profile<'_>,
+    clock: Option<Clock>,
+) -> Result<Chain, LoadError> {
+    let mut services = super::services(crt::runtime::Trust::Platform, env, false);
+    if let Some(clock) = clock {
+        services.clock = clock;
+    }
+    Chain::walk(env, files, profile, &services)
+}
+
+pub(crate) fn walk(
+    env: &SnapshotEnv,
+    files: &ParsedFiles,
+    profile: Profile<'_>,
+) -> Result<Chain, LoadError> {
+    walk_with_clock(env, files, profile, None)
+}
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -89,9 +165,7 @@ fn signed_access_key(
     files: &ParsedFiles,
     profile: Profile<'_>,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let no_role = RoleFetcher::new(|| Ok(None));
-    let no_container = ContainerFetch::new(|_| Ok(None));
-    let resolver = default_resolver(env, files, profile, no_container, no_role);
+    let resolver = default_resolver(env, files, profile, &Services::offline())?;
     let resolved = Resolved::load(&resolver)?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let address = listener.local_addr()?;
@@ -603,7 +677,7 @@ fn a_walk_answers_with_the_first_provider_that_has_credentials() -> TestResult {
         (Profile::Ambient("work"), "env", "AKIDENV"),
         (Profile::Explicit("work"), "config-file", "AKIDCONFIG"),
     ] {
-        let chain = Chain::walk(&env, &files, profile)?;
+        let chain = walk(&env, &files, profile)?;
         assert_eq!(chain.method(), Some(method));
         let (answered, answers) = mpsc::channel();
         chain.credentials(Query::new(move |view| {
@@ -612,7 +686,7 @@ fn a_walk_answers_with_the_first_provider_that_has_credentials() -> TestResult {
         assert_eq!(answers.recv_timeout(PATIENCE)?, Some(key.into()));
     }
     let partial = SnapshotEnv::from_pairs([("AWS_ACCESS_KEY_ID", "AKIDENV")]);
-    let error = Chain::walk(&partial, &files, Profile::Ambient("work")).err();
+    let error = walk(&partial, &files, Profile::Ambient("work")).err();
     assert_eq!(
         error.map(|error| error.to_string()),
         Some("Partial credentials found in env, missing: AWS_SECRET_ACCESS_KEY".into())
@@ -625,7 +699,7 @@ fn a_walk_answers_with_the_first_provider_that_has_credentials() -> TestResult {
 #[test]
 fn a_walk_that_found_nothing_fails_every_query() -> TestResult {
     let env = SnapshotEnv::from_pairs([("AWS_EC2_METADATA_DISABLED", "TRUE")]);
-    let chain = Chain::walk(&env, &parse(b"", b""), Profile::Ambient("default"))?;
+    let chain = walk(&env, &parse(b"", b""), Profile::Ambient("default"))?;
     let (answered, answers) = mpsc::channel();
     chain.credentials(Query::new(move |view| {
         let _ = answered.send(view.is_some());

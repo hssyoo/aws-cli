@@ -273,7 +273,6 @@ dependencies = [
  "credentials",
  "crt",
  "endpoint-rules",
- "http-wire",
  "libc",
  "model",
  "numa",
