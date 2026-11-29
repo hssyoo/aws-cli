@@ -5,7 +5,7 @@ use super::prepare::{
     resolve_auth_scheme, resolve_endpoint,
 };
 use super::{after_prepare, find};
-use crate::auth::SelectedAuth;
+use crate::auth::{AuthSchemeId, SelectedAuth};
 use crate::call::{Client, Output, Prepared};
 use crate::checksum::CallChecksums;
 use crate::endpoint;
@@ -149,7 +149,11 @@ fn deferred_account_id(client: &Client) -> Result<Option<String>, CallError> {
     {
         return Ok(None);
     }
-    match client.components.identity_resolver.resolve_identity()? {
+    let credentials = client
+        .components
+        .identity_resolvers
+        .get(AuthSchemeId::SIGV4);
+    match credentials.resolve_identity()? {
         Some(Identity::Credentials(credentials)) => Ok(credentials.account_id),
         _ => Ok(None),
     }

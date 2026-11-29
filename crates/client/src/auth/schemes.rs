@@ -60,7 +60,7 @@ impl AuthScheme for SigV4AuthScheme {
         AuthSchemeId::SIGV4
     }
     fn identity_resolver<'a>(&self, rc: &'a RuntimeComponents) -> &'a dyn ResolveIdentity {
-        rc.identity_resolver.as_ref()
+        rc.identity_resolvers.get(self.scheme_id())
     }
     fn signer(&self) -> &dyn Sign {
         &self.signer
@@ -100,7 +100,7 @@ fn credentials<'a>(
 ) -> Result<&'a SigningCredentials, CallError> {
     match identity {
         Identity::Credentials(credentials) => Ok(credentials),
-        Identity::Anonymous => Err(CallError::Internal(format!(
+        Identity::Anonymous | Identity::Token(_) => Err(CallError::Internal(format!(
             "{scheme} was given an identity other than credentials"
         ))),
     }
@@ -111,7 +111,7 @@ impl AuthScheme for S3SigV4AuthScheme {
         AuthSchemeId::S3_SIGV4
     }
     fn identity_resolver<'a>(&self, rc: &'a RuntimeComponents) -> &'a dyn ResolveIdentity {
-        rc.identity_resolver.as_ref()
+        rc.identity_resolvers.get(self.scheme_id())
     }
     fn signer(&self) -> &dyn Sign {
         &self.signer
