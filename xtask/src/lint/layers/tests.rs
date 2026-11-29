@@ -17,9 +17,9 @@ fn package(
 
 /// `name`'s row; a crate without one allows nothing.
 fn row(name: &str) -> &'static [&'static str] {
-    let found = ALLOWED.iter().find(|(crate_name, _)| *crate_name == name);
+    let found = ALLOWED.iter().find(|(crate_name, ..)| *crate_name == name);
     assert!(found.is_some(), "{name} has no row");
-    found.map_or(&[], |(_, allowed)| *allowed)
+    found.map_or(&[], |(_, _, allowed)| *allowed)
 }
 
 #[test]
@@ -130,12 +130,43 @@ fn the_table_keeps_the_dependency_rules() {
 /// Every crate a row allows has a row of its own.
 #[test]
 fn every_allowed_crate_has_a_row() {
-    for (name, allowed) in ALLOWED {
+    for (name, _, allowed) in ALLOWED {
         for on in *allowed {
             assert!(
-                ALLOWED.iter().any(|(crate_name, _)| crate_name == on),
+                ALLOWED.iter().any(|(crate_name, ..)| crate_name == on),
                 "{name}: {on}"
             );
         }
     }
+}
+
+/// The committed table's order holds, and each evasion of it fails: an
+/// upward edge, a same-layer edge not listed as a sibling, a forbidden edge
+/// the layers allow (the doc's `command` never reaches `client`), and an
+/// edge to a crate with no row.
+#[test]
+fn the_table_orders_its_edges_down() {
+    assert_eq!(
+        order_problems(ALLOWED, SIBLINGS, NEVER),
+        Vec::<String>::new()
+    );
+    let planted: [(&str, u8, &[&str]); 5] = [
+        ("client", 2, &[]),
+        ("command", 3, &["client"]),
+        ("model", 1, &["command", "format"]),
+        ("format", 1, &["absent"]),
+        ("cli-core", 1, &[]),
+    ];
+    let siblings = [("format", "cli-core", "x"), ("client", "model", "x")];
+    let never = [("command", "client", "x")];
+    assert_eq!(
+        order_problems(&planted, &siblings, &never),
+        [
+            "command may never depend on client",
+            "model (L1) may not depend on command (L3): edges point down",
+            "model and format share L1; list the edge in SIBLINGS with why",
+            "format's row names absent, which has no row",
+            "the sibling edge client -> model is not within one layer",
+        ]
+    );
 }
