@@ -256,3 +256,163 @@ fn matches_carry_their_pattern_and_origin() -> Result<(), PatternError> {
     );
     Ok(())
 }
+
+/// The event names of the registry's patterns that no native invocation
+/// emits, each with why.
+const NEVER_EMITTED: [(&str, &str); 5] = [
+    (
+        "doc-description",
+        "help runs under Python, whatever the patterns say",
+    ),
+    (
+        "doc-examples",
+        "help runs under Python, whatever the patterns say",
+    ),
+    (
+        "doc-option",
+        "help runs under Python, whatever the patterns say",
+    ),
+    (
+        "doc-output",
+        "help runs under Python, whatever the patterns say",
+    ),
+    (
+        "doc-title",
+        "help runs under Python, whatever the patterns say",
+    ),
+];
+
+/// The keys of `PLUGIN_REGISTRY` in `source`, each a line `    '<pattern>': [`
+/// at the dict's top level; any other top-level line but a closing one
+/// fails, so a key the scan cannot read is never skipped.
+fn registry_patterns(source: &str) -> Vec<String> {
+    let body = source
+        .split_once("\nPLUGIN_REGISTRY = {\n")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map_or("", |(body, _)| body);
+    let mut patterns = Vec::new();
+    for line in body.lines() {
+        let Some(top) = line
+            .strip_prefix("    ")
+            .filter(|top| !top.starts_with(' '))
+        else {
+            continue;
+        };
+        if top.starts_with(['#', ']']) {
+            continue;
+        }
+        let key = top
+            .strip_prefix('\'')
+            .and_then(|rest| rest.strip_suffix("': ["))
+            .filter(|key| !key.contains(['\'', '"']));
+        patterns.push(
+            key.unwrap_or_else(|| panic!("unread registry line {line:?}"))
+                .to_owned(),
+        );
+    }
+    patterns
+}
+
+/// A subject whose names are the pattern's parts, so that each event the
+/// native route emits with that arity can meet it: the command and the
+/// operation (or a subcommand table's `command_operation`), then an
+/// argument.
+fn emits_a_match(pattern: &str) -> bool {
+    let parts: Vec<&str> = pattern
+        .split('.')
+        .map(|part| part.replace('*', "x"))
+        .map(leak)
+        .collect();
+    let part = |index: usize| parts.get(index).copied().unwrap_or("x");
+    let (command, operation) = match part(1).split_once('_') {
+        Some((command, operation)) if parts.len() == 2 => (command, operation),
+        _ => (part(1), part(2)),
+    };
+    let subject = Subject {
+        service: command,
+        endpoint_prefix: command,
+        service_id: command,
+        command,
+        operation,
+        cli_operation: operation,
+        arguments: &[],
+        packed: true,
+    };
+    let argument = [part(3)];
+    let subject = Subject {
+        arguments: &argument,
+        ..subject
+    };
+    let events = subject
+        .cli_events()
+        .into_iter()
+        .chain(subject.client_events());
+    events
+        .into_iter()
+        .any(|event| pattern_matches(pattern, &event))
+}
+
+fn leak(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+/// Every pattern of the Python CLI's handler registry is one an event the
+/// native route emits can match, or its event is listed as never emitted:
+/// an event upstream adds or renames then fails here, where it would
+/// otherwise stop matching and its handlers silently not run natively.
+#[test]
+fn every_registry_pattern_is_emitted_or_listed() -> Result<(), std::io::Error> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../aws-cli/awscli/handlers_registry.py");
+    let patterns = registry_patterns(&std::fs::read_to_string(path)?);
+    assert!(patterns.len() >= 200, "{} patterns read", patterns.len());
+    let mut listed_used = BTreeSet::new();
+    for pattern in &patterns {
+        let name = pattern.split('.').next().unwrap_or_default();
+        if let Some((listed, _)) = NEVER_EMITTED.iter().find(|(listed, _)| *listed == name) {
+            assert!(!emits_a_match(pattern), "{pattern} is emitted but listed");
+            listed_used.insert(*listed);
+            continue;
+        }
+        assert!(emits_a_match(pattern), "no native event matches {pattern}");
+    }
+    assert_eq!(
+        listed_used.len(),
+        NEVER_EMITTED.len(),
+        "a stale never-emitted row"
+    );
+    Ok(())
+}
+
+/// The completeness check's own evasions: a pattern on an event the route
+/// does not emit, one of the wrong arity, a renamed event, a key the scan
+/// cannot read, and a registry it cannot find all fail.
+#[test]
+fn the_registry_check_fails_closed() {
+    for pattern in [
+        "building-waiter-table.ec2",
+        "after-call.ecs.CreateThing.extra",
+        "calling-command.s3.cp.extra.more",
+        "process-cli-args.s3.cp",
+        "doc-title",
+    ] {
+        assert!(!emits_a_match(pattern), "{pattern}");
+    }
+    for pattern in [
+        "building-command-table.s3_sync",
+        "building-argument-table.ec2.*",
+        "after-call.ecs.CreateExpressGatewayService",
+        "load-cli-arg.lambda.create-function.code",
+        "session-initialized",
+    ] {
+        assert!(emits_a_match(pattern), "{pattern}");
+    }
+    let source = "x\nPLUGIN_REGISTRY = {\n    'a.b': [\n        ('m', 'f')\n    ],\n}\n";
+    assert_eq!(registry_patterns(source), ["a.b"]);
+    assert!(registry_patterns("no registry").is_empty());
+    for unread in ["    \"a.b\": [", "    'a' 'b': [", "    PATTERN: ["] {
+        let source = format!("PLUGIN_REGISTRY = {{\n{unread}\n}}\n");
+        let caught = std::panic::catch_unwind(|| registry_patterns(&format!("\n{source}")));
+        assert!(caught.is_err(), "{unread}");
+    }
+}
