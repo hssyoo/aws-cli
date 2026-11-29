@@ -105,7 +105,7 @@ fn fixture() -> TestResult<Fixture> {
             signing: true,
             ..EndpointInputs::default()
         }),
-        settings: ClientSettings::new("zfake.list"),
+        config: ClientSettings::new("zfake.list").into(),
         credentials: Arc::new(Keys),
         transport: transport.clone(),
         runtime: Arc::new(FixedRuntime::new(now, 0.0)),

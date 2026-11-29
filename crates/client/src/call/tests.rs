@@ -234,7 +234,7 @@ fn fixture_of(
                 signing,
                 ..EndpointInputs::default()
             }),
-            settings,
+            config: settings.into(),
             credentials,
             transport: transport.clone(),
             runtime: runtime.clone(),

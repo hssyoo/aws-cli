@@ -56,7 +56,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &["botocore-runtime", "cli-core", "crt-sys", "numa", "sigv4"],
     ),
     ("model", &["jmespath", "pyload", "pytext", "timestamp"]),
-    // L2: client and format.
+    // L2: client and format. The client knows no CLI: it stands on
+    // botocore-runtime, never on cli-core, and is built from a plain
+    // `ClientConfig` the CLI resolves its settings into.
     ("client", CLIENT),
     ("format", &["cli-core", "model", "pytext", "timestamp"]),
     // L3: the command API, over format and the model, never the client.
@@ -87,7 +89,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
 
 const CLIENT: &[&str] = &[
     "botocore-runtime",
-    "cli-core",
     "credentials",
     "crt",
     "endpoint-rules",

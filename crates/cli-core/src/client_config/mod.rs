@@ -242,12 +242,8 @@ impl<T> Resolved<T> {
         Self { value, source }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ChecksumMode {
-    #[default]
-    WhenSupported,
-    WhenRequired,
-}
+#[doc(no_inline)]
+pub use botocore_runtime::config::ChecksumMode;
 /// The trust store TLS verifies peers against. The default is the bundle a
 /// default build's payload embeds; resolution picks `Platform` when
 /// [`SettingsInputs::embedded_trust`] says the payload has none.

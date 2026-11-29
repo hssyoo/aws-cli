@@ -8,7 +8,7 @@
 //! Their signatures are frozen with the characterization tests; when the
 //! call loop's stages change (interceptors, orchestrator), the bodies here
 //! follow them.
-use super::{CallError, Client, ClientCase, Customization, FixedRuntime};
+use super::{CallError, Client, ClientCase, ClientConfig, Customization, FixedRuntime};
 use crate::endpoint::{EndpointConfig, EndpointInputs};
 use crate::hooks::{HookError, HookResult, Order, Scope};
 use crate::http::{HttpRequest, HttpResponse};
@@ -258,7 +258,9 @@ pub fn deferring_classifier(
 ///
 /// # Errors
 /// What `Client::new` refuses.
-pub fn client_with_runtime(case: ClientCase) -> Result<(Client, Arc<FixedRuntime>), CallError> {
+pub fn client_with_runtime<S: Into<ClientConfig>>(
+    case: ClientCase<S>,
+) -> Result<(Client, Arc<FixedRuntime>), CallError> {
     let runtime = Arc::new(FixedRuntime::new(case.now, case.random));
     let endpoint = EndpointConfig::new(&EndpointInputs {
         region: case.endpoint.region.as_deref(),
@@ -273,7 +275,7 @@ pub fn client_with_runtime(case: ClientCase) -> Result<(Client, Arc<FixedRuntime
         model: case.model,
         endpoints: case.endpoints,
         endpoint,
-        settings: case.settings,
+        config: case.settings.into(),
         credentials: Arc::new(case.credentials),
         transport: case.transport,
         runtime: runtime.clone(),

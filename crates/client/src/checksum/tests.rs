@@ -12,6 +12,7 @@ use crate::endpoint::{EndpointConfig, EndpointData, EndpointInputs};
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use crate::useragent::{SessionExtras, UserAgentContext};
 use botocore_runtime::user_agent::{Host, Versions};
+use cli_core::client_config::ClientSettings;
 use model::schema::OperationSchema;
 use model::shapes::Model;
 use std::path::PathBuf;
@@ -234,7 +235,7 @@ fn validation_mode_defaults_only_when_supported() -> TestResult {
         Some("OTHER")
     );
     let mut required = settings();
-    required.response_checksum.value = ChecksumMode::WhenRequired;
+    required.response_checksum = ChecksumMode::WhenRequired;
     let mut untouched = params(&[]);
     default_validation_mode(operation, &required, &mut untouched);
     assert_eq!(untouched, params(&[]));
@@ -317,8 +318,8 @@ fn zchecksum() -> TestResult<Model> {
     Ok(Model::from_json(&std::fs::read(model_path())?)?)
 }
 
-fn settings() -> ClientSettings {
-    ClientSettings::new("zchecksum.op")
+fn settings() -> ClientConfig {
+    ClientSettings::new("zchecksum.op").into()
 }
 
 fn params(pairs: &[(&str, &str)]) -> Value {
@@ -344,7 +345,7 @@ impl CredentialSource for Keys {
 }
 
 /// A zchecksum client in us-west-2, and its transport.
-fn client(settings: ClientSettings) -> TestResult<(Client, Arc<InMemoryTransport>)> {
+fn client(settings: impl Into<ClientConfig>) -> TestResult<(Client, Arc<InMemoryTransport>)> {
     let data = |path: &str| std::fs::read(repo().join(path));
     let endpoints = EndpointData::from_documents(
         data("tests/models/zchecksum/2020-01-01/endpoint-rule-set-1.json")?,
@@ -363,7 +364,7 @@ fn client(settings: ClientSettings) -> TestResult<(Client, Arc<InMemoryTransport
                 signing: true,
                 ..EndpointInputs::default()
             }),
-            settings,
+            config: settings.into(),
             credentials: Arc::new(Keys),
             transport: transport.clone(),
             runtime: Arc::new(FixedRuntime::new(now, 0.0)),
@@ -533,7 +534,7 @@ fn rows() -> TestResult<Vec<(String, serde_json::Value)>> {
 
 /// A row's operation, input, settings and first reply, as the CLI builds
 /// them from its arguments and the harness gives them.
-fn call_of(row: &serde_json::Value) -> TestResult<(String, Value, ClientSettings, HttpResponse)> {
+fn call_of(row: &serde_json::Value) -> TestResult<(String, Value, ClientConfig, HttpResponse)> {
     let source = row["source"].as_str().unwrap_or_default();
     let operation = source.rsplit('#').next().unwrap_or_default().to_owned();
     let members = [
@@ -557,10 +558,10 @@ fn call_of(row: &serde_json::Value) -> TestResult<(String, Value, ClientSettings
     let mut settings = settings();
     let env = |name: &str| row["env"][name].as_str();
     if env("AWS_REQUEST_CHECKSUM_CALCULATION") == Some("when_required") {
-        settings.request_checksum.value = ChecksumMode::WhenRequired;
+        settings.request_checksum = ChecksumMode::WhenRequired;
     }
     if env("AWS_RESPONSE_CHECKSUM_VALIDATION") == Some("when_required") {
-        settings.response_checksum.value = ChecksumMode::WhenRequired;
+        settings.response_checksum = ChecksumMode::WhenRequired;
     }
     let reply = &row["responses"][0];
     let headers = (reply["headers"].as_array().ok_or("headers")?.iter())

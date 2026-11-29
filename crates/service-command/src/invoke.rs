@@ -527,7 +527,7 @@ impl ServiceInvocation {
             model: Arc::clone(&self.model),
             endpoints: self.admitted.endpoints.clone(),
             endpoint,
-            settings: settings.clone(),
+            config: client::ClientConfig::from(settings),
             credentials,
             transport,
             runtime: Arc::new(crate::runtime::SystemRuntime::new(

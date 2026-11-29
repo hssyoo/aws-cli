@@ -76,25 +76,14 @@ impl ClientSettings {
         }
     }
     /// The feature ids every client's requests register that the settings
-    /// decide: the agentic callers, a configured endpoint
-    /// (`ClientArgsCreator.compute_client_args`), and the two checksum modes
-    /// (`_register_checksum_config_feature_ids`), which every client
-    /// registers as it is built.
+    /// decide ([`botocore_runtime::config::client_features`]).
     pub fn user_agent_features(&self) -> botocore_runtime::user_agent::Features {
-        use botocore_runtime::user_agent::Feature;
-        let mut features = self.agentic_callers;
-        if self.endpoint_override {
-            features.insert(Feature::EndpointOverride);
-        }
-        features.insert(match self.request_checksum.value {
-            ChecksumMode::WhenSupported => Feature::FlexibleChecksumsReqWhenSupported,
-            ChecksumMode::WhenRequired => Feature::FlexibleChecksumsReqWhenRequired,
-        });
-        features.insert(match self.response_checksum.value {
-            ChecksumMode::WhenSupported => Feature::FlexibleChecksumsResWhenSupported,
-            ChecksumMode::WhenRequired => Feature::FlexibleChecksumsResWhenRequired,
-        });
-        features
+        botocore_runtime::config::client_features(
+            self.agentic_callers,
+            self.endpoint_override,
+            self.request_checksum.value,
+            self.response_checksum.value,
+        )
     }
     /// The feature ids the credential provider that answers registers
     /// ([`botocore_runtime::user_agent::credential_features`]): none for a client that does not
@@ -111,6 +100,33 @@ impl ClientSettings {
         self.retry_mode
             .clone()
             .unwrap_or(Resolved::new(RetryMode::Standard, Source::Default))
+    }
+}
+
+/// The client's plain configuration: the values of the settings it reads,
+/// without their sources, the command's lineage or the credential
+/// provider, which stay the CLI's.
+impl From<&ClientSettings> for botocore_runtime::config::ClientConfig {
+    fn from(settings: &ClientSettings) -> Self {
+        Self {
+            signing: settings.signing.value,
+            payload_signing: settings.payload_signing.as_ref().map(|v| v.value),
+            retry_mode: settings.retry_mode().value,
+            max_attempts: settings.max_attempts.as_ref().map(|v| v.value),
+            request_checksum: settings.request_checksum.value,
+            response_checksum: settings.response_checksum.value,
+            connect_timeout_ms: settings.connect_timeout_ms.value,
+            read_timeout_ms: settings.read_timeout_ms.value,
+            app_id: settings.app_id.as_ref().map(|v| v.value.clone()),
+            execution_env: settings.execution_env.as_ref().map(|v| v.value.clone()),
+            endpoint_override: settings.endpoint_override,
+            agentic_callers: settings.agentic_callers,
+        }
+    }
+}
+impl From<ClientSettings> for botocore_runtime::config::ClientConfig {
+    fn from(settings: ClientSettings) -> Self {
+        Self::from(&settings)
     }
 }
 
@@ -183,7 +199,7 @@ pub fn resolve_settings<E: EnvMap>(
     resolve_client_arguments(inputs, &mut settings)?;
     s3_addressing_style(inputs)?;
     user_agent::resolve(inputs, &mut settings)?;
-    if settings.retry_mode().value == RetryMode::Adaptive {
+    if !settings.retry_mode().value.is_implemented() {
         return Err(PythonReason::RetrySetting);
     }
     if let Trust::File(path) = &settings.trust.value

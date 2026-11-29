@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use crate::call::Client;
+pub use crate::config::ClientConfig;
 pub use crate::endpoint::EndpointData;
 pub use crate::error::{CallError, ParseError, SerializeError, ServiceError};
 pub use crate::hooks::Customization;
@@ -29,7 +30,6 @@ pub use crate::http::{Headers, HttpRequest, HttpResponse};
 pub use crate::protocol::{BlobHandler, ParseOptions, Serialized, TimestampHandler};
 pub use crate::testing::{FixedRuntime, InMemoryTransport};
 pub use botocore_runtime::user_agent::{Distribution, Host, Versions};
-pub use cli_core::client_config::ClientSettings;
 pub use model::shapes::Model;
 pub use timestamp::Timestamp;
 
@@ -417,6 +417,7 @@ fn row(refusal: &Unsupported) -> (String, String) {
         Unsupported::StartingToken(why) => named("startingToken", why),
         Unsupported::Paginator(Refused::Expression(expression)) => named("paginator", expression),
         Unsupported::Paginator(Refused::Malformed(why)) => named("paginator", why),
+        Unsupported::RetryMode(mode) => named("retryMode", &format!("{mode:?}")),
     }
 }
 
@@ -536,14 +537,16 @@ pub struct UserAgentCase {
 }
 
 /// A client as the CLI builds one, over an in-memory transport and a fixed
-/// clock, with botocore's parser defaults.
+/// clock, with botocore's parser defaults. `settings` is the client's
+/// configuration or what converts into it, such as the CLI's resolved
+/// settings.
 #[derive(Debug)]
-pub struct ClientCase {
+pub struct ClientCase<S = ClientConfig> {
     pub service: String,
     pub model: Arc<Model>,
     pub endpoints: EndpointData,
     pub endpoint: EndpointCase,
-    pub settings: ClientSettings,
+    pub settings: S,
     pub credentials: Credentials,
     pub transport: Arc<InMemoryTransport>,
     pub now: Timestamp,
@@ -556,7 +559,7 @@ pub struct ClientCase {
 ///
 /// # Errors
 /// What `Client::new` refuses.
-pub fn client_case(case: ClientCase) -> Result<Client, CallError> {
+pub fn client_case<S: Into<ClientConfig>>(case: ClientCase<S>) -> Result<Client, CallError> {
     let endpoint = EndpointConfig::new(&EndpointInputs {
         region: case.endpoint.region.as_deref(),
         use_fips: case.endpoint.use_fips,
@@ -570,7 +573,7 @@ pub fn client_case(case: ClientCase) -> Result<Client, CallError> {
         model: case.model,
         endpoints: case.endpoints,
         endpoint,
-        settings: case.settings,
+        config: case.settings.into(),
         credentials: Arc::new(case.credentials),
         transport: case.transport,
         runtime: Arc::new(FixedRuntime::new(case.now, case.random)),
