@@ -304,7 +304,7 @@ pub fn client_options(
             client,
             &user_agent::host(),
             user_agent::distribution().as_ref(),
-            user_agent_versions(),
+            cli_core::client_config::user_agent::Versions::NATIVE,
             uploads,
         ),
         ..Default::default()
@@ -325,7 +325,7 @@ pub fn listing_user_agent(client: &cli_core::client_config::ClientConfig) -> Str
         &inputs,
         &user_agent::host(),
         user_agent::distribution().as_ref(),
-        user_agent_versions(),
+        cli_core::client_config::user_agent::Versions::NATIVE,
     )
 }
 
@@ -350,18 +350,8 @@ pub fn source_delete_user_agent(client: &cli_core::client_config::ClientConfig) 
         &inputs,
         &user_agent::host(),
         user_agent::distribution().as_ref(),
-        user_agent_versions(),
+        cli_core::client_config::user_agent::Versions::NATIVE,
     )
-}
-
-/// The versions every native client's User-Agent names: this CLI's, the
-/// CRT's it was built with, and the compiler's.
-pub fn user_agent_versions() -> cli_core::client_config::user_agent::Versions<'static> {
-    cli_core::client_config::user_agent::Versions {
-        cli: cli_core::AWS_CLI_VERSION,
-        crt: env!("AWSCRT_VERSION"),
-        rust: env!("RUST_VERSION"),
-    }
 }
 
 #[cfg(test)]
