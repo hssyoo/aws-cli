@@ -386,8 +386,8 @@ fn modeled_errors_are_the_s3_models() -> Result<(), Box<dyn std::error::Error>> 
         (RequestKind::Delete, "DeleteObject"),
     ] {
         assert_eq!(
-            crate::s3::tests::sorted(modeled_errors(kind)),
-            crate::s3::tests::model_errors(operation)?,
+            crate::s3::model_errors::sorted(modeled_errors(kind)),
+            crate::s3::model_errors::model_errors(operation)?,
             "{operation}"
         );
     }

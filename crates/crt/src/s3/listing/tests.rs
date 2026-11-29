@@ -792,8 +792,8 @@ fn modeled_errors_are_the_s3_models() -> Result<(), Box<dyn std::error::Error>> 
     for operation in [Operation::ListObjectsV2, Operation::ListBuckets] {
         let name = std::str::from_utf8(operation.name())?;
         assert_eq!(
-            crate::s3::tests::sorted(operation.modeled_errors()),
-            crate::s3::tests::model_errors(name)?,
+            crate::s3::model_errors::sorted(operation.modeled_errors()),
+            crate::s3::model_errors::model_errors(name)?,
             "{name}"
         );
     }
