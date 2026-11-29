@@ -34,15 +34,17 @@ const NON_SHAPE_SLOTS: [TraitId; 23] = [
 #[test]
 fn known_ids_are_unique_shape_ids_and_round_trip() -> Result<()> {
     let mut seen = HashSet::new();
-    for (index, (text, storage)) in KNOWN.iter().enumerate() {
-        assert!(seen.insert(*text), "{text} twice");
+    for (index, known) in KNOWN.iter().enumerate() {
+        let text = known.id;
+        assert!(seen.insert(text), "{text} twice");
         assert_eq!(ShapeId::parse(text)?.member(), None, "{text}");
         let id = TraitId::parse(text).ok_or("no id")?;
         assert_eq!(
             (id.as_str(), id.storage(), usize::from(id.0)),
-            (*text, *storage, index)
+            (text, known.storage, index)
         );
     }
+    assert_eq!(TraitId::all().len(), KNOWN.len());
     assert_eq!(traits::JSON_NAME.as_str(), "smithy.api#jsonName");
     assert_eq!(traits::RESULT_WRAPPER.as_str(), "c2j#resultWrapper");
     assert_eq!(traits::DOCUMENTATION.storage(), Storage::Ignored);
@@ -56,11 +58,11 @@ fn known_ids_are_unique_shape_ids_and_round_trip() -> Result<()> {
 #[test]
 fn every_slot_id_has_one_home() {
     let known = KnownTraits::default();
-    for (index, (text, storage)) in KNOWN.iter().enumerate() {
-        let id = TraitId(u16::try_from(index).unwrap_or(u16::MAX));
+    for id in TraitId::all() {
+        let text = id.as_str();
         let shape_slot = known.has_slot(id, ShapeType::String).is_some();
         let elsewhere = NON_SHAPE_SLOTS.contains(&id);
-        let expected = *storage == Storage::Slot;
+        let expected = id.storage() == Storage::Slot;
         assert_eq!(shape_slot || elsewhere, expected, "{text}");
         assert!(!(shape_slot && elsewhere), "{text}");
     }
@@ -68,6 +70,28 @@ fn every_slot_id_has_one_home() {
     assert_eq!(bits.len(), FLAGS.len());
     assert!(bits.iter().all(|bit| bit.count_ones() == 1));
     assert!(FLAGS.iter().all(|(_, id)| id.storage() == Storage::Slot));
+    assert!(
+        FLAGS
+            .iter()
+            .all(|(flag, id)| id.known().flag == Some(*flag))
+    );
+}
+
+/// A flag row names the one C2J key it is read from, and a refused trait
+/// says why.
+#[test]
+fn every_declaration_is_whole() {
+    for known in KNOWN {
+        if known.flag.is_some() {
+            assert_eq!(known.c2j.len(), 1, "{}", known.id);
+        }
+        if let Support::Refused(reason) = known.support {
+            assert!(!reason.is_empty(), "{}", known.id);
+        }
+        if known.storage == Storage::Ignored {
+            assert!(known.c2j.is_empty(), "{} is read from C2J", known.id);
+        }
+    }
 }
 
 #[test]

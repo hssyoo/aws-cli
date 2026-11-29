@@ -37,23 +37,12 @@ pub const FLAG_NAMES: [&str; 17] = [
     "deprecated",
 ];
 
-/// The slot flags by their C2J key.
-const SLOT_FLAGS: [(&str, Flag); 14] = [
-    ("flattened", Flag::XmlFlattened),
-    ("streaming", Flag::Streaming),
-    ("xmlAttribute", Flag::XmlAttribute),
-    ("eventstream", Flag::EventStream),
-    ("eventheader", Flag::EventHeader),
-    ("eventpayload", Flag::EventPayload),
-    ("jsonvalue", Flag::JsonValue),
-    ("hostLabel", Flag::HostLabel),
-    ("sensitive", Flag::Sensitive),
-    ("idempotencyToken", Flag::IdempotencyToken),
-    ("exception", Flag::Error),
-    ("endpointdiscoveryid", Flag::EndpointDiscoveryId),
-    ("requiresLength", Flag::RequiresLength),
-    ("deprecated", Flag::Deprecated),
-];
+/// The slot flags by their C2J key, from their [`super::KNOWN`] rows.
+fn slot_flags() -> impl Iterator<Item = (&'static str, Flag)> {
+    super::KNOWN
+        .iter()
+        .filter_map(|known| Some((*known.c2j.first()?, known.flag?)))
+}
 
 /// What botocore reads of `metadata` beside the schema: the overlay's.
 #[derive(Clone, Copy, Debug, Default)]
@@ -451,8 +440,7 @@ const COLD_FLAGS: [(&str, TraitId); 3] = [
 ];
 
 fn traits_view(schema: Schema<'_>) -> TraitsView<'_> {
-    let mut flags: Vec<&'static str> = SLOT_FLAGS
-        .into_iter()
+    let mut flags: Vec<&'static str> = slot_flags()
         .filter(|(_, flag)| schema.flag(*flag))
         .map(|(name, _)| name)
         .collect();

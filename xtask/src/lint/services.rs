@@ -58,6 +58,11 @@ const EXEMPT: &[(&str, &str, &str)] = &[
         "a model trait key, not the Location service",
     ),
     (
+        "crates/model/src/schema/known.rs",
+        "location",
+        "a model trait key, not the Location service",
+    ),
+    (
         "crates/model/src/schema/projection.rs",
         "location",
         "a model trait key, not the Location service",
