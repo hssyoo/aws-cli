@@ -49,7 +49,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // floor the other three may stand on.
     ("cli-core", &["awscli-argparse", "awscli-config"]),
     ("credentials", &["awscli-config", "cli-core", "http-wire"]),
-    ("crt", &["cli-core", "crt-sys", "numa", "sigv4"]),
+    ("crt", &["cli-core", "crt-sys", "http-wire", "numa", "sigv4"]),
     ("model", &["jmespath", "pyload", "pytext", "timestamp"]),
     // L2: client and format.
     ("client", CLIENT),

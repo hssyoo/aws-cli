@@ -141,6 +141,7 @@ dependencies = [
  "arbitrary",
  "cli-core",
  "crt-sys",
+ "http-wire",
  "libc",
  "numa",
  "sha256",

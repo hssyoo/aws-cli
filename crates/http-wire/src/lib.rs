@@ -109,3 +109,11 @@ pub trait Transport: Send + Sync + std::fmt::Debug {
         timeouts: Timeouts,
     ) -> Result<HttpResponse, TransportError>;
 }
+
+/// Opens botocore's HTTP session for one service at `base_url`, as a
+/// metadata fetcher builds its own (`IMDSFetcher`,
+/// `ContainerMetadataFetcher`): through the proxy the environment names for
+/// that URL when `proxies`, else direct.
+pub trait Connector: Send + Sync + std::fmt::Debug {
+    fn session(&self, base_url: &str, proxies: bool) -> std::sync::Arc<dyn Transport>;
+}

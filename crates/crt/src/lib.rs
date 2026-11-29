@@ -20,6 +20,7 @@ pub mod signal;
 pub mod source_pool;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod transport;
 
 #[doc(inline)]
 pub use runtime::{HttpRuntime, Runtime};

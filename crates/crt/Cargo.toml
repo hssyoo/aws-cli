@@ -14,6 +14,7 @@ loopback = ["crt-sys/testing"]
 [dependencies]
 crt-sys = { path = "../crt-sys" }
 cli-core = { path = "../cli-core" }
+http-wire = { path = "../http-wire" }
 numa = { path = "../numa" }
 sigv4 = { path = "../sigv4" }
 libc.workspace = true
