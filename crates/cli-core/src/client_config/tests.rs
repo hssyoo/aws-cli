@@ -168,7 +168,7 @@ fn checksum_and_user_agent_sources_are_bounded() -> Result<(), PythonReason> {
 }
 #[test]
 fn app_id_follows_the_chain_within_the_header_bound() -> Result<(), PythonReason> {
-    use super::user_agent::SUPPLIED_BYTES_MAX;
+    use botocore_runtime::user_agent::SUPPLIED_BYTES_MAX;
     let text = "[default]\nsdk_ua_app_id = fromprofile\n\
         [profile nested]\nsdk_ua_app_id =\n  key = value\n";
     let nested = Globals {

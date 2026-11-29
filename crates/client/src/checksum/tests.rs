@@ -11,7 +11,7 @@ use crate::credentials::{CredentialError, CredentialSource, SigningCredentials};
 use crate::endpoint::{EndpointConfig, EndpointData, EndpointInputs};
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use crate::useragent::{SessionExtras, UserAgentContext};
-use cli_core::client_config::user_agent::{Host, Versions};
+use botocore_runtime::user_agent::{Host, Versions};
 use model::schema::OperationSchema;
 use model::shapes::Model;
 use std::path::PathBuf;

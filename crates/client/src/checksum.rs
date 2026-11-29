@@ -29,7 +29,7 @@ use crate::admission::Unsupported;
 use crate::error::CallError;
 use crate::hooks::HookError;
 use crate::http::{Headers, HttpRequest, HttpResponse};
-use cli_core::client_config::user_agent::{Feature, Features};
+use botocore_runtime::user_agent::{Feature, Features};
 use cli_core::client_config::{ChecksumMode, ClientSettings};
 use model::schema::{OperationSchema, ShapeType};
 use model::value::{Map, Value};

@@ -106,7 +106,7 @@ pub fn source<'a>(
     models: ModelSource<'a>,
     customizations: &'static [&'static Customization],
 ) -> crate::ServiceSource<'a> {
-    let versions = cli_core::client_config::user_agent::Versions {
+    let versions = botocore_runtime::user_agent::Versions {
         cli: "2.0.0",
         crt: "0.0.0",
         rust: "1.96.0",

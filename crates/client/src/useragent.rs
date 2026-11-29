@@ -5,12 +5,12 @@
 //! run; Python's come in set order (useragent.py
 //! `UserAgentString._build_feature_metadata` joins a set), which varies.
 //!
-//! [`render`]: cli_core::client_config::user_agent::render
+//! [`render`]: botocore_runtime::user_agent::render
 use crate::endpoint::{EndpointParams, ParamValue};
-use cli_core::client_config::ClientSettings;
-use cli_core::client_config::user_agent::{
+use botocore_runtime::user_agent::{
     self, Distribution, Extras, Feature, Features, Host, Inputs, Versions,
 };
+use cli_core::client_config::ClientSettings;
 
 /// The process facts the header states, read once by the caller
 /// ([`user_agent::host`], [`user_agent::distribution`]), and the extras the

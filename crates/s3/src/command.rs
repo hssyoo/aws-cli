@@ -257,7 +257,8 @@ pub fn client_options(
     client: &cli_core::client_config::ClientConfig,
     uploads: bool,
 ) -> RuntimeOptions {
-    use cli_core::client_config::{ChecksumMode, Trust, user_agent};
+    use botocore_runtime::user_agent;
+    use cli_core::client_config::{ChecksumMode, Trust};
     let checksum = |mode| match mode {
         ChecksumMode::WhenSupported => crt::runtime::ChecksumMode::WhenSupported,
         ChecksumMode::WhenRequired => crt::runtime::ChecksumMode::WhenRequired,
@@ -300,7 +301,7 @@ pub fn client_options(
         }),
         request_checksum_calculation: checksum(client.settings.request_checksum.value),
         response_checksum_validation: checksum(client.settings.response_checksum.value),
-        user_agent: user_agent::assemble(
+        user_agent: cli_core::client_config::user_agent::assemble(
             client,
             &user_agent::host(),
             user_agent::distribution().as_ref(),
@@ -318,7 +319,7 @@ pub fn client_options(
 /// pages it requests (botocore/paginate.py), and transfers through a client
 /// that never registers it.
 pub fn listing_user_agent(client: &cli_core::client_config::ClientConfig) -> String {
-    use cli_core::client_config::user_agent;
+    use botocore_runtime::user_agent;
     let mut inputs = client.user_agent_inputs(false);
     inputs.features.insert(user_agent::Feature::Paginator);
     user_agent::render(
@@ -338,7 +339,7 @@ pub fn listing_user_agent(client: &cli_core::client_config::ClientConfig) -> Str
 /// CRT's done callback, outside the command's context
 /// (`DeleteSourceSubscriber`).
 pub fn source_delete_user_agent(client: &cli_core::client_config::ClientConfig) -> String {
-    use cli_core::client_config::user_agent;
+    use botocore_runtime::user_agent;
     let mut inputs = client.user_agent_inputs(false);
     inputs
         .features
@@ -356,8 +357,8 @@ pub fn source_delete_user_agent(client: &cli_core::client_config::ClientConfig) 
 
 /// The versions every native client's User-Agent names: this CLI's, the
 /// CRT's it was built with, and the compiler's.
-pub fn user_agent_versions() -> cli_core::client_config::user_agent::Versions<'static> {
-    cli_core::client_config::user_agent::Versions {
+pub fn user_agent_versions() -> botocore_runtime::user_agent::Versions<'static> {
+    botocore_runtime::user_agent::Versions {
         cli: cli_core::AWS_CLI_VERSION,
         crt: env!("AWSCRT_VERSION"),
         rust: env!("RUST_VERSION"),

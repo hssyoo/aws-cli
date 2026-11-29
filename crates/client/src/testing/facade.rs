@@ -28,8 +28,8 @@ pub use crate::hooks::Customization;
 pub use crate::http::{Headers, HttpRequest, HttpResponse};
 pub use crate::protocol::{BlobHandler, ParseOptions, Serialized, TimestampHandler};
 pub use crate::testing::{FixedRuntime, InMemoryTransport};
+pub use botocore_runtime::user_agent::{Distribution, Host, Versions};
 pub use cli_core::client_config::ClientSettings;
-pub use cli_core::client_config::user_agent::{Distribution, Host, Versions};
 pub use model::shapes::Model;
 pub use timestamp::Timestamp;
 

@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 awscli-argparse = { path = "../awscli-argparse" }
 awscli-config = { path = "../awscli-config" }
+botocore-runtime = { path = "../botocore-runtime" }
 cli-core = { path = "../cli-core" }
 client = { path = "../client" }
 command = { path = "../command" }

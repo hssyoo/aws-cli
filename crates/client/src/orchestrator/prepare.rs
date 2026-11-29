@@ -10,7 +10,7 @@ use crate::error::CallError;
 use crate::http::HttpRequest;
 use crate::interceptors::InterceptorContext;
 use crate::protocol::Serialized;
-use cli_core::client_config::user_agent::Features;
+use botocore_runtime::user_agent::Features;
 use model::schema::{Flag, OperationSchema};
 use model::validate::{Validation, validate_input};
 use model::value::{Map, Value};

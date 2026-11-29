@@ -4,6 +4,7 @@ pub use crate::endpoint_config::AddressingStyle;
 use crate::endpoint_config::S3Block;
 use crate::{EnvMap, aws_profile, cli_error::PythonReason, shared_config};
 use awscli_config::ParsedFiles;
+use botocore_runtime::retry::RetryMode;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 mod ca_bundle;
@@ -301,12 +302,6 @@ impl<T> Resolved<T> {
     }
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RetryMode {
-    #[default]
-    Standard,
-    Adaptive,
-}
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChecksumMode {
     #[default]
     WhenSupported,
@@ -496,18 +491,18 @@ impl ClientConfig {
             .map_or(u64::from(ATTEMPTS_DEFAULT), |configured| configured.value)
     }
     /// The user agent's inputs for the record and whether the command
-    /// uploads, besides the host facts and versions [`user_agent::render`]
+    /// uploads, besides the host facts and versions [`botocore_runtime::user_agent::render`]
     /// takes.
-    pub fn user_agent_inputs(&self, uploads: bool) -> user_agent::Inputs<'_> {
+    pub fn user_agent_inputs(&self, uploads: bool) -> botocore_runtime::user_agent::Inputs<'_> {
         let settings = &self.settings;
-        user_agent::Inputs {
+        botocore_runtime::user_agent::Inputs {
             execution_env: settings.execution_env.as_ref().map(|v| v.value.as_slice()),
             features: self.user_agent_features(uploads),
             retry_mode: settings.retry_mode().value,
             app_id: settings.app_id.as_ref().map(|v| v.value.as_slice()),
-            extras: user_agent::Extras {
-                installer: user_agent::INSTALLER,
-                prompt: user_agent::PROMPT,
+            extras: botocore_runtime::user_agent::Extras {
+                installer: botocore_runtime::user_agent::INSTALLER,
+                prompt: botocore_runtime::user_agent::PROMPT,
                 command: &settings.command,
             },
         }
@@ -519,8 +514,8 @@ impl ClientConfig {
     /// uploads that calculate checksums; a configured endpoint; and the agentic
     /// callers. Whether the command uploads is the one fact the record cannot
     /// know.
-    pub fn user_agent_features(&self, uploads: bool) -> user_agent::Features {
-        use user_agent::Feature;
+    pub fn user_agent_features(&self, uploads: bool) -> botocore_runtime::user_agent::Features {
+        use botocore_runtime::user_agent::Feature;
         let mut features = self.settings.user_agent_features();
         match self.command {
             Command::Ls => {
@@ -534,9 +529,9 @@ impl ClientConfig {
         }
         features
     }
-    fn transfer_features(&self, uploads: bool) -> user_agent::Features {
-        use user_agent::Feature;
-        let mut features = user_agent::Features::default();
+    fn transfer_features(&self, uploads: bool) -> botocore_runtime::user_agent::Features {
+        use botocore_runtime::user_agent::Feature;
+        let mut features = botocore_runtime::user_agent::Features::default();
         features.insert(Feature::S3Transfer);
         if let Some(persona) = &self.persona {
             features.insert(match persona.value {

@@ -4,6 +4,14 @@
 //! and the model client's both build on them.
 use std::time::Duration;
 
+/// A client's retry mode (`retry_mode`), which the User-Agent reports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RetryMode {
+    #[default]
+    Standard,
+    Adaptive,
+}
+
 /// The longest backoff (`ExponentialBackoff._MAX_BACKOFF`).
 pub const BACKOFF_MAX: Duration = Duration::from_secs(20);
 

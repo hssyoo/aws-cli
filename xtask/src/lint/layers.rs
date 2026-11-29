@@ -27,7 +27,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("awscli-argparse", &["pytext"]),
     ("awscli-config", &[]),
     // botocore's runtime behaviour both client stacks share: exception
-    // texts and standard retry. It knows no CLI.
+    // texts, standard retry and the User-Agent. It knows no CLI.
     ("botocore-runtime", &[]),
     ("build-support", &[]),
     ("crt-sys", &["build-support"]),
@@ -115,10 +115,11 @@ const MODEL_TOOLS: &[&str] = &[
     "pyload",
     "service-command",
 ];
-const SERVICE_ERRORS: &[&str] = &["botocore-runtime", "cli-core", "client", "format", "model"];
+const SERVICE_ERRORS: &[&str] = &["cli-core", "client", "format", "model"];
 const SERVICE_COMMAND: &[&str] = &[
     "awscli-argparse",
     "awscli-config",
+    "botocore-runtime",
     "cli-core",
     "client",
     "command",

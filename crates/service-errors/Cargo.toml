@@ -7,7 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-botocore-runtime = { path = "../botocore-runtime" }
 cli-core = { path = "../cli-core" }
 client = { path = "../client" }
 format = { path = "../format" }

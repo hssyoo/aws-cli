@@ -10,8 +10,8 @@ use crate::credentials::{CredentialError, CredentialSource, SigningCredentials};
 use crate::endpoint::{EndpointConfig, EndpointData, EndpointInputs};
 use crate::http::{Headers, HttpResponse};
 use crate::testing::{FixedRuntime, InMemoryTransport};
+use botocore_runtime::user_agent::{Host, Versions};
 use cli_core::client_config::ClientSettings;
-use cli_core::client_config::user_agent::{Host, Versions};
 use model::shapes::Model;
 use std::sync::Arc;
 

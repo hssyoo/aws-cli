@@ -53,6 +53,9 @@ dependencies = [
 [[package]]
 name = "botocore-runtime"
 version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "build-support"
@@ -83,6 +86,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "command",
  "credentials",
@@ -431,6 +435,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "cli-router",
  "client",
@@ -448,7 +453,6 @@ dependencies = [
 name = "service-errors"
 version = "0.1.0"
 dependencies = [
- "botocore-runtime",
  "cli-core",
  "client",
  "credentials",

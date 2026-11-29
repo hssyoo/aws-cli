@@ -2,7 +2,8 @@
 //! each setting the generic path audits. The fake source's `sts` stands
 //! for any client that is not S3's.
 use super::*;
-use cli_core::client_config::{Resolved, RetryMode, Source};
+use botocore_runtime::retry::RetryMode;
+use cli_core::client_config::{Resolved, Source};
 
 fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs

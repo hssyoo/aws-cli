@@ -47,7 +47,7 @@ pub struct ClientSettings {
     pub execution_env: Option<Resolved<Vec<u8>>>,
     /// Whether any setting selects an endpoint URL for the service.
     pub endpoint_override: bool,
-    pub agentic_callers: user_agent::Features,
+    pub agentic_callers: botocore_runtime::user_agent::Features,
     /// The provider the credential chain answers from.
     pub credential_source: CredentialSource,
 }
@@ -71,7 +71,7 @@ impl ClientSettings {
             app_id: None,
             execution_env: None,
             endpoint_override: false,
-            agentic_callers: user_agent::Features::default(),
+            agentic_callers: botocore_runtime::user_agent::Features::default(),
             credential_source: CredentialSource::DefaultChain,
         }
     }
@@ -80,8 +80,8 @@ impl ClientSettings {
     /// (`ClientArgsCreator.compute_client_args`), and the two checksum modes
     /// (`_register_checksum_config_feature_ids`), which every client
     /// registers as it is built.
-    pub fn user_agent_features(&self) -> user_agent::Features {
-        use user_agent::Feature;
+    pub fn user_agent_features(&self) -> botocore_runtime::user_agent::Features {
+        use botocore_runtime::user_agent::Feature;
         let mut features = self.agentic_callers;
         if self.endpoint_override {
             features.insert(Feature::EndpointOverride);
@@ -97,13 +97,13 @@ impl ClientSettings {
         features
     }
     /// The feature ids the credential provider that answers registers
-    /// ([`user_agent::credential_features`]): none for a client that does not
+    /// ([`botocore_runtime::user_agent::credential_features`]): none for a client that does not
     /// sign.
-    pub fn credential_features(&self) -> &'static [user_agent::Feature] {
+    pub fn credential_features(&self) -> &'static [botocore_runtime::user_agent::Feature] {
         if !self.signing.value {
             return &[];
         }
-        user_agent::credential_features(self.credential_source.method())
+        botocore_runtime::user_agent::credential_features(self.credential_source.method())
     }
     /// The retry mode the client runs: the configured one, or botocore's
     /// `standard` (`ClientArgsCreator._compute_retry_mode`).
