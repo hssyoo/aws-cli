@@ -2,10 +2,11 @@
 //! service on loopback, onto the wire and through a refresh.
 use super::super::{MINUTE, TestResult, access_key, clock, list, parse, serve};
 use crate::credentials::Chain;
-use ::credentials::{InstanceMetadataSettings, Profile, Transport, TransportError};
+use ::credentials::{InstanceMetadataSettings, Profile};
 use cli_core::proxy::{Forward, ForwardProxy};
 use cli_core::{EnvMap, SnapshotEnv};
 use crt::s3::NO_CREDENTIALS_ERROR_CODE;
+use http_wire::{Headers, HttpRequest, Method, Timeouts, Transport, TransportError, Url};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -503,10 +504,16 @@ fn the_transport_names_a_handshake_that_fails_or_stalls_as_a_connection_s() -> T
         forward,
         clients: Mutex::new(vec![runtime.http_client()]),
     };
-    let token = |address: SocketAddr| ::credentials::Request {
-        method: "PUT",
-        url: format!("https://{address}/latest/api/token"),
-        headers: Vec::new(),
+    let token = |address: SocketAddr| HttpRequest {
+        method: Method::Put,
+        url: Url {
+            scheme: "https".into(),
+            authority: address.to_string(),
+            path: "/latest/api/token".into(),
+            query: String::new(),
+        },
+        headers: Headers::new(),
+        body: Vec::new(),
     };
     for (alert, error) in [
         (true, TransportError::Connect),
@@ -514,7 +521,8 @@ fn the_transport_names_a_handshake_that_fails_or_stalls_as_a_connection_s() -> T
     ] {
         let endpoint = Handshakes::start(alert)?;
         let started = std::time::Instant::now();
-        let answer = session(Forward::Direct).send(&token(endpoint.address), TIMEOUT);
+        let answer =
+            session(Forward::Direct).send(&token(endpoint.address), Timeouts::both(TIMEOUT));
         let waited = started.elapsed();
         assert_eq!(answer.map(drop), Err(error));
         assert!(alert || waited >= TIMEOUT, "{waited:?}");
@@ -524,7 +532,8 @@ fn the_transport_names_a_handshake_that_fails_or_stalls_as_a_connection_s() -> T
     let endpoint = Handshakes::start(true)?;
     let proxy = ForwardProxy::parse(&format!("http://{}", endpoint.address));
     let proxy = proxy.ok_or("the proxy's URL does not parse")?;
-    let tunnelled = session(Forward::Proxy(proxy)).send(&token(endpoint.address), TIMEOUT);
+    let tunnelled =
+        session(Forward::Proxy(proxy)).send(&token(endpoint.address), Timeouts::both(TIMEOUT));
     assert!(
         matches!(tunnelled, Err(TransportError::Client { .. })),
         "{tunnelled:?}"
@@ -550,12 +559,14 @@ fn a_header_value_with_a_line_end_is_refused_without_being_shown() -> TestResult
         forward: Forward::Direct,
         clients: Mutex::new(vec![runtime.http_client()]),
     };
-    let request = ::credentials::Request {
-        method: "GET",
-        url: format!("http://{}{ROLE_PATH}", listener.local_addr()?),
-        headers: vec![("x-aws-ec2-metadata-token", "MARKER-token\n".to_owned())],
+    let request = HttpRequest {
+        method: Method::Get,
+        url: Url::parse(&format!("http://{}{ROLE_PATH}", listener.local_addr()?))
+            .ok_or("the URL does not parse")?,
+        headers: Headers::from_pairs([("x-aws-ec2-metadata-token", "MARKER-token\n")]),
+        body: Vec::new(),
     };
-    let answer = session.send(&request, Duration::from_secs(2));
+    let answer = session.send(&request, Timeouts::both(Duration::from_secs(2)));
     let Err(TransportError::Client { reason }) = answer else {
         return Err(format!("{answer:?}").into());
     };

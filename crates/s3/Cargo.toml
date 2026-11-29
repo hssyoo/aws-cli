@@ -16,6 +16,7 @@ numa = { path = "../numa" }
 crt = { path = "../crt" }
 endpoint-rules = { path = "../endpoint-rules" }
 credentials = { path = "../credentials" }
+http-wire = { path = "../http-wire" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }
 model = { path = "../model" }

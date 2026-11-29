@@ -398,7 +398,7 @@ pub fn select(
 }
 
 /// Signs `request` as `SigV4Auth.add_auth` does: over the Host the
-/// transport sends for its URL (both come from `credentials::Location`, so
+/// transport sends for its URL (both come from `http_wire::Location`, so
 /// the signed Host is the Host on the wire), the body's
 /// SHA-256, and the session token, replacing any signing header the
 /// request already carries.
@@ -456,7 +456,7 @@ fn sign_as(
     request: &mut HttpRequest,
 ) {
     let url = request.url.to_string();
-    let host = credentials::Location::parse(&url, false).map_or_else(
+    let host = http_wire::Location::parse(&url, false).map_or_else(
         || request.url.authority.to_ascii_lowercase(),
         |location| location.host_header,
     );

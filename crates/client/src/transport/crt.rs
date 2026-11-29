@@ -14,7 +14,7 @@
 //!   `Accept-Encoding: identity` first (`putrequest`), each unless the
 //!   request has its own, then the request's headers in order. The Host is
 //!   the one the request was signed with: both come from
-//!   [`credentials::Location`], so a signature always covers the Host that
+//!   [`http_wire::Location`], so a signature always covers the Host that
 //!   goes out.
 //! - **The response body** comes back as it arrived, a `Content-Encoding`
 //!   not undone, as botocore reads it (`URLLib3Session.send` passes
@@ -30,7 +30,7 @@
 use super::{Timeouts, Transport, TransportError};
 use crate::http::{Headers, HttpRequest, HttpResponse};
 use cli_core::proxy::{Environment, Forward, ForwardProxy};
-use credentials::Location;
+use http_wire::Location;
 use std::sync::Arc;
 
 /// How many connections each server's pool keeps: botocore's

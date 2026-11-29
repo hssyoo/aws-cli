@@ -661,7 +661,7 @@ fn the_signed_host_is_the_host_the_transport_sends() -> TestResult {
         ("http://127.0.0.1:8080/", "127.0.0.1:8080"),
         ("http://localhost:443/", "localhost:443"),
     ] {
-        let location = ::credentials::Location::parse(url, false).ok_or(url)?;
+        let location = http_wire::Location::parse(url, false).ok_or(url)?;
         let (scheme, rest) = url.split_once("://").ok_or(url)?;
         let authority = rest.split('/').next().unwrap_or(rest);
         assert_eq!(location.host_header, host, "{url}");

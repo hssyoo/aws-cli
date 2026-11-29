@@ -1,11 +1,12 @@
 use super::*;
 use crate::tests::{TestResult, Time, env, files, no_container};
 use crate::{Profile, RoleFetcher, default_resolver};
+use http_wire::{Headers, HttpRequest, HttpResponse, Timeouts};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-type Answer = Result<Response, TransportError>;
+type Answer = Result<HttpResponse, TransportError>;
 /// A request's URL and its headers.
 type Seen = (String, Vec<(&'static str, String)>);
 
@@ -18,9 +19,10 @@ struct Script {
 }
 
 impl Transport for Script {
-    fn send(&self, request: &Request, timeout: Duration) -> Answer {
+    fn send(&self, request: &HttpRequest, timeouts: Timeouts) -> Answer {
+        assert_eq!(timeouts.connect, timeouts.read, "one timeout for both");
         let mut sent = self.sent.lock().unwrap_or_else(|lock| lock.into_inner());
-        sent.push((request.clone(), timeout));
+        sent.push((crate::tests::sent(request), timeouts.read));
         let mut answers = self.answers.lock().unwrap_or_else(|lock| lock.into_inner());
         answers.pop_front().unwrap_or(Err(TransportError::Client {
             reason: "the test scripted no answer".into(),
@@ -61,8 +63,9 @@ fn ok(body: &str) -> Answer {
 }
 
 fn status(status: u16, body: &str) -> Answer {
-    Ok(Response {
+    Ok(HttpResponse {
         status,
+        headers: Headers::new(),
         body: body.into(),
     })
 }

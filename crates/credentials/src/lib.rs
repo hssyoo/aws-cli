@@ -34,8 +34,8 @@ pub use container::{
 pub use env::EnvProvider;
 #[doc(inline)]
 pub use imds::{
-    Fetcher, InstanceMetadataProvider, InstanceMetadataSettings, Location, Request, Response,
-    RoleCredentials, RoleFetcher, Timeout, Transport, TransportError,
+    Fetcher, InstanceMetadataProvider, InstanceMetadataSettings, RoleCredentials, RoleFetcher,
+    Timeout,
 };
 #[doc(inline)]
 pub use process::{ProcessOutput, ProcessProvider, Runner};

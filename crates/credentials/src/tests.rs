@@ -5,6 +5,27 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+/// What a stand-in transport was sent, as the fetcher built it: the
+/// method, the URL, and the headers by the names the fetchers use.
+pub(crate) fn sent(request: &http_wire::HttpRequest) -> crate::imds::Request {
+    const NAMES: [&str; 5] = [
+        "x-aws-ec2-metadata-token-ttl-seconds",
+        "x-aws-ec2-metadata-token",
+        "User-Agent",
+        "Accept",
+        "Authorization",
+    ];
+    let headers = request.headers.iter().map(|(name, value)| {
+        let known = NAMES.iter().find(|known| **known == name);
+        (known.copied().unwrap_or("unknown"), value.to_owned())
+    });
+    crate::imds::Request {
+        method: request.method.as_str(),
+        url: request.url.to_string(),
+        headers: headers.collect(),
+    }
+}
+
 pub(crate) type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// A clock that a test moves, in whole seconds since the epoch.

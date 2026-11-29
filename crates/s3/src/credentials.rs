@@ -63,19 +63,21 @@
 //! ends at the service's configured timeout: see [`crt::http`].
 use ::credentials::{
     Clock, ContainerEndpoint, ContainerFetch, ContainerFetcher, Credentials, Fetcher,
-    InstanceMetadataSettings, LoadError, Loaded, Location, Profile, RefreshError, Resolver,
-    RoleFetcher, Transport, TransportError, default_resolver,
+    InstanceMetadataSettings, LoadError, Loaded, Profile, RefreshError, Resolver, RoleFetcher,
+    default_resolver,
 };
 use awscli_config::ParsedFiles;
 use cli_core::EnvMap;
 use cli_core::proxy::{Forward, ForwardProxy};
 use crt::credentials::{Delegate, Query, Source, Unavailable, View};
 use crt::http::{Client, Error as HttpError};
+use http_wire::{
+    Headers, HttpRequest, HttpResponse, Location, Timeouts, Transport, TransportError,
+};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
 
 /// The credentials a chain found, as botocore's session holds the result of
 /// `get_credentials()` for a client: found once, then asked for by every
@@ -388,9 +390,7 @@ struct Service {
 }
 
 impl Transport for Service {
-    /// Sends through the newest runtime that is still there. `timeout` is
-    /// botocore's one number for the connect and for each read
-    /// (`IMDSFetcher.__init__`).
+    /// Sends through the newest runtime that is still there.
     ///
     /// The requests carry what `http.client` adds to botocore's own: the
     /// Host header and `Accept-Encoding: identity` first, and the body's
@@ -398,16 +398,16 @@ impl Transport for Service {
     /// ([`crt::http::Request::body`]).
     fn send(
         &self,
-        request: &::credentials::Request,
-        timeout: Duration,
-    ) -> Result<::credentials::Response, TransportError> {
+        request: &HttpRequest,
+        timeouts: Timeouts,
+    ) -> Result<HttpResponse, TransportError> {
+        let url = request.url.to_string();
         let proxy = match &self.forward {
             Forward::Direct => None,
             Forward::Proxy(proxy) => Some(proxy),
             Forward::Unsupported => return Err(TransportError::NoRoute),
         };
-        let location =
-            Location::parse(&request.url, proxy.is_some()).ok_or(TransportError::InvalidUrl)?;
+        let location = Location::parse(&url, proxy.is_some()).ok_or(TransportError::InvalidUrl)?;
         if location.tls && proxy.is_some() {
             return Err(tunnel_unsupported());
         }
@@ -426,17 +426,12 @@ impl Transport for Service {
             ("Host", location.host_header.as_str()),
             ("Accept-Encoding", "identity"),
         ];
-        headers.extend(
-            request
-                .headers
-                .iter()
-                .map(|(name, value)| (*name, value.as_str())),
-        );
+        headers.extend(request.headers.iter());
         let sent = crt::http::Request {
             host,
             port,
             tls: location.tls,
-            method: request.method,
+            method: request.method.as_str(),
             target: &location.target,
             headers: &headers,
             body: &[],
@@ -445,8 +440,8 @@ impl Transport for Service {
             // botocore's metadata fetchers build their session with
             // urllib3's default socket options, whatever `tcp_keepalive` says.
             keep_alive: false,
-            connect_timeout: timeout,
-            read_timeout: timeout,
+            connect_timeout: timeouts.connect,
+            read_timeout: timeouts.read,
         };
         // Copied out, so nothing is sent under the lock.
         let clients = lock(&self.clients).clone();
@@ -458,8 +453,9 @@ impl Transport for Service {
             }
         }
         match answer {
-            Ok(response) => Ok(::credentials::Response {
+            Ok(response) => Ok(HttpResponse {
                 status: response.status,
+                headers: Headers::new(),
                 body: response.body,
             }),
             Err(error) => Err(transport_error(error, proxy)),
