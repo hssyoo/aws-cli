@@ -330,8 +330,9 @@ fn a_service_with_nothing_to_give_leaves_the_chain_with_nothing() -> TestResult 
 }
 
 /// A command may build a client only to validate it, and then the client
-/// that sends its requests. The first asks the service, and a refresh asks
-/// through the one that is left.
+/// that sends its requests. The walk asked the service before either
+/// existed, and a refresh asks it again through the walk's own session,
+/// whichever clients are left.
 #[test]
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn a_refresh_asks_through_the_runtime_that_is_still_there() -> TestResult {

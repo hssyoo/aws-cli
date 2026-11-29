@@ -67,10 +67,60 @@ fn the_predicted_provider_is_a_native_provider_and_each_is_predicted() {
         CredentialSource::Container,
         CredentialSource::DefaultChain,
     ];
-    let predicted: BTreeSet<_> = variants.iter().map(|source| source.method()).collect();
-    let native: BTreeSet<_> = native_methods()
-        .into_iter()
-        .filter(|method| *method != "config-file")
+    // A variant added to the prediction fails to compile here until it is
+    // listed above.
+    let listed = |source: CredentialSource| match source {
+        CredentialSource::Environment
+        | CredentialSource::SharedProfile
+        | CredentialSource::Process
+        | CredentialSource::Container
+        | CredentialSource::DefaultChain => (),
+    };
+    variants.into_iter().for_each(listed);
+    let predicted: Vec<_> = variants.iter().map(|source| source.method()).collect();
+    assert_eq!(prediction_mismatch(&predicted, PROVIDERS), None);
+}
+
+/// Why the predicted providers' methods are not the native providers'
+/// (`config-file` named by `shared-credentials-file`), if they are not.
+fn prediction_mismatch(predicted: &[&str], providers: &[ProviderInfo]) -> Option<String> {
+    let predicted: BTreeSet<_> = predicted.iter().copied().collect();
+    let native: BTreeSet<_> = providers
+        .iter()
+        .filter(|info| info.native && info.method != "config-file")
+        .map(|info| info.method)
         .collect();
-    assert_eq!(predicted, native);
+    (predicted != native).then(|| format!("predicted {predicted:?}, native {native:?}"))
+}
+
+/// The prediction check attacked: a predicted provider the chain lacks, a
+/// native provider never predicted, and a provider ported in the table but
+/// not in the prediction are each caught.
+#[test]
+fn a_prediction_out_of_step_with_the_table_is_caught() {
+    let predicted = [
+        "env",
+        "shared-credentials-file",
+        "custom-process",
+        "container-role",
+        "iam-role",
+    ];
+    assert_eq!(prediction_mismatch(&predicted, PROVIDERS), None);
+    let missing = [
+        "assume-role",
+        "env",
+        "shared-credentials-file",
+        "custom-process",
+        "container-role",
+        "iam-role",
+    ];
+    assert!(prediction_mismatch(&missing, PROVIDERS).is_some());
+    assert!(prediction_mismatch(&predicted[1..], PROVIDERS).is_some());
+    let mut ported = PROVIDERS.to_vec();
+    for info in &mut ported {
+        if info.method == "login" {
+            info.native = true;
+        }
+    }
+    assert!(prediction_mismatch(&predicted, &ported).is_some());
 }
