@@ -154,15 +154,15 @@ fn smithy_merge_lets_the_member_win_and_flags_add() -> Result<()> {
     let (a, b, c) = (a?, b?, c?);
     let mut target = KnownTraits::default();
     target.flags.set(Flag::Sensitive, true);
-    target.json_name = Some(a);
+    target.location_name = Some(a);
     target.pattern = Some(b);
     let mut member = KnownTraits::default();
     member.flags.set(Flag::HostLabel, true);
-    member.json_name = Some(c);
+    member.location_name = Some(c);
     member.min = Some(Bound::Integer(1));
     let merged = target.overlaid(&member);
     assert!(merged.flags.is(Flag::Sensitive) && merged.flags.is(Flag::HostLabel));
-    assert_eq!(merged.json_name, Some(c));
+    assert_eq!(merged.location_name, Some(c));
     assert_eq!(merged.pattern, Some(b));
     assert_eq!(merged.min, Some(Bound::Integer(1)));
     assert_eq!(KnownTraits::default().overlaid(&target), target);
@@ -176,10 +176,10 @@ fn cold_maps_take_only_what_belongs_there() -> Result<()> {
     cold.insert("smithy.api#documentation", json!("text"))?;
     assert_eq!(cold.get("c2j#event"), Some(&json!(true)));
     let refusals = [
-        cold.insert("smithy.api#jsonName", json!("x")),
+        cold.insert("c2j#locationName", json!("x")),
         cold.insert("acme#custom", json!(1)),
         cold.insert("c2j#event", json!(false)),
-        cold.insert_unknown("smithy.api#jsonName", json!(1), Site::Service, "k"),
+        cold.insert_unknown("c2j#locationName", json!(1), Site::Service, "k"),
         cold.insert_unknown("acme#a$b", json!(1), Site::Service, "k"),
         cold.insert_unknown("c2j#newKey", json!(1), Site::Service, "k"),
         cold.insert_unknown("acme", json!(1), Site::Service, "k"),

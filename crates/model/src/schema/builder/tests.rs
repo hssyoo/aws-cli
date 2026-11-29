@@ -297,7 +297,7 @@ fn ids_from_another_builder_are_refused() -> Result<()> {
     assert_eq!(kind(b.add_member(far, "M", far, INHERIT)), "Foreign");
     let s = b.declare("S", ShapeType::String, None)?;
     let known = KnownTraits {
-        json_name: Some(foreign),
+        location_name: Some(foreign),
         ..KnownTraits::default()
     };
     b.set_traits(s, known, ColdTraits::default())?;

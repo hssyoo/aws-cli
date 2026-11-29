@@ -142,8 +142,7 @@ impl<'a> C2jTraits<'a> {
             "document" => self.document = Some(value),
             "union" => self.union = Some(value),
             "locationName" => {
-                let name = text("locationName")?;
-                (known.location_name, known.json_name, known.xml_name) = (name, name, name);
+                known.location_name = text("locationName")?;
             }
             "queryName" => known.ec2_query_name = text("queryName")?,
             "location" => known.location = text("location")?,

@@ -245,8 +245,6 @@ text_accessors! {
     location,
     /// Raw `locationName`.
     location_name,
-    json_name,
-    xml_name,
     ec2_query_name,
     payload,
     pattern,

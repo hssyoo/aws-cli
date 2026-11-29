@@ -469,8 +469,7 @@ impl<'a> Walk<'a> {
             "smithy.api#jsonName" | "smithy.api#xmlName" => {
                 // The other family's name is unread, as botocore never sees it.
                 if (id == "smithy.api#xmlName") == self.xml && known.location.is_none() {
-                    let name = Some(self.intern(value, id)?);
-                    (known.location_name, known.json_name, known.xml_name) = (name, name, name);
+                    known.location_name = Some(self.intern(value, id)?);
                 }
             }
             _ => return Ok(false),
@@ -499,8 +498,8 @@ impl<'a> Walk<'a> {
         Ok(true)
     }
 
-    /// An HTTP binding: botocore's raw `location`, and its `locationName`
-    /// as every name slot, whatever the location (DESIGN §4.2).
+    /// An HTTP binding: botocore's raw `location`, and its `locationName`,
+    /// whatever the location (DESIGN §4.2).
     fn locate(
         &mut self,
         known: &mut KnownTraits,
@@ -509,8 +508,7 @@ impl<'a> Walk<'a> {
     ) -> Result<(), FixtureError> {
         known.location = Some(self.builder.intern(location)?);
         if let Some(name) = name {
-            let name = Some(self.builder.intern(name)?);
-            (known.location_name, known.json_name, known.xml_name) = (name, name, name);
+            known.location_name = Some(self.builder.intern(name)?);
         }
         Ok(())
     }

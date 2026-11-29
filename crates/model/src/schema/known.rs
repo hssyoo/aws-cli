@@ -1,6 +1,17 @@
 //! Trait storage: Smithy trait ids, the typed slots code reads, and the
 //! views over the raw texts.
 //!
+//! The slots are botocore's reading of a description, addressed by Smithy
+//! ids: what a slot holds is what botocore reads from `service-2.json`
+//! (one `locationName`, a raw `location`, truthy C2J flags), and a codec
+//! reads that, never a Smithy trait's own semantics. A Smithy front-end
+//! lowers its traits into these slots (`jsonName` or `xmlName` by the
+//! protocol, `httpHeader` into `location` and `locationName`), and so
+//! cannot represent a model whose `jsonName` and `xmlName` differ or that
+//! serves two protocols with different names. The alternative, kept open:
+//! store Smithy's own traits and derive one botocore view per protocol in
+//! this crate, which the codecs would read instead of these slots.
+//!
 //! Every C2J key or Smithy trait lands in exactly one place: a slot, if any
 //! code reads it, else the cold map. [`KNOWN`] says which for each known id;
 //! an id it does not list is unknown, kept in the cold map and recorded as
@@ -109,8 +120,11 @@ known_traits! {
     JSON_VALUE = "c2j#jsonvalue" => Slot ["jsonvalue"] flag JsonValue: Implemented,
     LOCATION = "c2j#location" => Slot ["location"]: Implemented,
     LOCATION_NAME = "c2j#locationName" => Slot ["locationName"]: Implemented,
-    JSON_NAME = "smithy.api#jsonName" => Slot ["locationName"]: Implemented,
-    XML_NAME = "smithy.api#xmlName" => Slot ["locationName"]: Implemented,
+    // The body names: botocore has one `locationName` per member, so a
+    // Smithy front-end translates the protocol's family into the
+    // `c2j#locationName` slot, as it does the HTTP bindings below.
+    JSON_NAME = "smithy.api#jsonName" => Ignored []: Implemented,
+    XML_NAME = "smithy.api#xmlName" => Ignored []: Implemented,
     EC2_QUERY_NAME = "aws.protocols#ec2QueryName" => Slot ["queryName"]: Implemented,
     HTTP_PAYLOAD = "smithy.api#httpPayload" => Slot ["payload"]: Implemented,
     TIMESTAMP_FORMAT = "smithy.api#timestampFormat" => Slot ["timestampFormat"]: Implemented,
@@ -327,8 +341,6 @@ pub struct KnownTraits {
     pub location: Option<StrId>,
     /// Raw C2J `locationName` (botocore's `serialization['name']`).
     pub location_name: Option<StrId>,
-    pub json_name: Option<StrId>,
-    pub xml_name: Option<StrId>,
     pub ec2_query_name: Option<StrId>,
     /// A structure's payload member name; it may name no member.
     pub payload: Option<StrId>,
@@ -363,8 +375,6 @@ impl KnownTraits {
             flags: TraitFlags(self.flags.0 | over.flags.0),
             location: pick(&over.location, &self.location),
             location_name: pick(&over.location_name, &self.location_name),
-            json_name: pick(&over.json_name, &self.json_name),
-            xml_name: pick(&over.xml_name, &self.xml_name),
             ec2_query_name: pick(&over.ec2_query_name, &self.ec2_query_name),
             payload: pick(&over.payload, &self.payload),
             timestamp_format: pick(&over.timestamp_format, &self.timestamp_format),
@@ -386,8 +396,6 @@ impl KnownTraits {
         let single = [
             self.location,
             self.location_name,
-            self.json_name,
-            self.xml_name,
             self.ec2_query_name,
             self.payload,
             self.timestamp_format,
@@ -415,8 +423,6 @@ impl KnownTraits {
         let present = match id {
             traits::LOCATION => self.location.is_some(),
             traits::LOCATION_NAME => self.location_name.is_some(),
-            traits::JSON_NAME => self.json_name.is_some(),
-            traits::XML_NAME => self.xml_name.is_some(),
             traits::EC2_QUERY_NAME => self.ec2_query_name.is_some(),
             traits::HTTP_PAYLOAD => self.payload.is_some(),
             traits::TIMESTAMP_FORMAT => self.timestamp_format.is_some(),

@@ -116,8 +116,6 @@ pub struct TraitsView<'a> {
     pub flags: Vec<&'static str>,
     pub location: Option<&'a str>,
     pub location_name: Option<&'a str>,
-    pub json_name: Option<&'a str>,
-    pub xml_name: Option<&'a str>,
     pub ec2_query_name: Option<&'a str>,
     pub payload: Option<&'a str>,
     pub timestamp_format: Option<&'a str>,
@@ -263,8 +261,11 @@ impl TraitsView<'_> {
         let single = [
             ("location", self.location),
             ("locationName", self.location_name),
-            ("jsonName", self.json_name),
-            ("xmlName", self.xml_name),
+            // The IR holds one body name, botocore's; the frozen digests
+            // were taken when it was also kept as `jsonName` and `xmlName`,
+            // so the line repeats it under both (a re-bless drops them).
+            ("jsonName", self.location_name),
+            ("xmlName", self.location_name),
             ("queryName", self.ec2_query_name),
             ("payload", self.payload),
             ("timestampFormat", self.timestamp_format),
@@ -469,8 +470,6 @@ fn traits_view(schema: Schema<'_>) -> TraitsView<'_> {
         flags,
         location: schema.location(),
         location_name: schema.location_name(),
-        json_name: schema.json_name(),
-        xml_name: schema.xml_name(),
         ec2_query_name: schema.ec2_query_name(),
         payload: schema.payload(),
         timestamp_format: schema.timestamp_format_text(),
