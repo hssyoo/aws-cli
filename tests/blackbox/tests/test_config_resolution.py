@@ -686,7 +686,7 @@ async def test_config_empty_or_invalid_region_fails_before_request(
 # KeyError from the table of formats, which the general handler prints as
 # the value's repr (customizations/binaryformat.py:28-34, 81-84). An s3 command
 # has no use for either, and the native route does not read them:
-# failures.txt, `parity-gap`.
+# failures.txt, as a native gap.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "setting,status,diagnostic",

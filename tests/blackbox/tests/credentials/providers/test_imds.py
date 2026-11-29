@@ -1075,7 +1075,7 @@ async def test_imds_config_error_follows_top_level_argument_error(
 # `urlparse` also raises for a host whose NFKC form gains a `/`, `?`, `#`,
 # `@`, or `:`, as U+2100 gains its slash. The native route has no
 # normalization tables, takes the URL, and reports the refused setting:
-# failures.txt, `parity-gap`.
+# failures.txt, as a native gap.
 async def test_imds_config_error_follows_endpoint_url_normalization_error(
     scenario: Scenario,
 ) -> None:
@@ -1096,7 +1096,7 @@ async def test_imds_config_error_follows_endpoint_url_normalization_error(
 # what it reports for a command that fails in its own parse, whatever the
 # metadata settings. The native route does not compile JMESPath. It reports
 # the command's usage error, with the same status, or the setting it
-# refuses: failures.txt, `parity-gap`, both.
+# refuses: failures.txt, as native gaps, both.
 @pytest.mark.parametrize(
     "timeout", [None, "1.5"], ids=["valid-settings", "refused-setting"]
 )
@@ -1402,7 +1402,7 @@ async def test_imds_endpoint_login_is_dropped_and_never_shown(
 
 # The AWS CLI names an endpoint it refuses as it is configured, username
 # and password included. The native route deliberately never prints them,
-# which failures.txt lists as a `parity-gap`.
+# which failures.txt lists as a native gap.
 async def test_imds_invalid_endpoint_with_login_is_named_as_configured(
     scenario: Scenario,
 ) -> None:
@@ -1595,7 +1595,7 @@ async def test_imds_refused_proxy_fails_listing(
 # binary's native route has only the simple case: a cleartext proxy that
 # takes no username and password, in front of an `http` endpoint. The AWS
 # CLI logs in to a proxy whose URL has a username and password
-# (httpsession.py:245-256), which failures.txt lists as a `parity-gap`.
+# (httpsession.py:245-256), which failures.txt lists as a native gap.
 async def test_imds_proxy_with_credentials_signs_listing(
     scenario: Scenario,
 ) -> None:
