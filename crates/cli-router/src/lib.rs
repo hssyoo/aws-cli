@@ -473,7 +473,7 @@ fn bind_command(
 /// Whether botocore fails to create the command's client, with an error only
 /// the fallback renders: the region its chain resolves is empty, for which it
 /// builds no valid endpoint, or no valid host label, which its session
-/// refuses (`region::is_valid_name`, `Session._resolve_region_name`); or
+/// refuses (`botocore_runtime::region::is_valid_name`, `Session._resolve_region_name`); or
 /// botocore rejects the selected endpoint, the command line's included,
 /// before any request (`endpoint_config::configured_endpoint_fails`). The command line's URL is
 /// `cli_endpoint` as given, which global resolution passes with a scheme even
@@ -490,7 +490,8 @@ fn client_creation_fails<E: EnvMap>(
         globals.region.as_deref(),
         globals.profile.as_deref(),
     );
-    if region.is_some_and(|name| name.is_empty() || !cli_core::region::is_valid_name(&name)) {
+    if region.is_some_and(|name| name.is_empty() || !botocore_runtime::region::is_valid_name(&name))
+    {
         return true;
     }
     cli_core::endpoint_config::configured_endpoint_fails(

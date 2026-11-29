@@ -530,7 +530,7 @@ impl ServiceInvocation {
             settings: settings.clone(),
             credentials,
             transport,
-            runtime: Arc::new(client::runtime::SystemRuntime::new(
+            runtime: Arc::new(crate::runtime::SystemRuntime::new(
                 cli_core::interrupt::process_state(),
             )),
             customizations: self.customizations,
@@ -675,7 +675,9 @@ impl Transport for LazyTransport {
             client::transport::crt::CrtTransport::new(
                 trust,
                 keep_alive,
-                env,
+                client::transport::crt::Proxies::new(move |url| {
+                    cli_core::proxy::Environment::from_map(&env).forward(url)
+                }),
                 client::transport::crt::Logger::new(debug),
             )
         });

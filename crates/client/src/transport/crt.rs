@@ -29,7 +29,7 @@
 //!   connection is dropped).
 use super::{Timeouts, Transport, TransportError};
 use crate::http::{Headers, HttpRequest, HttpResponse};
-use cli_core::proxy::{Environment, Forward, ForwardProxy};
+use botocore_runtime::proxy::{Forward, ForwardProxy};
 use credentials::Location;
 use std::sync::Arc;
 
@@ -43,20 +43,41 @@ pub const MAX_POOL_CONNECTIONS: std::num::NonZeroU32 = ::crt::http::POOL_CONNECT
 pub use ::crt::debug::Logger;
 pub use ::crt::runtime::Trust;
 
+/// Where each request goes by its URL: directly or through a proxy, as the
+/// caller's proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`)
+/// decide.
+#[derive(Clone)]
+pub struct Proxies(Arc<dyn Fn(&str) -> Forward + Send + Sync>);
+
+impl Proxies {
+    pub fn new(route: impl Fn(&str) -> Forward + Send + Sync + 'static) -> Self {
+        Self(Arc::new(route))
+    }
+    fn forward(&self, url: &str) -> Forward {
+        (self.0)(url)
+    }
+}
+
+impl std::fmt::Debug for Proxies {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Proxies")
+    }
+}
+
 /// Sends over a CRT runtime of its own.
 #[derive(Debug)]
 pub struct CrtTransport {
     /// Held so the client's runtime outlives every request.
     runtime: ::crt::HttpRuntime,
     client: ::crt::http::Client,
-    env: cli_core::SnapshotEnv,
+    proxies: Proxies,
     keep_alive: bool,
 }
 
 impl CrtTransport {
     /// A transport whose TLS trusts `trust`, whose connections set
     /// SO_KEEPALIVE when `keep_alive` (`tcp_keepalive`), and whose requests
-    /// take the proxies `env` names.
+    /// take the routes `proxies` gives.
     ///
     /// # Errors
     /// [`TransportError::Client`] for a runtime the CRT could not build, a
@@ -64,7 +85,7 @@ impl CrtTransport {
     pub fn new(
         trust: ::crt::runtime::Trust,
         keep_alive: bool,
-        env: cli_core::SnapshotEnv,
+        proxies: Proxies,
         logger: Arc<::crt::debug::Logger>,
     ) -> Result<Self, TransportError> {
         let options = ::crt::RuntimeOptions {
@@ -82,7 +103,7 @@ impl CrtTransport {
         Ok(Self {
             runtime,
             client,
-            env,
+            proxies,
             keep_alive,
         })
     }
@@ -135,7 +156,7 @@ impl Transport for CrtTransport {
         timeouts: Timeouts,
     ) -> Result<HttpResponse, TransportError> {
         let url = request.url.to_string();
-        let forward = Environment::from_map(&self.env).forward(&url);
+        let forward = self.proxies.forward(&url);
         let route = Route::of(&forward, &url)?;
         let location = &route.location;
         let (host, port) = route

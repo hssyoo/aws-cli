@@ -21,6 +21,7 @@ format = { path = "../format" }
 jmespath = { path = "../jmespath" }
 model = { path = "../model" }
 service-errors = { path = "../service-errors" }
+timestamp = { path = "../timestamp" }
 
 [dev-dependencies]
 pyload = { path = "../pyload" }

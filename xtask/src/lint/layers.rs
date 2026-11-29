@@ -128,6 +128,7 @@ const SERVICE_COMMAND: &[&str] = &[
     "jmespath",
     "model",
     "service-errors",
+    "timestamp",
 ];
 const S3: &[&str] = &[
     "awscli-argparse",
@@ -146,6 +147,7 @@ const S3: &[&str] = &[
 const ROUTER: &[&str] = &[
     "awscli-argparse",
     "awscli-config",
+    "botocore-runtime",
     "cli-core",
     "command",
     "credentials",
