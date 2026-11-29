@@ -98,7 +98,7 @@ pub struct AuthSchemeOptionResolverParams<'a> {
 }
 
 /// The auth option resolver: botocore's choice ([`select`]). One
-/// implementation, so a concrete type (decision D4).
+/// implementation, so a concrete type (decision D4, docs/decisions).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AuthSchemeOptionResolver;
 

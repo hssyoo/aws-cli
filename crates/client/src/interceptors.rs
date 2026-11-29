@@ -1,4 +1,4 @@
-//! Interceptors (decision D2): the modify positions botocore has client
+//! Interceptors (decision D2, docs/decisions): the modify positions botocore has client
 //! events for, two extensions for botocore positions the SRA has no hook
 //! for, and one read-only [`Intercept::observe`] seam in place of the
 //! SRA's read hooks. Each modify hook takes the value it may change as a
@@ -46,7 +46,7 @@ use model::value::Value;
 
 use crate::hooks::{HookError, HookResult, Order};
 
-/// One call as its hooks see it (decision D5): the operation, both scope
+/// One call as its hooks see it (decision D5, docs/decisions): the operation, both scope
 /// keys and the shared state. Built in `prepare`, carried as its state
 /// into the attempts, resumed in `send`.
 pub struct InterceptorContext<'m> {
@@ -169,7 +169,7 @@ pub trait Intercept: Sync + std::fmt::Debug {
     /// A name for diagnostics.
     fn name(&self) -> &'static str;
     /// Where it runs among the hooks of its position: by band, built-ins
-    /// first within a band, then registration order (decision D6).
+    /// first within a band, then registration order (decision D6, docs/decisions).
     fn order(&self) -> Order {
         Order::Default
     }
