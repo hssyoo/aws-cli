@@ -99,13 +99,17 @@ pub struct Prepared {
     pub(crate) request: HttpRequest,
     /// The auth option and the scheme that signs each attempt.
     pub(crate) auth: SelectedAuth,
-    /// The serialized request and the call's feature ids, to join again
-    /// when the deferred account id changes the endpoint.
+    /// The serialized request, the caller's feature ids and the input, to
+    /// assemble again when the deferred account id changes the endpoint.
     pub(crate) serialized: Serialized,
-    pub(crate) features: Features,
+    pub(crate) extra: Features,
     pub(crate) input: Value,
-    /// The endpoint the deferred account id left out.
+    /// The call's feature ids, which the signed `User-Agent` names.
+    pub(crate) features: Features,
+    /// The endpoint the deferred account id left out, and the feature ids
+    /// resolving it registered.
     pub(crate) endpoint_url: String,
+    pub(crate) endpoint_features: Features,
 }
 
 impl Client {

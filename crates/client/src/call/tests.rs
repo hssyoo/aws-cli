@@ -13,7 +13,7 @@ use crate::runtime_components::ClassifyRetry;
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use crate::transport::TransportError;
 use cli_core::client_config::ClientSettings;
-use cli_core::client_config::user_agent::{Host, Versions};
+use cli_core::client_config::user_agent::{Feature, Host, Versions};
 use cli_core::client_config::{Resolved, Source};
 use model::schema::OperationSchema;
 use model::shapes::Model;
@@ -891,6 +891,46 @@ fn the_deferred_account_id_resolves_when_the_call_is_sent() -> TestResult {
         f.client.send(prepared)?;
         let sent = f.transport.sent();
         assert_eq!(sent[0].0.url.to_string(), url);
+    }
+    Ok(())
+}
+
+/// The request `send` assembles again for the deferred account id is the
+/// one prepare assembles when the account id is known up front: one
+/// assembly runs both, so no phase after the endpoint, nor a caller's
+/// feature ids, is dropped on the account-id path.
+#[test]
+fn the_account_id_endpoint_assembles_as_prepare_does() -> TestResult {
+    let paginator: Features = [Feature::Paginator].into_iter().collect();
+    for extra in [Features::default(), paginator] {
+        let sent = |up_front: bool| -> TestResult<HttpRequest> {
+            let counted = Arc::new(Counted {
+                account_id: Some("123456789012".into()),
+                ..Counted::default()
+            });
+            let f = fixture_with(ACCOUNT_RULES, settings(), counted, &[])?;
+            let prepared = if up_front {
+                crate::orchestrator::prepare_with_account_id(
+                    &f.client,
+                    "Op",
+                    input("a"),
+                    extra,
+                    "123456789012",
+                )?
+            } else {
+                f.client.prepare_with_features("Op", input("a"), extra)?
+            };
+            f.transport.respond(ok("{}"));
+            f.client.send(prepared)?;
+            let mut sent = f.transport.sent();
+            Ok(sent.remove(0).0)
+        };
+        let (deferred, up_front) = (sent(false)?, sent(true)?);
+        assert_eq!(
+            deferred.url.to_string(),
+            "https://123456789012.zfake.us-west-2.example.com/"
+        );
+        assert!(deferred == up_front, "{deferred:?}\n{up_front:?}");
     }
     Ok(())
 }
