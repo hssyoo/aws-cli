@@ -1,4 +1,6 @@
 use super::*;
+// cli-core is a dev-dependency for the integration tests only.
+use cli_core as _;
 use client::error::ServiceError;
 use client::http::{Headers, HttpResponse};
 use client::interceptors::InterceptorContext;

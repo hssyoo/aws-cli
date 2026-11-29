@@ -105,7 +105,7 @@ const COMMAND: &[&str] = &[
     "model",
     "pyload",
 ];
-const CUSTOMIZATIONS: &[&str] = &["cli-core", "client", "model"];
+const CUSTOMIZATIONS: &[&str] = &["client", "model"];
 const MODEL_TOOLS: &[&str] = &[
     "awscli-argparse",
     "cli-core",

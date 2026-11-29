@@ -344,7 +344,7 @@ fn every_inert_refusal_refuses_where_the_initializer_acts() -> Result<()> {
         let (case, acting) = routed(row.entry)?;
         match refused_as {
             Refusal::Router(reason) => assert!(
-                matches!(acting, Verdict::Python(found) if found == reason),
+                matches!(acting, Verdict::Python(found) if found == python_reason(reason)),
                 "{}: {acting:?}",
                 row.entry
             ),
@@ -379,7 +379,7 @@ fn every_core_router_refusal_refuses_where_the_customization_acts() -> Result<()
             };
             let (_, acting) = routed(name)?;
             assert!(
-                matches!(acting, Verdict::Python(found) if found == *reason),
+                matches!(acting, Verdict::Python(found) if found == python_reason(*reason)),
                 "{name}: {acting:?}"
             );
             checked += 1;

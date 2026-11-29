@@ -31,7 +31,7 @@
 //! alone, registers handlers for that service's operations and one
 //! `context.update` on the shared event.
 use cli_core::cli_error::PythonReason;
-use client::hooks::{Basis, Customization, Refusal};
+use client::hooks::{Basis, Customization, Refusal, RouterReason};
 use command::patterns::{Match, MatchKind, root_table_event};
 
 /// Whether the derived tables reproduce what an initializer does to them.
@@ -136,7 +136,20 @@ const fn sets_commands(entry: &'static str, how: &'static str) -> Row {
 const SESSION: &str = "session-initialized";
 const ARGUMENT_TABLE: &str = "building-argument-table";
 const COMMAND_TABLE: &str = "building-command-table";
-const OPTION: Refusal = Refusal::Router(PythonReason::UnsupportedOption);
+/// The router's verdict for a [`RouterReason`] a refusal names.
+pub const fn python_reason(reason: RouterReason) -> PythonReason {
+    match reason {
+        RouterReason::ClientSetting => PythonReason::ClientSetting,
+        RouterReason::CommandAlias => PythonReason::CommandAlias,
+        RouterReason::CredentialForm => PythonReason::CredentialForm,
+        RouterReason::HistoryEnabled => PythonReason::HistoryEnabled,
+        RouterReason::UnsupportedCommand => PythonReason::UnsupportedCommand,
+        RouterReason::UnsupportedOption => PythonReason::UnsupportedOption,
+        RouterReason::UnsupportedSubcommand => PythonReason::UnsupportedSubcommand,
+    }
+}
+
+const OPTION: Refusal = Refusal::Router(RouterReason::UnsupportedOption);
 
 /// The awscli initializers every model operation reaches, with their
 /// bases. One reached by any other pattern is uncovered.
@@ -231,7 +244,7 @@ pub static CLI: &[Row] = &[
         // AliasSubCommandInjector.on_building_command_table (alias.py:166).
         basis: Basis::Inert {
             acts_when: "the alias file defines aliases under the command's tree",
-            refused_as: Refusal::Router(PythonReason::CommandAlias),
+            refused_as: Refusal::Router(RouterReason::CommandAlias),
         },
     },
     Row {
@@ -275,7 +288,7 @@ pub static CLI: &[Row] = &[
         // It sets the assume-role provider's cache (assumerole.py:19).
         basis: Basis::Inert {
             acts_when: "the credential chain reaches the assume-role provider",
-            refused_as: Refusal::Router(PythonReason::CredentialForm),
+            refused_as: Refusal::Router(RouterReason::CredentialForm),
         },
     },
     Row {
@@ -294,7 +307,7 @@ pub static CLI: &[Row] = &[
         // attach_history_handler (history/__init__.py:49).
         basis: Basis::Inert {
             acts_when: "cli_history is enabled",
-            refused_as: Refusal::Router(PythonReason::HistoryEnabled),
+            refused_as: Refusal::Router(RouterReason::HistoryEnabled),
         },
     },
     Row {
@@ -308,7 +321,7 @@ pub static CLI: &[Row] = &[
         // them (`g`), so they stay Python's.
         basis: Basis::Inert {
             acts_when: "the credential chain reaches the SSO provider",
-            refused_as: Refusal::Router(PythonReason::CredentialForm),
+            refused_as: Refusal::Router(RouterReason::CredentialForm),
         },
     },
     Row {
@@ -334,7 +347,7 @@ pub static CLI: &[Row] = &[
         // is a parse failure Python reproduces.
         basis: Basis::Inert {
             acts_when: "cloudfront update-distribution is given --default-root-object",
-            refused_as: Refusal::Router(PythonReason::UnsupportedSubcommand),
+            refused_as: Refusal::Router(RouterReason::UnsupportedSubcommand),
         },
     },
     Row {
