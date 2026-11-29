@@ -18,7 +18,6 @@ use std::time::SystemTime;
 
 mod expiration;
 mod fetch;
-mod location;
 mod repr;
 mod settings;
 
