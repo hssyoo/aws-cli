@@ -1383,7 +1383,7 @@ fn a_listing_reports_the_refresh_its_request_waited_for() -> Result<(), Box<dyn 
     let files = awscli_config::ParsedFiles::parse(awscli_config::Inputs::default());
     let profile = ::credentials::Profile::Ambient("default");
     let disabled = ("AWS_EC2_METADATA_DISABLED", "true");
-    let none = crate::credentials::tests::walk(
+    let none = crate::credentials::walk(
         &cli_core::SnapshotEnv::from_pairs([disabled]),
         &files,
         profile,
@@ -1402,7 +1402,7 @@ fn a_listing_reports_the_refresh_its_request_waited_for() -> Result<(), Box<dyn 
         ("AWS_CREDENTIAL_EXPIRATION", "2000-01-01T00:00:00Z"),
         disabled,
     ]);
-    let chain = crate::credentials::tests::walk(&expired, &files, profile)?;
+    let chain = crate::credentials::walk(&expired, &files, profile)?;
     let (answered, answers) = std::sync::mpsc::channel();
     chain.credentials(Query::new(move |view| {
         let _ = answered.send(view.is_some());

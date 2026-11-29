@@ -336,4 +336,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
+/// The test walks other modules' tests make.
+#[cfg(test)]
+pub(crate) use tests::walk;
