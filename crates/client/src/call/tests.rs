@@ -1186,3 +1186,35 @@ fn an_s3_signed_call_honours_the_configured_payload_signing() -> TestResult {
     }
     Ok(())
 }
+
+/// The client is never built with a retry mode it does not implement: the
+/// one decision (`RetryMode::is_implemented`) that settings resolution
+/// also refuses on, so a caller that skips the CLI's routing still never
+/// gets standard retries in place of the mode it asked for.
+#[test]
+fn a_retry_mode_the_client_does_not_implement_refuses_the_client() -> TestResult {
+    use crate::admission::Unsupported;
+    use botocore_runtime::retry::RetryMode;
+    for mode in [RetryMode::Standard, RetryMode::Adaptive] {
+        let mut settings = settings();
+        settings.retry_mode = Some(Resolved::new(mode, Source::Env("AWS_RETRY_MODE")));
+        let built = fixture(settings, keys(), &[]);
+        let refused = built
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<CallError>());
+        if mode.is_implemented() {
+            assert!(built.is_ok(), "{mode:?}");
+        } else {
+            assert!(
+                matches!(
+                    refused,
+                    Some(CallError::Unsupported(Unsupported::RetryMode(m))) if *m == mode
+                ),
+                "{mode:?}: {refused:?}"
+            );
+        }
+    }
+    assert!(!RetryMode::Adaptive.is_implemented());
+    Ok(())
+}
