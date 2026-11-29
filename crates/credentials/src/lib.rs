@@ -17,6 +17,7 @@
 //! out of the picture once `load_credentials` returns.
 #![forbid(unsafe_code)]
 
+pub mod chain;
 mod container;
 mod env;
 mod expiry;

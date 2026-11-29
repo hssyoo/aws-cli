@@ -30,7 +30,7 @@ pub use location::Location;
 pub(crate) use repr::text as repr_text;
 #[doc(inline)]
 pub use settings::{InstanceMetadataSettings, Timeout};
-pub(crate) use settings::{VARIABLES, masked};
+pub(crate) use settings::{PROFILE_KEYS, VARIABLES, masked};
 
 const METHOD: &str = "iam-role";
 const DISABLED: &str = "AWS_EC2_METADATA_DISABLED";

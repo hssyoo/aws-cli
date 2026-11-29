@@ -27,6 +27,8 @@ use std::sync::Arc;
 const METHOD: &str = "custom-process";
 const CREDENTIAL_PROCESS: &str = "credential_process";
 const ACCOUNT_ID: &str = "aws_account_id";
+/// Every key the provider reads from its profile.
+pub(crate) const KEYS: [&str; 2] = [CREDENTIAL_PROCESS, ACCOUNT_ID];
 
 /// What one run of a credential process left: whether it exited with
 /// status zero, and what it wrote.

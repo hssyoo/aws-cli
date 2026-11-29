@@ -518,3 +518,50 @@ fn validating_matches_judge_a_nested_block_as_botocore_converts_it() {
         assert_eq!(verdict.is_some(), refused, "{key}");
     }
 }
+
+/// The credential rows are the chain's table (`credentials::chain`): each
+/// key or variable a native provider reads has a credentials row, each one
+/// only a provider the chain lacks reads sends the invocation to Python,
+/// and no credential row names anything no provider reads. The boto config
+/// provider's variable has no row: `credentials_need_python` asks whether
+/// its file supplies credentials (`boto_config_credentials`).
+#[test]
+fn the_credential_rows_are_the_chains_providers() {
+    use credentials::chain::PROVIDERS;
+    use std::collections::BTreeSet;
+    let names = |native: bool| -> BTreeSet<String> {
+        PROVIDERS
+            .iter()
+            .filter(|info| info.native == native)
+            .flat_map(|info| {
+                let keys = info.profile_keys.iter().map(|key| Source::Profile(key));
+                keys.chain(info.variables.iter().map(|name| Source::Env(name)))
+            })
+            .filter(|source| *source != Source::Env("BOTO_CONFIG"))
+            .map(|source| format!("{source:?}"))
+            .collect()
+    };
+    let (native, python) = (names(true), names(false));
+    assert!(
+        native.is_disjoint(&python),
+        "{:?}",
+        native.intersection(&python)
+    );
+    // A chain row stands for its variable and its key.
+    let rows = |support: Support| -> BTreeSet<String> {
+        SETTINGS
+            .iter()
+            .filter(|setting| setting.support == support)
+            .flat_map(|setting| match setting.source {
+                Source::Chain(name, key) => vec![Source::Env(name), Source::Profile(key)],
+                source => vec![source],
+            })
+            .map(|source| format!("{source:?}"))
+            .collect()
+    };
+    assert_eq!(rows(CREDENTIALS_ROW), native);
+    assert_eq!(
+        rows(Support::Unsupported(PythonReason::CredentialForm)),
+        python
+    );
+}
