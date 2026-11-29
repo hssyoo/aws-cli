@@ -22,8 +22,9 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The selected profile's name, and whether it was selected explicitly
-/// (`--profile`, `AWS_PROFILE`), which skips the environment's keys.
+/// The selected profile's name, and whether `--profile` selected it
+/// ([`cli_core::aws_profile::is_explicit`]), which skips the environment's
+/// keys; a profile `AWS_PROFILE` names does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selected {
     pub name: String,
