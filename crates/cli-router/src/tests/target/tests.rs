@@ -636,7 +636,7 @@ fn injected_platform_selects_tuned_transfer_persona() {
             embedded_trust: true,
             registry: &PINNED_REGISTRY,
         },
-        cli_core::client_config::Platform {
+        s3::client_config::Platform {
             optimized: true,
             recommended_gbps: Some(100.0),
         },
@@ -646,7 +646,7 @@ fn injected_platform_selects_tuned_transfer_persona() {
     };
     assert_eq!(
         native.client.persona.map(|v| v.value),
-        Some(cli_core::client_config::Persona::Tuned)
+        Some(s3::client_config::Persona::Tuned)
     );
     assert_eq!(native.client.target_gbps.value, 100.0);
     assert_eq!(native.client.part_size.value, 0);
@@ -695,14 +695,14 @@ fn platform_probe_waits_for_route_and_transfer_admission() {
             },
             || {
                 calls.set(calls.get() + 1);
-                cli_core::client_config::Platform::default()
+                s3::client_config::Platform::default()
             },
         );
         assert_eq!(calls.get(), expected_calls, "{argv:?} {text:?}");
     }
 }
 
-fn assert_common_record(client: &cli_core::client_config::ClientConfig) {
+fn assert_common_record(client: &s3::client_config::ClientConfig) {
     use cli_core::client_config::{ChecksumMode, Source};
     assert_eq!(client.settings.trust.source, Source::Env("AWS_CA_BUNDLE"));
     assert_eq!(
@@ -720,8 +720,9 @@ fn assert_common_record(client: &cli_core::client_config::ClientConfig) {
     );
 }
 
-fn assert_command_record(client: &cli_core::client_config::ClientConfig, copy: bool) {
-    use cli_core::client_config::{MemoryLimit, Source};
+fn assert_command_record(client: &s3::client_config::ClientConfig, copy: bool) {
+    use cli_core::client_config::Source;
+    use s3::client_config::MemoryLimit;
     if copy {
         assert_eq!(client.part_size.value, 16 << 20);
         assert_eq!(client.part_size.source, Source::S3("multipart_chunksize"));

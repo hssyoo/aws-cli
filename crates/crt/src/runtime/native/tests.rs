@@ -576,7 +576,7 @@ fn memory_limits_match_the_linked_crt_at_every_tier_boundary() {
         // SAFETY: a pure lookup for a positive target; the library is held.
         let crt = unsafe { c::aws_s3_default_memory_limit_for_throughput(gbps) };
         assert_eq!(
-            cli_core::client_config::memory_limit_for_throughput(gbps),
+            crate::runtime::memory_limit_for_throughput(gbps),
             u64::try_from(crt).unwrap_or(u64::MAX),
             "{gbps}"
         );

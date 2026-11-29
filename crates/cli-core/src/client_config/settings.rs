@@ -130,19 +130,16 @@ pub struct SettingsInputs<'a, E: EnvMap> {
     pub command: &'a str,
 }
 impl<'a, E: EnvMap> SettingsInputs<'a, E> {
-    pub(super) fn profile(&self) -> &'a OsStr {
+    pub fn profile(&self) -> &'a OsStr {
         aws_profile::select_or_default(self.env, self.globals.profile.as_deref())
     }
-    pub(super) fn property(&self, key: &str) -> Option<&'a str> {
+    pub fn property(&self, key: &str) -> Option<&'a str> {
         shared_config::profile_property(self.files, self.profile(), key)
     }
-    pub(super) fn nested(&self, key: &str) -> Option<&'a str> {
+    pub fn nested(&self, key: &str) -> Option<&'a str> {
         shared_config::profile_nested_property(self.files, self.profile(), "s3", key)
     }
-    pub(super) fn first_os(
-        &self,
-        field: Field,
-    ) -> Result<Option<Resolved<&'a OsStr>>, PythonReason> {
+    pub fn first_os(&self, field: Field) -> Result<Option<Resolved<&'a OsStr>>, PythonReason> {
         for &source in field.settings() {
             let value = match source {
                 Source::Env(name) => self.env.var_os(name),
@@ -161,7 +158,7 @@ impl<'a, E: EnvMap> SettingsInputs<'a, E> {
         }
         Ok(None)
     }
-    pub(super) fn first(&self, field: Field) -> Result<Option<Resolved<&'a str>>, PythonReason> {
+    pub fn first(&self, field: Field) -> Result<Option<Resolved<&'a str>>, PythonReason> {
         let Some(v) = self.first_os(field)? else {
             return Ok(None);
         };
@@ -198,7 +195,7 @@ pub fn resolve_settings<E: EnvMap>(
 }
 /// The settings before any is read, with the provider the credential chain
 /// would answer from.
-pub(super) fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings {
+pub fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings {
     let mut settings = ClientSettings::new(inputs.command);
     settings.credential_source =
         CredentialSource::select(inputs.env, inputs.files, inputs.globals.profile.as_deref());
@@ -208,7 +205,7 @@ pub(super) fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings
 /// bridge make for every client, in [`Field::ALL`] order: the retry
 /// settings, the checksum settings, the keepalive switch, the CA bundle,
 /// the proxy environment, then the endpoint variants, which never fail.
-pub(super) fn resolve_client_arguments<E: EnvMap>(
+pub fn resolve_client_arguments<E: EnvMap>(
     inputs: &SettingsInputs<'_, E>,
     settings: &mut ClientSettings,
 ) -> Result<(), PythonReason> {
@@ -250,7 +247,7 @@ pub(super) fn resolve_client_arguments<E: EnvMap>(
 /// `ClientArgsCreator.get_client_args`): `auto`, `virtual` or `path`, and
 /// any other value is InvalidS3AddressingStyleError. A profile `s3` key
 /// that is no block is no configuration (`SectionConfigProvider`).
-pub(super) fn s3_addressing_style<E: EnvMap>(
+pub fn s3_addressing_style<E: EnvMap>(
     inputs: &SettingsInputs<'_, E>,
 ) -> Result<Option<Resolved<AddressingStyle>>, PythonReason> {
     let key = S3_ENDPOINT_KEYS[0];
@@ -267,14 +264,14 @@ pub(super) fn s3_addressing_style<E: EnvMap>(
 }
 /// The reason a trust setting from `source` routes to Python with: the
 /// command line's flag is a global, any other a network setting.
-pub(super) fn trust_reason(source: Source) -> PythonReason {
+pub fn trust_reason(source: Source) -> PythonReason {
     if matches!(source, Source::Flag(_)) {
         PythonReason::PythonOnlyGlobal
     } else {
         PythonReason::NetworkSetting
     }
 }
-pub(super) fn resolve_globals(
+pub fn resolve_globals(
     settings: &mut ClientSettings,
     globals: &Globals,
 ) -> Result<(), PythonReason> {
@@ -414,11 +411,11 @@ fn resolve_trust_file<E: EnvMap>(
     settings.trust = Resolved::new(Trust::File(PathBuf::from(value.value)), value.source);
     Ok(())
 }
-pub(super) fn reject_blank(value: &Resolved<&OsStr>) -> PythonReason {
+pub fn reject_blank(value: &Resolved<&OsStr>) -> PythonReason {
     debug_assert!(is_blank_path(value.value));
     trust_reason(value.source)
 }
-pub(super) fn holds_only_certificates(directory: &Path, path: &Path) -> bool {
+pub fn holds_only_certificates(directory: &Path, path: &Path) -> bool {
     open_regular_file(directory, path).is_some_and(|file| {
         let reader = std::io::BufReader::with_capacity(ca_bundle::LINE_BUFFER_BYTES, file);
         ca_bundle::holds_only_certificates(reader)
@@ -467,7 +464,7 @@ pub(super) fn open_regular_file(directory: &Path, path: &Path) -> Option<std::fs
     let file = options.open(directory.join(path)).ok()?;
     file.metadata().ok()?.is_file().then_some(file)
 }
-pub(super) fn is_blank_path(path: &OsStr) -> bool {
+pub fn is_blank_path(path: &OsStr) -> bool {
     path.to_str().is_some_and(is_blank)
 }
 /// Whether `text.strip()` leaves nothing in Python, whose `str.isspace()`

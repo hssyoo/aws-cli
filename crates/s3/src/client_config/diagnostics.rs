@@ -1,8 +1,6 @@
-use super::{
-    AddressingStyle, CACERT_ENTRY_NAME, ChecksumMode, ClientConfig, MemoryLimit, Persona,
-    RetryMode, Trust,
-};
-use crate::proxy;
+use super::{AddressingStyle, ChecksumMode, ClientConfig, MemoryLimit, Persona, RetryMode, Trust};
+use cli_core::client_config::CACERT_ENTRY_NAME;
+use cli_core::proxy;
 
 trait Record: FnMut(&[u8]) {
     fn text(&mut self, line: &str) {

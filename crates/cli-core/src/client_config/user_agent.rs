@@ -1,16 +1,16 @@
-//! The User-Agent inputs the CLI resolves from its settings, and the header
-//! of the `s3` commands' record. The header itself, its feature ids and the
-//! host facts are botocore's (`botocore_runtime::user_agent`).
+//! The User-Agent inputs the CLI resolves from its settings. The header
+//! itself, its feature ids and the host facts are botocore's
+//! (`botocore_runtime::user_agent`).
 use super::*;
 #[doc(no_inline)]
 pub use botocore_runtime::user_agent::{Distribution, Host, Versions};
-use botocore_runtime::user_agent::{SUPPLIED_BYTES_MAX, agentic_caller_features, render};
+use botocore_runtime::user_agent::{SUPPLIED_BYTES_MAX, agentic_caller_features};
 
 /// The User-Agent's inputs a client of `inputs.service` reads: the app id
 /// and the execution environment, which together must fit the native
 /// header, whether an endpoint is configured for the service, and the
 /// agentic callers.
-pub(super) fn resolve<E: EnvMap>(
+pub fn resolve<E: EnvMap>(
     inputs: &super::SettingsInputs<'_, E>,
     config: &mut super::ClientSettings,
 ) -> Result<(), PythonReason> {
@@ -31,21 +31,4 @@ pub(super) fn resolve<E: EnvMap>(
     );
     config.agentic_callers = agentic_caller_features(|name| inputs.env.var_os(name));
     Ok(())
-}
-/// The header every request of `config`'s command sends ahead of the CRT's
-/// own suffix: [`render`] of [`ClientConfig::user_agent_inputs`]. The caller
-/// reads the host facts once, with [`host`] and [`distribution`].
-pub fn assemble(
-    config: &ClientConfig,
-    host: &Host,
-    distribution: Option<&Distribution>,
-    versions: Versions<'_>,
-    uploads: bool,
-) -> String {
-    render(
-        &config.user_agent_inputs(uploads),
-        host,
-        distribution,
-        versions,
-    )
 }

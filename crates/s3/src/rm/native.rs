@@ -1,4 +1,5 @@
 use super::{Args, DeletePlan, Selection, make_delete_filter, make_delete_plan};
+use crate::command::CommandContext;
 use crate::cp::recursive::{
     ChecksumSettings, DeleteOptions, RequestHeaders, SingleObject, TransferRequest,
 };
@@ -6,7 +7,6 @@ use crate::transfer::{Direction, GlacierPolicy};
 use crate::{command, config, cp, list_stats, results};
 use cli_core::EnvMap;
 use cli_core::cli_error::CommandFailure;
-use cli_core::command::CommandContext;
 use crt::runtime::RuntimeOptions;
 use std::io::Write;
 use std::path::PathBuf;

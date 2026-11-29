@@ -234,9 +234,53 @@ mod native;
 pub use bucket::BucketRuntime;
 #[doc(inline)]
 pub use native::{HttpRuntime, Library, Runtime};
-pub fn platform() -> cli_core::client_config::Platform {
-    static PLATFORM: std::sync::OnceLock<cli_core::client_config::Platform> =
-        std::sync::OnceLock::new();
+/// The smallest buffer pool aws-c-s3 builds; a smaller one fails the client.
+/// Every throughput tier is at least this.
+pub const MEMORY_LIMIT_BYTES_MIN: u64 = 256 << 20;
+/// The largest part aws-c-s3 accepts whatever its memory limit
+/// (`g_default_max_part_size`, s3_util.c).
+pub const PART_SIZE_MAX: u64 = 5 << 30;
+/// The fewest attempts the CRT's standard strategy can express: it reads zero
+/// retries as its default of three.
+pub const RETRY_ATTEMPTS_MIN: u32 = 2;
+/// The most attempts it can express: its exponential backoff rejects more than
+/// 63 retries.
+pub const RETRY_ATTEMPTS_MAX: u32 = 64;
+const _: () = assert!(RETRY_ATTEMPTS_MIN < RETRY_ATTEMPTS_MAX);
+/// What the CRT detects of the host ([`platform`]): whether it is an
+/// instance type the CRT is tuned for, and the throughput it recommends.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Platform {
+    pub optimized: bool,
+    pub recommended_gbps: Option<f64>,
+}
+/// The buffer-pool size aws-c-s3 picks for a throughput target when no limit is
+/// configured: the 64-bit tiers of `s_get_default_mem_limit_from_throughput`
+/// (s3_client.c). Settings resolution reads it before any CRT state exists,
+/// so the table is copied here, and the
+/// `memory_limits_match_the_linked_crt_at_every_tier_boundary` test compares it
+/// with `aws_s3_default_memory_limit_for_throughput` around each boundary, so a
+/// CRT pin that retunes the tiers fails that test. A target of zero or less
+/// maps to 2 GiB here, where the CRT would consult its platform detection.
+pub fn memory_limit_for_throughput(gbps: f64) -> u64 {
+    if gbps >= 200.0 {
+        24 << 30
+    } else if gbps >= 100.0 {
+        16 << 30
+    } else if gbps >= 75.0 {
+        8 << 30
+    } else if gbps >= 25.0 {
+        4 << 30
+    } else if gbps >= 10.0 || gbps <= 0.0 {
+        2 << 30
+    } else if gbps >= 5.0 {
+        512 << 20
+    } else {
+        256 << 20
+    }
+}
+pub fn platform() -> Platform {
+    static PLATFORM: std::sync::OnceLock<Platform> = std::sync::OnceLock::new();
     *PLATFORM.get_or_init(|| {
         let _library = Library::acquire();
         let mut recommended = 0.0;
@@ -245,8 +289,8 @@ pub fn platform() -> cli_core::client_config::Platform {
         platform_from_info(recommended, optimized)
     })
 }
-fn platform_from_info(recommended: f64, optimized: bool) -> cli_core::client_config::Platform {
-    cli_core::client_config::Platform {
+fn platform_from_info(recommended: f64, optimized: bool) -> Platform {
+    Platform {
         optimized,
         recommended_gbps: (recommended.is_finite() && recommended > 0.0).then_some(recommended),
     }

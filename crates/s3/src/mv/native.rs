@@ -1,8 +1,8 @@
 use super::Args;
+use crate::command::CommandContext;
 use crate::{command, cp, transfer};
 use cli_core::EnvMap;
 use cli_core::cli_error::CommandFailure;
-use cli_core::command::CommandContext;
 use std::io::Write;
 
 /// Runs `s3 mv` for an invocation the router admitted.

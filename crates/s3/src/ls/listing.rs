@@ -255,13 +255,13 @@ impl<'a> ListOutputContext<'a> {
         self.total_size += u128::from(entry.size);
         output::print_entry_date(&mut self.stdout, entry.date)?;
         self.stdout.write_all(b" ")?;
-        let size = output::format_size(entry.size, self.human_readable);
+        let size = crate::text::format_size(entry.size, self.human_readable);
         output::print_right_aligned(&mut self.stdout, 10, size.as_bytes())?;
         self.stdout.write_all(b" ")?;
         self.stdout.write_all(if self.recursive {
             &entry.name
         } else {
-            output::basename_for_object(&entry.name)
+            crate::text::basename_for_object(&entry.name)
         })?;
         self.stdout.write_all(b"\n")
     }
@@ -270,7 +270,7 @@ impl<'a> ListOutputContext<'a> {
         output::print_right_aligned(&mut self.stdout, 30, b"PRE")?;
         self.stdout.write_all(b" ")?;
         self.stdout
-            .write_all(output::basename_for_common_prefix(prefix))?;
+            .write_all(crate::text::basename_for_common_prefix(prefix))?;
         self.stdout.write_all(b"/\n")
     }
     fn emit_bucket(&mut self, entry: &Entry) -> io::Result<()> {
@@ -283,7 +283,7 @@ impl<'a> ListOutputContext<'a> {
     fn print_summary(&mut self) -> io::Result<()> {
         writeln!(self.stdout, "\nTotal Objects: {}", self.total_objects)?;
         self.stdout.flush()?;
-        let size = output::format_summary_size(self.total_size, self.human_readable);
+        let size = crate::text::format_summary_size(self.total_size, self.human_readable);
         writeln!(self.stdout, "   Total Size: {size}")?;
         self.stdout.flush()
     }

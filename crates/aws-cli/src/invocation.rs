@@ -202,7 +202,7 @@ fn run_admitted(
     directory: &std::path::Path,
 ) -> u8 {
     let format = cli_error::command_failure_format(environment, parsed);
-    let context = command::CommandContext {
+    let context = s3::command::CommandContext {
         env: environment.env,
         shared_files: environment.shared_files,
         globals: &native.globals,
@@ -299,7 +299,7 @@ fn install_permanent_sigint_watcher() {
 }
 fn run_with_debug(
     native: &cli_router::Native,
-    context: &command::CommandContext<'_, SnapshotEnv>,
+    context: &s3::command::CommandContext<'_, SnapshotEnv>,
     argv: &[OsString],
     streams: &mut CommandStreams,
 ) -> Result<u8, cli_error::CommandFailure> {
@@ -329,7 +329,7 @@ fn log_invocation(debug: bool, argv: &[OsString]) -> std::sync::Arc<crt::debug::
 fn log_credential_source(
     logger: &crt::debug::Logger,
     native: &cli_router::Native,
-    context: &command::CommandContext<'_, SnapshotEnv>,
+    context: &s3::command::CommandContext<'_, SnapshotEnv>,
 ) {
     let signing = &native.client.settings.signing;
     let credentials = if signing.value {
@@ -339,7 +339,7 @@ fn log_credential_source(
         );
         format!(
             "Credential source: {} (profile: {})",
-            command::credential_source(context),
+            s3::command::credential_source(context),
             profile.display()
         )
     } else {
@@ -352,7 +352,7 @@ fn log_credential_source(
 }
 fn run_native(
     native: &cli_router::Native,
-    context: &command::CommandContext<'_, SnapshotEnv>,
+    context: &s3::command::CommandContext<'_, SnapshotEnv>,
     (stdout, stderr): &mut CommandStreams,
 ) -> Result<u8, cli_error::CommandFailure> {
     let mut stdout = TextStream::new(stdout);

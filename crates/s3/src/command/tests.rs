@@ -1,5 +1,7 @@
 use super::*;
-use cli_core::client_config::{ClientConfig, Command, Resolved, Source};
+use crate::client_config::{ClientConfig, Command};
+use cli_core::SnapshotEnv;
+use cli_core::client_config::{Resolved, Source};
 
 #[test]
 #[cfg_attr(
@@ -478,7 +480,7 @@ fn user_agent_reports_the_compiling_rustc_release() {
     ignore = "opens a file without blocking, which Miri does not support"
 )]
 fn a_moves_source_delete_names_no_crt_transfer_feature() {
-    use cli_core::client_config::Persona;
+    use crate::client_config::Persona;
     let split = |agent: &str| {
         let (features, rest): (Vec<_>, Vec<_>) =
             agent.split(' ').partition(|part| part.starts_with("m/"));
@@ -568,4 +570,42 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
         Some("AKIDENV".into())
     );
     Ok(())
+}
+#[test]
+fn credential_diagnostics_follow_selection_without_secrets() {
+    let files = awscli_config::ParsedFiles::parse(awscli_config::Inputs {
+        config: Some(awscli_config::Contents {
+            source: "config",
+            bytes: concat!(
+                "[profile work]\naws_access_key_id = secret\n",
+                "[profile process]\ncredential_process = cmd"
+            )
+            .as_bytes(),
+        }),
+        ..Default::default()
+    });
+    let env = SnapshotEnv::from_pairs([
+        ("AWS_ACCESS_KEY_ID", "key"),
+        ("AWS_SECRET_ACCESS_KEY", "secret"),
+    ]);
+    for (profile, source) in [
+        (None, "environment"),
+        (Some("work"), "shared profile"),
+        (Some("process"), "credential_process"),
+        (Some("missing"), "default provider chain"),
+    ] {
+        let globals = Globals {
+            profile: profile.map(str::to_owned),
+            ..Default::default()
+        };
+        let ctx = CommandContext {
+            env: &env,
+            shared_files: &files,
+            globals: &globals,
+            directory: Path::new("."),
+            payload: &[],
+            client: &ClientConfig::default(),
+        };
+        assert_eq!(credential_source(&ctx), source);
+    }
 }

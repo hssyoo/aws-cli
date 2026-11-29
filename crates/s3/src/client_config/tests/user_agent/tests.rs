@@ -1,7 +1,7 @@
 use super::*;
 use crate::client_config::user_agent;
-use crate::command::CredentialSource;
 use botocore_runtime::user_agent::{self as ua, Distribution, Feature, Host, Versions};
+use cli_core::command::CredentialSource;
 fn header(config: &ClientConfig, uploads: bool) -> String {
     user_agent::assemble(
         config,
@@ -419,7 +419,7 @@ fn provider_config(
     if let Some(name) = case.aws_profile {
         entries.push(("AWS_PROFILE", name));
     }
-    let env = crate::SnapshotEnv::from_pairs(entries.iter().copied());
+    let env = cli_core::SnapshotEnv::from_pairs(entries.iter().copied());
     let globals = Globals {
         profile: case.cli_profile.map(Into::into),
         no_sign_request,

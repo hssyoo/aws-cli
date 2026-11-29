@@ -43,13 +43,13 @@ impl Command {
         }
     }
     /// The record command whose client settings the handler runs with.
-    pub fn client_command(&self) -> client_config::Command {
+    pub fn client_command(&self) -> s3::client_config::Command {
         match self {
-            Self::S3Ls(_) => client_config::Command::Ls,
-            Self::S3Cp(_) => client_config::Command::Cp,
-            Self::S3Mv(_) => client_config::Command::Mv,
-            Self::S3Rm(_) => client_config::Command::Rm,
-            Self::S3Sync(_) => client_config::Command::Sync,
+            Self::S3Ls(_) => s3::client_config::Command::Ls,
+            Self::S3Cp(_) => s3::client_config::Command::Cp,
+            Self::S3Mv(_) => s3::client_config::Command::Mv,
+            Self::S3Rm(_) => s3::client_config::Command::Rm,
+            Self::S3Sync(_) => s3::client_config::Command::Sync,
         }
     }
 }
@@ -61,7 +61,7 @@ pub struct Native {
     /// Selected handler and the arguments admitted for native execution.
     pub command: Command,
     /// The client settings the handler runs with, resolved once.
-    pub client: client_config::ClientConfig,
+    pub client: s3::client_config::ClientConfig,
 }
 /// The dispatch payload of a registry command's verdict: a model operation
 /// the registry's binder bound, admitted by every stage.
@@ -104,7 +104,7 @@ pub struct Configuration<'a, E: EnvMap> {
     pub boto_config_credentials: bool,
     /// Whether the payload embeds botocore's CA bundle, which a native
     /// client then trusts when nothing configures another
-    /// ([`client_config::Inputs::embedded_trust`]). The entrypoint asks the
+    /// ([`s3::client_config::Inputs::embedded_trust`]). The entrypoint asks the
     /// payload; tests state the answer.
     pub embedded_trust: bool,
     /// The roots the parse resolved its commands through, which resolve and
@@ -161,7 +161,12 @@ pub fn route<E: EnvMap>(
     unpack: &unpack::Environment<'_>,
     config: &Configuration<'_, E>,
 ) -> Verdict {
-    route_with_platform(result, unpack, config, client_config::Platform::default())
+    route_with_platform(
+        result,
+        unpack,
+        config,
+        s3::client_config::Platform::default(),
+    )
 }
 
 /// Resolve the command using caller-supplied platform facts; no probe runs in tests.
@@ -169,7 +174,7 @@ pub fn route_with_platform<E: EnvMap>(
     result: &mut ParseResult<'_>,
     unpack: &unpack::Environment<'_>,
     config: &Configuration<'_, E>,
-    platform: client_config::Platform,
+    platform: s3::client_config::Platform,
 ) -> Verdict {
     route_with_probe(result, unpack, config, || platform)
 }
@@ -181,7 +186,7 @@ pub fn route_with_probe<E: EnvMap>(
     result: &mut ParseResult<'_>,
     unpack: &unpack::Environment<'_>,
     config: &Configuration<'_, E>,
-    probe: impl FnOnce() -> client_config::Platform,
+    probe: impl FnOnce() -> s3::client_config::Platform,
 ) -> Verdict {
     route_with_process_lock(result, unpack, config, probe, process_lock_uncontended)
 }
@@ -209,7 +214,7 @@ pub fn route_with_process_lock<E: EnvMap>(
     result: &mut ParseResult<'_>,
     unpack: &unpack::Environment<'_>,
     config: &Configuration<'_, E>,
-    probe: impl FnOnce() -> client_config::Platform,
+    probe: impl FnOnce() -> s3::client_config::Platform,
     acquire_process_lock: impl FnOnce() -> bool,
 ) -> Verdict {
     let files = config.shared_files;
@@ -309,7 +314,7 @@ fn route_parsed<E: EnvMap>(
     result: &mut ParseResult<'_>,
     unpack: &unpack::Environment<'_>,
     config: &Configuration<'_, E>,
-    probe: impl FnOnce() -> client_config::Platform,
+    probe: impl FnOnce() -> s3::client_config::Platform,
     acquire_process_lock: impl FnOnce() -> bool,
 ) -> Verdict {
     let root = lineage_names(result).first().map(|root| (*root).to_owned());
@@ -353,7 +358,7 @@ fn route_parsed<E: EnvMap>(
 /// (`TransferManagerFactory`). Settings the CRT client cannot honor were sent
 /// to Python before this, as upstream checks them before the lock.
 fn acquire_crt_client_lock(
-    client: &client_config::ClientConfig,
+    client: &s3::client_config::ClientConfig,
     acquire_process_lock: impl FnOnce() -> bool,
 ) -> Option<PythonReason> {
     let persona = client.persona.as_ref()?.value;
@@ -361,8 +366,8 @@ fn acquire_crt_client_lock(
         return None;
     }
     match persona {
-        client_config::Persona::CrtPreferred => None,
-        client_config::Persona::Tuned | client_config::Persona::NewlyEligible => {
+        s3::client_config::Persona::CrtPreferred => None,
+        s3::client_config::Persona::Tuned | s3::client_config::Persona::NewlyEligible => {
             Some(PythonReason::CrtClientRunning)
         }
     }
@@ -372,7 +377,7 @@ fn route_admitted<E: EnvMap>(
     config: &Configuration<'_, E>,
     lineage: NativeLineage,
     directory: &std::path::Path,
-    probe: impl FnOnce() -> client_config::Platform,
+    probe: impl FnOnce() -> s3::client_config::Platform,
 ) -> Verdict {
     let ns = &result.globals.namespace;
     let globals = bind_globals(ns);
@@ -402,14 +407,14 @@ fn route_admitted<E: EnvMap>(
     if let Some(reason) = endpoint_refusal(config, &globals, ns, S3_SERVICE) {
         return Verdict::Python(reason);
     }
-    let resolved = cli_core::client_config::resolve_with_probe(
-        &cli_core::client_config::Inputs {
+    let resolved = s3::client_config::resolve_with_probe(
+        &s3::client_config::Inputs {
             env: config.env,
             files: config.shared_files,
             globals: &globals,
             command: client_command,
             directory,
-            platform: client_config::Platform::default(),
+            platform: s3::client_config::Platform::default(),
             embedded_trust: config.embedded_trust,
         },
         probe,
