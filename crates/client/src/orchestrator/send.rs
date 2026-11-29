@@ -131,10 +131,17 @@ fn refresh_for_identity(
         serialized: &prepared.serialized,
         extra: prepared.extra,
     };
-    let Assembled { request, auth, .. } =
-        assemble(client, ctx, &parts, &endpoint, endpoint_features).map_err(after_prepare)?;
+    let Assembled {
+        request,
+        auth,
+        features,
+    } = assemble(client, ctx, &parts, &endpoint, endpoint_features).map_err(after_prepare)?;
     prepared.request = request;
     prepared.auth = auth;
+    // The signed `User-Agent` is rebuilt from these, so it names
+    // `RESOLVED_ACCOUNT_ID` as botocore's, registered while it resolved
+    // the endpoint, does.
+    prepared.features = features;
     Ok(())
 }
 

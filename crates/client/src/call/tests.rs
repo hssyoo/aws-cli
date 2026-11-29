@@ -935,6 +935,60 @@ fn the_account_id_endpoint_assembles_as_prepare_does() -> TestResult {
     Ok(())
 }
 
+/// [`Counted`] that names its provider, so the signer rebuilds the
+/// `User-Agent` with the call's feature ids.
+#[derive(Debug)]
+struct Named(Counted);
+
+impl CredentialSource for Named {
+    fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError> {
+        self.0.credentials()
+    }
+    fn method(&self) -> Option<&'static str> {
+        Some("env")
+    }
+}
+
+/// The signed `User-Agent` of an account-id endpoint names the account id
+/// the endpoint resolved with (`RESOLVED_ACCOUNT_ID`, `T`), as botocore's
+/// rebuild after the signer does: the same request as prepare's with the
+/// account id known up front.
+#[test]
+fn the_signed_user_agent_names_the_resolved_account_id() -> TestResult {
+    let sent = |up_front: bool| -> TestResult<HttpRequest> {
+        let named = Arc::new(Named(Counted {
+            account_id: Some("123456789012".into()),
+            ..Counted::default()
+        }));
+        let f = fixture_with(ACCOUNT_RULES, settings(), named, &[])?;
+        let prepared = if up_front {
+            let extra = Features::default();
+            crate::orchestrator::prepare_with_account_id(
+                &f.client,
+                "Op",
+                input("a"),
+                extra,
+                "123456789012",
+            )?
+        } else {
+            f.client.prepare("Op", input("a"))?
+        };
+        f.transport.respond(ok("{}"));
+        f.client.send(prepared)?;
+        let mut sent = f.transport.sent();
+        Ok(sent.remove(0).0)
+    };
+    let (deferred, up_front) = (sent(false)?, sent(true)?);
+    let agent = deferred.headers.get("User-Agent").unwrap_or_default();
+    let metrics = agent
+        .split(' ')
+        .find_map(|part| part.strip_prefix("m/"))
+        .unwrap_or_default();
+    assert!(metrics.split(',').any(|code| code == "T"), "{agent}");
+    assert!(deferred == up_front, "{deferred:?}\n{up_front:?}");
+    Ok(())
+}
+
 /// Refuses at `modify_endpoint_builtins` from its second call on: prepare's
 /// resolution passes, the account-id one in `send` refuses.
 #[derive(Debug)]
