@@ -341,12 +341,12 @@ pub static CLI: &[Row] = &[
         reached: Reached::Pattern("process-cli-arg"),
         entry: "awscli.argprocess.register_param_shorthand_parser",
         table: TableEdit::None,
-        // ParamShorthandParser returns None for any member that is not a
-        // structure, map or list of those (_is_complex_shape,
-        // argprocess.py:265), which unpacks as Deferred.
-        basis: Basis::Inert {
-            acts_when: "a structure, map or list of them is supplied",
-            refused_as: OPTION,
+        // ParamShorthandParser and its BackCompatVisitor, and the
+        // unpack_cli_arg it falls back to (argprocess.py:282-450): a
+        // structured member's value is unpacked natively, by shape; what
+        // the unpacker does not reproduce is deferred (UnsupportedValue).
+        basis: Basis::Implemented {
+            at: "command::models::unpack::unpack",
         },
     },
     Row {
