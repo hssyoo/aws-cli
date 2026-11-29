@@ -137,13 +137,18 @@ fn service_names(data: &Path) -> Result<Vec<String>, TaskError> {
     Ok(names)
 }
 
-/// A non-test Rust source under a [`SCOPE`] entry.
-fn in_scope(relative: &str) -> bool {
+/// A non-test Rust source: not `tests.rs`, `testing.rs` or under a
+/// `tests` or `testing` directory.
+pub(super) fn is_product_source(relative: &str) -> bool {
     let test = relative
         .split('/')
         .any(|part| matches!(part, "tests" | "testing" | "tests.rs" | "testing.rs"));
-    relative.ends_with(".rs")
-        && !test
+    relative.ends_with(".rs") && !test
+}
+
+/// A non-test Rust source under a [`SCOPE`] entry.
+fn in_scope(relative: &str) -> bool {
+    is_product_source(relative)
         && SCOPE
             .iter()
             .any(|scope| relative == *scope || relative.starts_with(&format!("{scope}/")))
@@ -230,7 +235,7 @@ fn named_service<'n>(text: &str, names: &'n [String]) -> Option<&'n str> {
 /// `static`, `struct`, `enum`, `trait`, `mod` or `impl` item before it
 /// (an `impl`'s first type after its generics), or `file` at the top. A
 /// lifetime's `'static` and an argument's `impl Trait` start no item.
-fn context<'s>(before: &[&'s str]) -> &'s str {
+pub(super) fn context<'s>(before: &[&'s str]) -> &'s str {
     const ITEMS: [&str; 8] = [
         "fn", "const", "static", "struct", "enum", "impl", "trait", "mod",
     ];
@@ -266,7 +271,7 @@ fn context<'s>(before: &[&'s str]) -> &'s str {
 
 /// The text of a string literal token (`"…"`, `r#"…"#`, `b"…"`), or `None`
 /// for any other token, a character literal included.
-fn literal_text(token: &str) -> Option<&str> {
+pub(super) fn literal_text(token: &str) -> Option<&str> {
     let token = token.strip_prefix(['b', 'c']).unwrap_or(token);
     let token = match token.strip_prefix('r') {
         Some(raw) => raw.trim_matches('#'),
