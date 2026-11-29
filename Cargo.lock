@@ -140,6 +140,7 @@ dependencies = [
  "cli-core",
  "crt-sys",
  "libc",
+ "model",
  "numa",
  "sha256",
  "sigv4",
