@@ -80,12 +80,13 @@ fn the_committed_list_covers_what_redirects_or_silences_an_oracle() {
             "{path}"
         );
     }
-    for open in ["crates/a/src/lib.rs", "crates/model-tools/src/verdicts.rs"] {
-        assert!(
-            !list.iter().any(|pattern| diff::matches(pattern, open)),
-            "{open}"
-        );
-    }
+    assert!(
+        !list
+            .iter()
+            .any(|pattern| diff::matches(pattern, "crates/a/src/lib.rs"))
+    );
+    let open = "crates/model-tools/src/verdicts.rs";
+    assert!(!list.iter().any(|pattern| diff::matches(pattern, open)));
 }
 
 #[test]
