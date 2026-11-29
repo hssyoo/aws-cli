@@ -306,6 +306,13 @@ impl Chain {
     }
 }
 
+/// What botocore raises for the instance metadata settings as the CLI's
+/// session starts ([`InstanceMetadataSettings::refusal`]), as the CLI
+/// prints it: `str()` of the exception.
+pub fn settings_refusal(env: &impl EnvMap, files: &ParsedFiles, profile: &str) -> Option<String> {
+    InstanceMetadataSettings::refusal(env, files, profile).map(|error| error.to_string())
+}
+
 /// botocore's `session.user_agent(truncate=True)`, which its fetcher sends
 /// (`create_credential_resolver`).
 fn user_agent() -> String {
