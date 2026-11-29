@@ -361,6 +361,7 @@ dependencies = [
  "numa",
  "pyload",
  "pytext",
+ "serde_json",
  "sigv4",
 ]
 
