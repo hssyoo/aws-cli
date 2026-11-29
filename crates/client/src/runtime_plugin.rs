@@ -3,11 +3,12 @@
 //! and long polling; there is no `runtime_components` callback and no
 //! per-operation override set. Operation scope stays a filter applied per
 //! call, so whatever is declared is known before any call starts.
-use crate::config_bag::{SettingDefault, SettingDefaults};
+use crate::config_bag::SettingDefaults;
+use crate::hooks::SettingDefault;
 use crate::interceptors::Intercept;
 use crate::runtime_components::ClassifyRetry;
 
-pub use crate::hooks::{Basis, Scope};
+use crate::hooks::{Basis, Scope};
 
 /// The unit of registration, for built-ins and later plugins alike.
 #[derive(Debug)]

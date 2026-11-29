@@ -44,7 +44,7 @@ use crate::http::{HttpRequest, HttpResponse};
 use model::schema::OperationSchema;
 use model::value::Value;
 
-pub use crate::hooks::{HookError, HookResult, Order};
+use crate::hooks::{HookError, HookResult, Order};
 
 /// One call as its hooks see it (decision D5): the operation, both scope
 /// keys and the shared state. Built in `prepare`, carried as its state

@@ -3,7 +3,7 @@
 //! census` prints the counts and writes them to
 //! `target/service-eligibility.txt`; nothing is committed.
 use cli_core::cli_error::PythonReason;
-use client::hooks::Customization;
+use client::runtime_plugin::Customization;
 use command::models::{ModelSource, Unpack};
 use service_command::admit;
 use std::collections::BTreeMap;

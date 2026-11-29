@@ -1,8 +1,9 @@
 use super::*;
-use crate::config_bag::SettingDefault;
 use crate::credentials::{CredentialError, SigningCredentials};
 use crate::endpoint::{EndpointInputs, ParamValue};
-use crate::runtime_plugin::{Customization, Scope};
+use crate::hooks::Scope;
+use crate::hooks::SettingDefault;
+use crate::runtime_plugin::Customization;
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use model::shapes::Model;
 use std::time::Duration;

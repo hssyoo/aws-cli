@@ -6,7 +6,7 @@ use awscli_argparse::ParseResult;
 use cli_core::cli_error::PythonReason;
 use cli_core::client_config::user_agent::Versions;
 use client::endpoint::EndpointData;
-use client::hooks::Customization;
+use client::runtime_plugin::Customization;
 use command::models::ModelSource;
 use command::{Admission, Binder, Bound, Needs};
 

@@ -2,7 +2,7 @@ use super::*;
 use crate::endpoint::Builtins;
 use crate::error::CallError;
 use crate::interceptors::{Intercept, InterceptorContext};
-use crate::runtime_plugin::ServicePlugins;
+use crate::runtime_plugin::{Customization, ServicePlugins};
 use model::schema::OperationSchema;
 use model::shapes::Model;
 use model::value::Value;
