@@ -377,7 +377,7 @@ fn a_throttled_head_or_delete_is_sent_again_while_its_attempts_last() -> TestRes
 /// model update that adds one fails here, not silently in the
 /// unmodeled-throttle retry.
 #[test]
-fn modeled_errors_are_the_s3_models() {
+fn modeled_errors_are_the_s3_models() -> Result<(), Box<dyn std::error::Error>> {
     for (kind, operation) in [
         (RequestKind::Get, "GetObject"),
         (RequestKind::Head, "HeadObject"),
@@ -387,8 +387,9 @@ fn modeled_errors_are_the_s3_models() {
     ] {
         assert_eq!(
             crate::s3::tests::sorted(modeled_errors(kind)),
-            crate::s3::tests::model_errors(operation),
+            crate::s3::tests::model_errors(operation)?,
             "{operation}"
         );
     }
+    Ok(())
 }

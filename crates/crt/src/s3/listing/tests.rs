@@ -788,13 +788,14 @@ fn a_failed_page_carries_its_whole_request_path_however_long() {
 
 /// The listing operations' modeled errors are the S3 model's.
 #[test]
-fn modeled_errors_are_the_s3_models() {
+fn modeled_errors_are_the_s3_models() -> Result<(), Box<dyn std::error::Error>> {
     for operation in [Operation::ListObjectsV2, Operation::ListBuckets] {
-        let name = std::str::from_utf8(operation.name()).unwrap();
+        let name = std::str::from_utf8(operation.name())?;
         assert_eq!(
             crate::s3::tests::sorted(operation.modeled_errors()),
-            crate::s3::tests::model_errors(name),
+            crate::s3::tests::model_errors(name)?,
             "{name}"
         );
     }
+    Ok(())
 }
