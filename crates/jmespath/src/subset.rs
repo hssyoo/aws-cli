@@ -129,3 +129,46 @@ pub(crate) fn check<V>(node: &Node<V>, subset: &Subset) -> Result<(), Outside> {
         .into_iter()
         .try_for_each(|child| check(child, subset))
 }
+
+/// Whether `node`, searched on a dict, reads it only through the members
+/// it names, which it adds to `fields`. A child that searches what
+/// another child returned, or each element of one, is past the dict, and
+/// reads anything. The dict itself reaches only the operations that give
+/// `None` for a dict: an index, a slice, a list projection, a filter, a
+/// flatten. A function's expression reference searches its argument's
+/// elements.
+pub(crate) fn root_fields<'n, V>(node: &'n Node<V>, fields: &mut Vec<&'n [u8]>) -> bool {
+    let left = |left: &'n Node<V>, fields: &mut Vec<&'n [u8]>| {
+        matches!(left, Node::Identity) || root_fields(left, fields)
+    };
+    match node {
+        Node::Field(name) => {
+            fields.push(name);
+            true
+        }
+        Node::Subexpression(children) | Node::IndexExpression(children) => match children.first() {
+            Some(first) if matches!(node, Node::IndexExpression(_)) => left(first, fields),
+            Some(first) => root_fields(first, fields),
+            None => true,
+        },
+        Node::Index(_) | Node::Slice(_) | Node::Literal(_) => true,
+        Node::Projection(inner, _) | Node::Flatten(inner) => left(inner, fields),
+        Node::FilterProjection(parts) => left(&parts[0], fields),
+        Node::Pipe(inner, _) => root_fields(inner, fields),
+        Node::MultiSelectList(children) => children.iter().all(|child| root_fields(child, fields)),
+        Node::MultiSelectDict(pairs) => pairs.iter().all(|(_, child)| root_fields(child, fields)),
+        Node::Or(a, b) | Node::And(a, b) | Node::Comparator(_, a, b) => {
+            root_fields(a, fields) && root_fields(b, fields)
+        }
+        Node::Not(child) => root_fields(child, fields),
+        // `*` of the dict itself sees its values.
+        Node::ValueProjection(inner, _) => {
+            !matches!(**inner, Node::Identity) && root_fields(inner, fields)
+        }
+        Node::Function(_, args) => args.iter().all(|arg| match arg {
+            Node::Expref(_) => true,
+            arg => root_fields(arg, fields),
+        }),
+        Node::Identity | Node::Current | Node::Expref(_) => false,
+    }
+}

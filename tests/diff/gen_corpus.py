@@ -69,7 +69,8 @@ native route unpacks (`command::models::unpack`):
   (`data_path`), each declaring whether it sends.
 
 `--out FILE` writes the corpus; `--check FILE` fails unless FILE is what
-the generator writes. Either first attacks the check with drifts it must
+the generator writes; `--list` prints each corpus's name, one per line, and
+`cargo xtask diff --check-corpus` checks `corpus/<name>.jsonl` for each. Either first attacks the check with drifts it must
 refuse (a row dropped, added or swapped, an argument added, a request
 declaration dropped, a reply changed, the last newline dropped) and
 checks the rows' shape (`self_test`). Run it in the differential harness's venv, which
@@ -837,13 +838,23 @@ CORPORA: Final = {
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("corpus", choices=sorted(CORPORA))
-    parser.add_argument("--aws-cli-source", type=Path, required=True)
-    parser.add_argument("--verdicts", type=Path, required=True)
-    group = parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument("corpus", nargs="?", choices=sorted(CORPORA))
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--aws-cli-source", type=Path)
+    parser.add_argument("--verdicts", type=Path)
+    group = parser.add_mutually_exclusive_group()
     group.add_argument("--out", type=Path)
     group.add_argument("--check", type=Path)
     args = parser.parse_args()
+    if args.list:
+        if args.corpus is not None or args.out is not None or args.check is not None:
+            parser.error("--list takes no corpus, --out or --check")
+        print("\n".join(sorted(CORPORA)))
+        return
+    if args.corpus is None or args.aws_cli_source is None or args.verdicts is None:
+        parser.error("a corpus, --aws-cli-source and --verdicts are required")
+    if args.out is None and args.check is None:
+        parser.error("one of --out or --check is required")
     generate, check = CORPORA[args.corpus]
     written = generate(args.aws_cli_source.resolve(), args.verdicts)
     check(written, args.verdicts)

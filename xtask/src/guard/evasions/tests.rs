@@ -498,3 +498,136 @@ fn a_retired_file_that_is_edited_not_deleted_may_lose_only_its_own_tests() {
     other.commit("trim\n\nRetires: src/endpoints/tests.rs");
     assert_eq!(other.violations(), ["assert src/tests.rs", "test-count ."]);
 }
+
+/// [`with_endpoints`] with ten tests, so a one-line change keeps git's
+/// similarity score of the file above 90%.
+fn with_more_endpoints(name: &str) -> Repo {
+    let mut repo = with_endpoints(name);
+    let tests: String = (0..10)
+        .map(|n| {
+            format!(
+                "#[test]\nfn case_{n}() {{\n    assert_eq!({n} + 1, {});\n}}\n\n",
+                n + 1
+            )
+        })
+        .collect();
+    repo.rebase(&[("src/endpoints/tests.rs", &tests)]);
+    repo
+}
+
+/// Moves the `endpoints` module and its tests to crate `b`, whose root
+/// declares it with `declaration`, then applies `edit` and commits.
+fn move_endpoints(repo: &Repo, declaration: &str, edit: impl Fn(&Repo), message: &str) {
+    repo.edit("src/lib.rs", "pub mod endpoints;\n", "");
+    repo.write("b/Cargo.toml", "[package]\nname = \"b\"\n");
+    repo.write("b/src/lib.rs", declaration);
+    repo.git(&["mv", "src/endpoints", "b/src/endpoints"]);
+    edit(repo);
+    repo.commit(message);
+}
+
+#[test]
+fn a_module_moved_unchanged_with_its_tests_is_moved_not_retired() {
+    let repo = with_more_endpoints("move-whole");
+    move_endpoints(&repo, "pub mod endpoints;\n", |_| (), "move endpoints to b");
+    assert_eq!(repo.violations(), Vec::<String>::new());
+    // A move whose files change a little (git still scores it 90% or
+    // more), asserts kept, is still a move.
+    let touched = with_more_endpoints("move-touched");
+    let edit = |repo: &Repo| {
+        repo.edit(
+            "b/src/endpoints/tests.rs",
+            "\n\n",
+            "\n\n// The next case.\n",
+        );
+    };
+    move_endpoints(
+        &touched,
+        "pub mod endpoints;\n",
+        edit,
+        "move endpoints to b",
+    );
+    assert_eq!(touched.violations(), Vec::<String>::new());
+}
+
+/// A move's scratch name, the root's declaration, the edit after the move
+/// and the violations expected.
+type MoveCase<'a> = (&'a str, &'a str, &'a dyn Fn(&Repo), &'a [&'a str]);
+
+/// The moves that are retirements in disguise, or changed moves, each of
+/// which still needs its trailers.
+#[test]
+fn a_move_that_drops_or_changes_tests_still_needs_its_trailers() {
+    let none = |_: &Repo| ();
+    let cases: [MoveCase<'_>; 7] = [
+        // Moved, but no `mod` at head loads it: its tests stop compiling.
+        ("move-undeclared", "\n", &none, &["test-module src/lib.rs"]),
+        // Loaded through `#[path]`, which can point anywhere.
+        (
+            "move-path",
+            "#[path = \"endpoints/mod.rs\"]\npub mod endpoints;\n",
+            &none,
+            &["suppression b/src/lib.rs", "test-module src/lib.rs"],
+        ),
+        // Loaded from a file nothing compiles.
+        (
+            "move-orphan",
+            "\n",
+            &|repo: &Repo| repo.write("b/src/mod.rs", "pub mod endpoints;\n"),
+            &["test-module src/lib.rs"],
+        ),
+        // The module moved, its tests deleted.
+        (
+            "move-drop-tests",
+            "pub mod endpoints;\n",
+            &|repo: &Repo| {
+                let _ = fs::remove_file(repo.root.join("b/src/endpoints/tests.rs"));
+            },
+            &[
+                "deleted-test src/endpoints/tests.rs",
+                "test-count .",
+                "test-module src/lib.rs",
+            ],
+        ),
+        // The tests rewritten on the way: a changed move.
+        (
+            "move-rewritten",
+            "pub mod endpoints;\n",
+            &|repo: &Repo| {
+                let rewritten = "#[test]\nfn one() {}\n\n#[test]\nfn two() {}\n";
+                repo.write("b/src/endpoints/tests.rs", rewritten);
+            },
+            &[
+                "deleted-test src/endpoints/tests.rs",
+                "test-count .",
+                "test-module src/lib.rs",
+            ],
+        ),
+        // Moved with an assert changed: the move is honest, the assert is not.
+        (
+            "move-assert",
+            "pub mod endpoints;\n",
+            &|repo: &Repo| {
+                repo.edit("b/src/endpoints/tests.rs", "(3 + 1, 4)", "(3 + 1, 5 - 1)");
+            },
+            &["assert src/endpoints/tests.rs"],
+        ),
+        // The test file renamed out of the test paths on the way.
+        (
+            "move-untest",
+            "pub mod endpoints;\n",
+            &|repo: &Repo| {
+                repo.git(&["mv", "b/src/endpoints/tests.rs", "b/src/endpoints/cases.rs"]);
+            },
+            &[
+                "deleted-test src/endpoints/tests.rs",
+                "test-module src/lib.rs",
+            ],
+        ),
+    ];
+    for (name, declaration, edit, expected) in cases {
+        let repo = with_more_endpoints(name);
+        move_endpoints(&repo, declaration, edit, "move endpoints to b");
+        assert_eq!(repo.violations(), strings(expected), "{name}");
+    }
+}

@@ -1,10 +1,11 @@
 //! The route of a command the registry resolves: an operation of a model
-//! source. It meets the stages the pinned `s3`
-//! commands meet, in their order: globals, completion, the session's start,
-//! binding, settings admission, the output format, and the endpoint checks.
-//! The prologue (session fallback, alias rule) ran in the caller.
+//! source or an entry's command, judged by what its [`::command::Spec`]
+//! declares and nothing else of what it is. It meets the stages the pinned
+//! `s3` commands meet, in their order: globals, completion, the session's
+//! start, binding, settings admission, the output format, and the endpoint
+//! checks. The prologue (session fallback, alias rule) ran in the caller.
 use super::*;
-use ::command::{Operation, Resolution};
+use ::command::Resolution;
 
 /// [`route_parsed`] for a lineage the pinned enum path does not bind.
 pub(super) fn route<E: EnvMap>(
@@ -18,10 +19,10 @@ pub(super) fn route<E: EnvMap>(
         .map(|node| node.name.to_string())
         .collect();
     let names: Vec<&str> = owned.iter().map(String::as_str).collect();
-    let Resolution::Operation(operation) = config.registry.resolve(&names) else {
+    let Resolution::Command(command) = config.registry.resolve(&names) else {
         return Verdict::Python(PythonReason::UnsupportedSubcommand);
     };
-    let target = globals::Target::Operation;
+    let target = command.spec.target;
     if let Some(reason) = globals::route_parsed_unsupported_global(result, target) {
         return Verdict::Python(reason);
     }
@@ -42,13 +43,13 @@ pub(super) fn route<E: EnvMap>(
             return Verdict::Python(PythonReason::UnsupportedSubcommand);
         }
         if result.stage == awscli_argparse::chain::Stage::Unpack
-            && operation.precedes_unpack_failure(result)
+            && command.precedes_unpack_failure(result)
         {
             return Verdict::Python(PythonReason::PagingHandler);
         }
         return session_start(result, config).unwrap_or(Verdict::Failure(failure.clone()));
     }
-    let verdict = admit(result, config, operation, unpack.directory);
+    let verdict = admit(result, config, command, unpack.directory);
     if matches!(verdict, Verdict::Run(_))
         && let Some(started) = session_start(result, config)
     {
@@ -80,14 +81,14 @@ fn deferred_reason(result: &ParseResult<'_>) -> PythonReason {
 fn admit<E: EnvMap>(
     result: &ParseResult<'_>,
     config: &Configuration<'_, E>,
-    operation: Operation<'_>,
+    command: ::command::Command<'_>,
     directory: &std::path::Path,
 ) -> Verdict {
-    let ::command::Bound { invocation, needs } = match operation.bind(result) {
+    let ::command::Bound { invocation, needs } = match command.bind(result) {
         Ok(bound) => bound,
         Err(::command::Admission::Python(reason)) => return Verdict::Python(reason),
     };
-    let streams = operation.streams();
+    let streams = command.streams();
     // The `s3` block's settings are honored only on the s3 commands' path;
     // the rows of `Scope::Service` assume a client that reads none.
     if needs.reads_s3_settings {
@@ -95,7 +96,7 @@ fn admit<E: EnvMap>(
     }
     let ns = &result.globals.namespace;
     let globals = bind_globals(ns);
-    let output = match settings(config, &globals, ns) {
+    let output = match settings(config, &globals, ns, command.spec.scope) {
         Ok(output) => output,
         Err(reason) => return Verdict::Python(reason),
     };
@@ -103,7 +104,7 @@ fn admit<E: EnvMap>(
     if let Some(reason) = endpoint_refusal(config, &globals, ns, service) {
         return Verdict::Python(reason);
     }
-    let command = lineage_names(result).join(".");
+    let lineage = lineage_names(result).join(".");
     let resolved = client_config::resolve_settings(&client_config::SettingsInputs {
         env: config.env,
         files: config.shared_files,
@@ -111,7 +112,7 @@ fn admit<E: EnvMap>(
         directory,
         embedded_trust: config.embedded_trust,
         service,
-        command: &command,
+        command: &lineage,
     });
     match resolved {
         Ok(settings) => Verdict::Run(Box::new(Run {
@@ -126,21 +127,23 @@ fn admit<E: EnvMap>(
     }
 }
 
-/// The settings stage: the decision table's rows for a model operation's
-/// client (`Scope::Service`), then how its response prints, resolved once
+/// The settings stage: the decision table's rows for the command's
+/// `scope`, a model client's `Scope::Service`, then how its response
+/// prints, resolved once
 /// ([`::command::OutputSettings`]). The client's own settings resolve after
 /// the endpoint checks, in the s3 commands' order.
 fn settings<E: EnvMap>(
     config: &Configuration<'_, E>,
     globals: &Globals,
     ns: &Namespace,
+    scope: effective_config::Scope,
 ) -> Result<::command::OutputSettings, PythonReason> {
     let refused = effective_config::admit(&effective_config::Inputs {
         env: config.env,
         shared_files: config.shared_files,
         cli_profile: globals.profile.as_deref(),
         cli_error_format: ns.string("cli_error_format"),
-        scope: effective_config::Scope::Service,
+        scope,
         boto_config_credentials: config.boto_config_credentials,
     });
     if let Some(reason) = refused {

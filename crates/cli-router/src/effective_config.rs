@@ -71,40 +71,8 @@ impl Match {
         )
     }
 }
-/// The native commands a setting reaches upstream, by the client they build.
-/// A command's own scope is the most specific one: `S3` for `s3 ls`,
-/// `Transfer` for the s3 transfer commands, `Service` for a model
-/// operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
-    /// Every native command.
-    All,
-    /// The `s3` commands, whose clients are S3 clients
-    /// (`ClientArgsCreator._is_s3_service`).
-    S3,
-    /// The commands that build a transfer manager, `s3 cp`, `s3 mv`, `s3 rm`,
-    /// and `s3 sync`: `s3 ls` builds a client and no transfer manager
-    /// (`ListCommand` against `S3TransferCommand`).
-    Transfer,
-    /// A model operation whose client reads none of the `s3` block's
-    /// settings (`command::Needs::reads_s3_settings`, from its rule set's
-    /// built-ins); the generic route refuses one that does before this
-    /// stage, so the S3 rows here can be Ignored.
-    Service,
-}
-impl Scope {
-    /// Whether a row of this scope reaches a command whose own scope is
-    /// `command`.
-    pub const fn covers(self, command: Self) -> bool {
-        matches!(
-            (self, command),
-            (Self::All, _)
-                | (Self::S3, Self::S3 | Self::Transfer)
-                | (Self::Transfer, Self::Transfer)
-                | (Self::Service, Self::Service)
-        )
-    }
-}
+#[doc(inline)]
+pub use ::command::Scope;
 /// The native module that reads an honored setting and applies it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Consumer {

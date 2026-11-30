@@ -22,3 +22,9 @@ parameter to `default_resolver` and its callers. When a slot's first
 implementation lands, that change decides whether it stays a trait (a
 second implementation, or a test double the tests need, is in view) or
 becomes a concrete type, as the decision above says.
+
+**Exception: the registry slot.** `command::Entry` (P5) has one
+production implementation, `service_command::WaitCommands`, and stays a
+trait: it is the declared extension point for hand-written commands, and
+its second implementation, the `s3` commands moving off the router's enum
+path, is planned. If that move is dropped, this exception is revisited.

@@ -20,3 +20,4 @@ supersedes it.
 | [P2](p2-coverage-order.md) | Coverage order: protocols first, then the blockers that unlock most |
 | [P3](p3-no-command-adding-ports.md) | Commands a customization adds are not ported |
 | [P4](p4-event-streams-refused.md) | Operations with event streams stay on Python |
+| [P5](p5-registry-slot.md) | Hand-written commands port onto one registry slot (supersedes part of P3) |

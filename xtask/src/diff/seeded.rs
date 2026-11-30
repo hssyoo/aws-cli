@@ -15,7 +15,9 @@
 //! must a row that sends no request undeclared and one that sends a request
 //! though it declares none; a fresh UUID in a header must match once
 //! normalized; and the base environment, a row's variables, the reply sequence, the
-//! request limit and a chunked body's framing must reach the capture as
+//! request limit, a chunked body's framing and the metadata endpoint (its
+//! IMDSv2 exchange, its token check, its container credentials, and the
+//! environment a `credentials` row gets) must reach the capture as
 //! documented.
 
 use std::collections::BTreeMap;
@@ -64,7 +66,47 @@ const ENV_HOLDS: [&str; 6] = [
     "AWS_EC2_METADATA_DISABLED=true",
     "AWS_ACCESS_KEY_ID=AKIDEXAMPLE",
 ];
-const ENV_LACKS: [&str; 2] = ["AWS_DEFAULT_REGION=", "AWS_CLI_NATIVE_ROUTER="];
+const ENV_LACKS: [&str; 4] = [
+    "AWS_DEFAULT_REGION=",
+    "AWS_CLI_NATIVE_ROUTER=",
+    "AWS_EC2_METADATA_SERVICE_ENDPOINT=",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI=",
+];
+/// What a `container` row's environment holds, and lacks: no keys, the
+/// metadata endpoint on the loopback, and instance metadata still off.
+const CONTAINER_ENV_HOLDS: [&str; 2] = [
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI=http://127.0.0.1:",
+    "AWS_EC2_METADATA_DISABLED=true",
+];
+const CONTAINER_ENV_LACKS: [&str; 3] = [
+    "AWS_ACCESS_KEY_ID=",
+    "AWS_SECRET_ACCESS_KEY=",
+    "AWS_EC2_METADATA_SERVICE_ENDPOINT=",
+];
+/// The requests the stand-in's IMDS and container rows make of the
+/// metadata endpoint, and the first words of each line they print.
+const STANDIN_METADATA: [(&str, &[&str], &[&str]); 2] = [
+    (
+        "standin-imds",
+        &[
+            "PUT /latest/api/token",
+            "GET /latest/meta-data/iam/security-credentials/",
+            "GET /latest/meta-data/iam/security-credentials/diff-role",
+            "GET /latest/meta-data/iam/security-credentials/",
+        ],
+        &[
+            "200 diff-imds-token",
+            "200 diff-role",
+            "200 {\"Code\": \"Success\"",
+            "401 ",
+        ],
+    ),
+    (
+        "standin-container",
+        &["GET /container/credentials"],
+        &["200 {\"AccessKeyId\": \"ASIADIFFMETADATA\""],
+    ),
+];
 
 pub fn run(root: &Path, aws_binary: &[String]) -> Result<(), TaskError> {
     let candidate = Side {
@@ -191,10 +233,56 @@ pub fn check_standin(report: &Report, captures: &[Capture]) -> Result<(), TaskEr
             "the stand-in's environment is wrong at {line:?}:\n{env}"
         ));
     }
+    let container = printed("standin-container-env").unwrap_or_default();
+    let starts = |prefix: &str| container.lines().any(|line| line.starts_with(prefix));
+    let missing = CONTAINER_ENV_HOLDS.iter().filter(|line| !starts(line));
+    let present = CONTAINER_ENV_LACKS.iter().filter(|line| starts(line));
+    if let Some(line) = missing.chain(present).next() {
+        problems.push(format!(
+            "a container row's environment is wrong at {line:?}:\n{container}"
+        ));
+    }
+    problems.extend(metadata(captures));
     if problems.is_empty() {
         return Ok(());
     }
     Err(failure(&problems.join("\n"), report))
+}
+
+/// Problems unless the stand-in's metadata rows made the requests
+/// `STANDIN_METADATA` lists, on each side, and printed its lines.
+fn metadata(captures: &[Capture]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (id, requests, lines) in STANDIN_METADATA {
+        let runs: Vec<&Capture> = captures.iter().filter(|capture| capture.id == id).collect();
+        if runs.len() != 2 {
+            problems.push(format!(
+                "{id} must run once on each side, not {} times",
+                runs.len()
+            ));
+        }
+        for capture in runs {
+            let made: Vec<String> = capture
+                .metadata
+                .iter()
+                .map(|request| format!("{} {}", request.method, request.target))
+                .collect();
+            let printed = String::from_utf8_lossy(&capture.stdout);
+            let printed: Vec<&str> = printed.lines().collect();
+            let shown = printed.len() == lines.len()
+                && printed
+                    .iter()
+                    .zip(lines)
+                    .all(|(line, start)| line.starts_with(start));
+            if made != requests || !shown {
+                problems.push(format!(
+                    "{id} on {} made {made:?} of the metadata endpoint and printed {printed:?}",
+                    capture.side
+                ));
+            }
+        }
+    }
+    problems
 }
 
 /// A problem unless the header-UUID row sent a fresh UUID on each side.

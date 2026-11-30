@@ -324,7 +324,7 @@ fn route_parsed<E: EnvMap>(
     let Some(lineage) = native_lineage(result) else {
         return generic::route(result, unpack, config);
     };
-    let target = globals::Target::of_lineage(lineage);
+    let target = globals::of_lineage(lineage);
     if let Some(reason) = globals::route_parsed_unsupported_global(result, target) {
         return Verdict::Python(reason);
     }

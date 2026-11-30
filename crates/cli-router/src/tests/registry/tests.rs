@@ -591,3 +591,92 @@ fn the_pinned_s3_commands_keep_their_native_verdicts_beside_a_source() {
 }
 
 mod settings;
+
+/// A hand-written listing an entry puts in place of `sts
+/// get-federation-token`: the generic route judges its globals by its
+/// [`::command::Spec`], as it judges a model operation's by its own.
+#[derive(Debug)]
+struct Listing;
+impl ::command::Entry for Listing {
+    fn subcommand(&self, lineage: &[&str], name: &str) -> Option<tables::Node<'_>> {
+        (lineage == ["sts"] && name == "get-federation-token").then_some(tables::Node {
+            name: Cow::Borrowed("get-federation-token"),
+            kind: tables::CommandKind::Basic,
+            arguments: Cow::Borrowed(&[]),
+            subcommands: None,
+            overrides: Cow::Borrowed(&[]),
+        })
+    }
+    fn spec(&self, lineage: &[&str]) -> Option<::command::Spec> {
+        (lineage == ["sts", "get-federation-token"]).then_some(::command::Spec {
+            streams: StreamPolicy::Listing,
+            target: ::command::Target::Listing,
+            scope: ::command::Scope::S3,
+        })
+    }
+    fn binder(&self) -> &dyn Binder {
+        &Fake
+    }
+}
+
+const ENTRIES: &[&dyn ::command::Entry] = &[&Listing];
+const OVERLAID: Registry<'static> = Registry::new(&PINNED, Some(&Fake))
+    .with_binder(&Fake)
+    .with_entries(ENTRIES);
+
+/// The verdict for `args` over the registry the entry overlays.
+fn overlaid(args: &[&str]) -> Verdict {
+    let argv = args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let mut result = awscli_argparse::parse(&argv, &Options::default(), &OVERLAID.tables());
+    let (env, files) = (BTreeMap::new(), files(""));
+    route(
+        &mut result,
+        &unpack::Environment {
+            directory: Path::new("."),
+            variables: &std::collections::HashMap::new(),
+            files: &unpack::FsParamfiles,
+            preferred_encoding: unpack::PreferredEncoding::Locale,
+        },
+        &Configuration {
+            env: &env,
+            shared_files: &files,
+            boto_config_credentials: false,
+            embedded_trust: true,
+            registry: &OVERLAID,
+        },
+    )
+}
+
+#[test]
+fn an_entry_s_command_runs_through_its_own_binder() {
+    let run = run_of(overlaid(&["sts", "get-federation-token"]));
+    assert_eq!(run.streams, StreamPolicy::Listing);
+    assert_eq!(output(&run), b"identity\n");
+}
+
+/// A listing ignores `--output` and leaves `--query` and the read timeout
+/// to Python; the model operation beside it honors all three.
+#[test]
+fn an_entry_s_command_meets_the_stages_its_spec_declares() {
+    for (globals, listing) in [
+        (&["--output", "text"][..], None),
+        (&["--query", "a"], Some(PythonReason::PythonOnlyGlobal)),
+        (
+            &["--cli-read-timeout", "5"],
+            Some(PythonReason::PythonOnlyGlobal),
+        ),
+    ] {
+        let verdict = overlaid(&[globals, &["sts", "get-federation-token"]].concat());
+        let refused = match verdict {
+            Verdict::Run(_) => None,
+            Verdict::Python(reason) => Some(reason),
+            other => panic!("{globals:?}: {other:?}"),
+        };
+        assert_eq!(refused, listing, "{globals:?}");
+        let operation = overlaid(&[globals, &["sts", "get-caller-identity"]].concat());
+        assert!(
+            matches!(operation, Verdict::Run(_)),
+            "{globals:?}: {operation:?}"
+        );
+    }
+}

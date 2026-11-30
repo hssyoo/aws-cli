@@ -620,12 +620,13 @@ fn test_configuration(root: &Path, tools: &Toolchain, work: &Path) -> Result<()>
     }
     let leak_probe = work.join("host-header.c");
     fs::write(&leak_probe, format!("#include <{absent_header}>\n"))?;
-    let failed = tool_command(root, &tools.cc)?
-        .arg("-c")
-        .arg(&leak_probe)
-        .arg("-o")
-        .arg(work.join("host-header.o"))
-        .output()?;
+    let failed = process::output_unchecked(
+        tool_command(root, &tools.cc)?
+            .arg("-c")
+            .arg(&leak_probe)
+            .arg("-o")
+            .arg(work.join("host-header.o")),
+    )?;
     if failed.status.success()
         || !String::from_utf8_lossy(&failed.stderr).contains("file not found")
     {

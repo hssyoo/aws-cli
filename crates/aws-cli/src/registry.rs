@@ -2,9 +2,9 @@
 //! lists them.
 use awscli_argparse::{tables, unpack};
 use cli_core::{EnvMap, SnapshotEnv};
-use command::Registry;
 use command::models::ModelSource;
-use service_command::ServiceSource;
+use command::{Entry, Registry};
+use service_command::{ServiceSource, WaitCommands};
 use std::collections::HashMap;
 use std::ffi::OsString;
 
@@ -42,11 +42,23 @@ pub fn source(env: &SnapshotEnv) -> Option<ServiceSource<'static>> {
     ))
 }
 
-/// The pinned `s3` grammar, which the router's enum path binds, and the
-/// model source's tables and binder, when there is one.
-pub fn registry<'s>(source: Option<&'s ServiceSource<'static>>) -> Registry<'s> {
+/// The hand-written commands overlaid on the model's roots: each service's
+/// `wait`, when there is a model source.
+pub fn entries<'s>(wait: Option<&'s WaitCommands<'s, 'static>>) -> Vec<&'s dyn Entry> {
+    wait.into_iter().map(|wait| wait as &dyn Entry).collect()
+}
+
+/// The pinned `s3` grammar, which the router's enum path binds, the model
+/// source's tables and binder, when there is one, and the `entries` over
+/// them.
+pub fn registry<'s>(
+    source: Option<&'s ServiceSource<'static>>,
+    entries: &'s [&'s dyn Entry],
+) -> Registry<'s> {
     match source {
-        Some(source) => Registry::new(&[&tables::S3], Some(source.models())).with_binder(source),
+        Some(source) => Registry::new(&[&tables::S3], Some(source.models()))
+            .with_binder(source)
+            .with_entries(entries),
         None => Registry::new(&[&tables::S3], None).without_models(),
     }
 }

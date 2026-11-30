@@ -82,6 +82,34 @@ pub fn name_status(text: &str) -> Vec<Change> {
     changes
 }
 
+/// The least similarity score (percent) at which a rename is a move: the
+/// file's text is kept, so its tests are too.
+pub const MOVED: u8 = 90;
+
+/// The renames of `git diff --name-status -M -z` that score at least
+/// [`MOVED`], each `(old, new)`.
+pub fn moves(text: &str) -> Vec<(String, String)> {
+    let mut fields = text.split('\0').filter(|field| !field.is_empty());
+    let mut moves = Vec::new();
+    while let Some(status) = fields.next() {
+        let paths = if matches!(status.chars().next(), Some('R' | 'C')) {
+            2
+        } else {
+            1
+        };
+        let paths: Vec<&str> = fields.by_ref().take(paths).collect();
+        let score = status
+            .strip_prefix('R')
+            .and_then(|score| score.parse::<u8>().ok());
+        if let (Some(score), [old, new]) = (score, paths.as_slice())
+            && score >= MOVED
+        {
+            moves.push(((*old).to_owned(), (*new).to_owned()));
+        }
+    }
+    moves
+}
+
 /// Parses a zero-context unified diff into per-file removed and added
 /// lines. `---` and `+++` name the paths only in a file's header, before
 /// its first hunk, so a removed `-- x` line is a line.

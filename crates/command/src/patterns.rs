@@ -301,8 +301,14 @@ impl Patterns {
     /// then the builtins and the client rows over the client's, each in the
     /// entry's order.
     pub fn matches(&self, subject: &Subject<'_>) -> Vec<Match> {
+        self.matches_events(subject, subject.cli_events())
+    }
+
+    /// [`Self::matches`], with `cli` the CLI's events in place of the
+    /// operation's own ([`Subject::waiter_events`]).
+    pub fn matches_events(&self, subject: &Subject<'_>, cli: Vec<String>) -> Vec<Match> {
         let client = subject.client_events();
-        let mut events = subject.cli_events();
+        let mut events = cli;
         events.extend(client.iter().cloned());
         let meets = |events: &[String], pattern: &str| {
             events.iter().any(|event| pattern_matches(pattern, event))
@@ -590,6 +596,44 @@ impl Subject<'_> {
         }
         events.push(format!("process-cli-arg.{}.{operation}", self.service));
         events.push(format!("calling-command.{command}.{operation}"));
+        events
+    }
+
+    /// The CLI's events for an invocation of `<command> wait <waiter>`,
+    /// whose waiter polls the operation, in the order they are emitted:
+    /// the session's, the service's table, then `WaitCommand`'s
+    /// (`BasicCommand.__call__`: its subcommand table, `_`-joined by
+    /// lineage, its argument table and its parser), then the waiter's
+    /// `ServiceOperation`'s, under `wait` as its parent. `load-cli-arg`
+    /// names the waiter (`_unpack_arg`), `process-cli-arg` the operation
+    /// (`CLIArgument._unpack_argument`).
+    pub fn waiter_events(&self, waiter: &str) -> Vec<String> {
+        let command = self.command;
+        let mut events = vec![
+            "building-top-level-params".to_owned(),
+            "building-command-table.main".to_owned(),
+            "top-level-args-parsed".to_owned(),
+            "session-initialized".to_owned(),
+            format!("building-command-table.{command}"),
+            format!("building-command-table.{command}_wait"),
+            format!("building-arg-table.{command}_wait"),
+            format!("before-building-argument-table-parser.{command}.wait"),
+            format!("building-command-table.{command}_wait_{waiter}"),
+            format!("before-building-argument-table-parser.wait.{waiter}"),
+            format!("building-argument-table.wait.{waiter}"),
+            format!("operation-args-parsed.wait.{waiter}"),
+        ];
+        for argument in self.arguments {
+            events.push(format!(
+                "load-cli-arg.{}.{waiter}.{argument}",
+                self.endpoint_prefix
+            ));
+        }
+        events.push(format!(
+            "process-cli-arg.{}.{}",
+            self.service, self.cli_operation
+        ));
+        events.push(format!("calling-command.wait.{waiter}"));
         events
     }
 

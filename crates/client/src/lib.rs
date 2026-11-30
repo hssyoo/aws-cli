@@ -46,6 +46,7 @@ pub mod runtime_components;
 pub mod runtime_plugin;
 pub mod transport;
 pub mod useragent;
+pub mod waiter;
 /// The expat-compatible XML reader, at its old path.
 pub use expat_xml as xml;
 

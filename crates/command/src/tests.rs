@@ -88,10 +88,11 @@ fn registry(source: &Fake) -> Registry<'_> {
 fn a_source_operation_resolves_to_its_operation() {
     let source = Fake;
     let registry = registry(&source);
-    let Resolution::Operation(operation) = registry.resolve(&["zsvc", "get-thing"]) else {
+    let Resolution::Command(operation) = registry.resolve(&["zsvc", "get-thing"]) else {
         panic!("a source operation resolves to an operation");
     };
-    assert_eq!((operation.root, operation.name), ("zsvc", "get-thing"));
+    assert_eq!(operation.lineage, ["zsvc", "get-thing"]);
+    assert_eq!(operation.spec, Spec::OPERATION);
 }
 
 #[test]
@@ -217,7 +218,7 @@ fn a_parsed_lineage_binds_through_its_source() {
         assert_eq!(parsed.outcome, Outcome::Parsed, "{args:?}");
         let names: Vec<_> = parsed.lineage.iter().map(|node| &*node.name).collect();
         let bound = match registry.resolve(&names) {
-            Resolution::Operation(operation) => operation.bind(&parsed),
+            Resolution::Command(operation) => operation.bind(&parsed),
             other => panic!("{args:?}: {other:?}"),
         };
         let Ok(bound) = bound else {
@@ -229,7 +230,7 @@ fn a_parsed_lineage_binds_through_its_source() {
         assert_eq!(stdout, text.as_bytes(), "{args:?}");
     }
     let parsed = parse(&registry, &["zsvc", "get-thing", "--thing-id", "refused"]);
-    let Resolution::Operation(operation) = registry.resolve(&["zsvc", "get-thing"]) else {
+    let Resolution::Command(operation) = registry.resolve(&["zsvc", "get-thing"]) else {
         panic!("get-thing resolves");
     };
     assert!(matches!(
@@ -242,8 +243,148 @@ fn a_parsed_lineage_binds_through_its_source() {
 fn a_model_operation_formats_its_output() {
     let source = Fake;
     let registry = registry(&source);
-    let Resolution::Operation(operation) = registry.resolve(&["zsvc", "list-things"]) else {
+    let Resolution::Command(operation) = registry.resolve(&["zsvc", "list-things"]) else {
         panic!("list-things resolves");
     };
     assert_eq!(operation.streams(), StreamPolicy::Formatted);
+}
+
+/// A hand-written entry over the fake root: it replaces `zsvc
+/// list-things` with a group whose child `deep` it binds, and replaces
+/// the pinned `s3 mb`, which it binds too.
+#[derive(Debug)]
+struct Overlay;
+const DEEP: Spec = Spec {
+    streams: StreamPolicy::Listing,
+    target: Target::Listing,
+    scope: Scope::S3,
+};
+impl Entry for Overlay {
+    fn subcommand(&self, lineage: &[&str], name: &str) -> Option<Node<'_>> {
+        let node = |kind, subcommands: Option<&'static [&'static str]>| Node {
+            name: Cow::Owned(name.to_owned()),
+            kind,
+            arguments: Cow::Borrowed(&[]),
+            subcommands: subcommands.map(Cow::Borrowed),
+            overrides: Cow::Borrowed(&[]),
+        };
+        match (lineage, name) {
+            (["zsvc"], "list-things") => Some(node(CommandKind::Basic, Some(&["deep"]))),
+            (["zsvc", "list-things"], "deep") | (["s3"], "mb") => {
+                Some(node(CommandKind::Basic, None))
+            }
+            _ => None,
+        }
+    }
+    fn spec(&self, lineage: &[&str]) -> Option<Spec> {
+        matches!(lineage, ["zsvc", "list-things", "deep"] | ["s3", "mb"]).then_some(DEEP)
+    }
+    fn reproduces_failures(&self, lineage: &[&str]) -> bool {
+        lineage.len() == 3
+    }
+    fn binder(&self) -> &dyn Binder {
+        self
+    }
+}
+impl Binder for Overlay {
+    fn precedes_unpack_failure(&self, _parsed: &ParseResult<'_>) -> bool {
+        false
+    }
+    fn bind(&self, parsed: &ParseResult<'_>) -> Result<Bound, Admission> {
+        let names: Vec<&str> = parsed.lineage.iter().map(|node| &*node.name).collect();
+        Ok(Bound {
+            invocation: Box::new(Echo(names.join(" "))),
+            needs: Needs {
+                service: "zsvc".into(),
+                reads_s3_settings: false,
+            },
+        })
+    }
+}
+
+fn overlaid<'s>(source: &'s Fake, entries: &'s [&'s dyn Entry]) -> Registry<'s> {
+    registry(source).with_entries(entries)
+}
+
+/// An entry adds a lineage at any depth under a model root, which keeps
+/// its operations, and its node and its declaration win over the model's
+/// and a pinned grammar's.
+#[test]
+fn an_entry_overlays_the_roots_at_any_depth() {
+    let (source, overlay) = (Fake, Overlay);
+    let entries: [&dyn Entry; 1] = [&overlay];
+    let registry = overlaid(&source, &entries);
+    let service = root(&registry, "zsvc");
+    assert_eq!(
+        service.subcommands.as_deref(),
+        Some(&["get-thing", "list-things"][..])
+    );
+    let child = |lineage: &[&str], name: &str| registry.subcommand(lineage, name).map(|n| n.kind);
+    assert_eq!(child(&["zsvc"], "get-thing"), Some(CommandKind::Operation));
+    assert_eq!(child(&["zsvc"], "list-things"), Some(CommandKind::Basic));
+    assert_eq!(
+        child(&["zsvc", "list-things"], "deep"),
+        Some(CommandKind::Basic)
+    );
+    assert_eq!(child(&["s3"], "mb"), Some(CommandKind::Basic));
+    assert_eq!(child(&["s3"], "ls"), Some(CommandKind::Basic));
+}
+
+/// The entry that supplies a command's node says what it is.
+#[test]
+fn an_entry_s_lineage_resolves_to_what_it_declares() {
+    let (source, overlay) = (Fake, Overlay);
+    let entries: [&dyn Entry; 1] = [&overlay];
+    let registry = overlaid(&source, &entries);
+    for (lineage, spec) in [
+        (&["zsvc", "get-thing"][..], Some(Spec::OPERATION)),
+        (&["zsvc", "list-things", "deep"], Some(DEEP)),
+        (&["s3", "mb"], Some(DEEP)),
+        // The replaced operation is the entry's group, which binds nothing.
+        (&["zsvc", "list-things"], None),
+        (&["s3", "ls"], None),
+    ] {
+        let found = match registry.resolve(lineage) {
+            Resolution::Command(command) => Some(command.spec),
+            Resolution::Unknown => None,
+        };
+        assert_eq!(found, spec, "{lineage:?}");
+    }
+    for (lineage, native) in [
+        (&["zsvc", "list-things", "deep"][..], true),
+        (&["zsvc", "list-things"], false),
+        (&["zsvc", "get-thing"], true),
+        (&["s3", "mb"], false),
+    ] {
+        assert_eq!(registry.reproduces_failures(lineage), native, "{lineage:?}");
+    }
+}
+
+#[test]
+fn an_entry_s_command_parses_and_binds_through_its_own_binder() {
+    let (source, overlay) = (Fake, Overlay);
+    let entries: [&dyn Entry; 1] = [&overlay];
+    let registry = overlaid(&source, &entries);
+    for (args, text) in [
+        (
+            &["zsvc", "list-things", "deep"][..],
+            "zsvc list-things deep\n",
+        ),
+        (&["zsvc", "get-thing", "--thing-id", "t"], "t\n"),
+    ] {
+        let parsed = parse(&registry, args);
+        assert_eq!(parsed.outcome, Outcome::Parsed, "{args:?}");
+        let lineage: Vec<&str> = parsed.lineage.iter().map(|node| &*node.name).collect();
+        let Resolution::Command(command) = registry.resolve(&lineage) else {
+            panic!("{args:?} resolves");
+        };
+        let Ok(bound) = command.bind(&parsed) else {
+            panic!("{args:?} binds");
+        };
+        assert_eq!(
+            run(bound.invocation.as_ref()).1,
+            text.as_bytes(),
+            "{args:?}"
+        );
+    }
 }
