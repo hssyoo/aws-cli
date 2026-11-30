@@ -166,7 +166,7 @@ pub fn encode_s3_request_path_key(key: &str) -> String {
 }
 
 pub(crate) fn encode_s3_request_path_key_bytes(key: &[u8]) -> String {
-    sigv4::quote_bytes(key, "/")
+    pytext::urllib::quote_bytes(key, "/")
 }
 
 /// Whether a key's path, appended to a download root, resolves above that

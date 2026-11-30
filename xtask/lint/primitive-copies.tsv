@@ -5,7 +5,6 @@
 # concept	file	item	reason
 python-truthiness	crates/client/src/paginate/object.rs	truthy	bool() of the paginator's own JMESPath object, whose lists and dicts are its own; a value is Value::truthy
 python-truthiness	crates/endpoint-rules/src/ir.rs	truthy	the rules engine's own truthiness, which Smithy's rules language defines
-urllib-quote	crates/client/src/codec/form.rs	quote_plus	sigv4 exports quote but not quote_plus (Theme G: move into sigv4 or pytext)
 http-reason-phrase	crates/client/src/protocol/compat.rs	reason_phrase	pytext has no reason phrases yet (Theme G: move into pytext)
 http-reason-phrase	crates/client/src/protocol/rest_xml/parse.rs	reason_phrase	pytext has no reason phrases yet (Theme G: move into pytext)
 civil-date	crates/credentials/src/expiry.rs	days_from_civil	timestamp's is private; credentials' layer row may use timestamp once it exports one

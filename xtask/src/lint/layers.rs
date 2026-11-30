@@ -50,7 +50,7 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     // CPython's text primitives, one implementation each.
     ("pytext", 0, &[]),
     ("sha256", 0, &[]),
-    ("sigv4", 0, &["sha256", "timestamp"]),
+    ("sigv4", 0, &["pytext", "sha256", "timestamp"]),
     ("timestamp", 0, &["pytext"]),
     // L1: credentials, model, crt and cli-core; `cli-core` is the common
     // floor the other three may stand on.
@@ -78,7 +78,7 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
             "crt-sys",
             "http-wire",
             "numa",
-            "sigv4",
+            "pytext",
         ],
     ),
     ("model", 1, &["jmespath", "pyload", "pytext", "timestamp"]),
@@ -131,6 +131,11 @@ const SIBLINGS: &[(&str, &str, &str)] = &[
         "the build script's shared support",
     ),
     ("pyload", "sha256", "the payload's digest"),
+    (
+        "sigv4",
+        "pytext",
+        "CPython's text primitives are the leaves' own",
+    ),
     ("sigv4", "sha256", "the signature's digest"),
     ("sigv4", "timestamp", "the signing date"),
     (
@@ -304,7 +309,6 @@ const S3: &[&str] = &[
     "numa",
     "pyload",
     "pytext",
-    "sigv4",
 ];
 const ROUTER: &[&str] = &[
     "awscli-argparse",
