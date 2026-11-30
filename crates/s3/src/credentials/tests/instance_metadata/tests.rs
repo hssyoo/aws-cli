@@ -318,14 +318,20 @@ fn a_service_with_nothing_to_give_leaves_the_chain_with_nothing() -> TestResult 
         signed.finish()?;
         assert_eq!(service.finish()?, requests);
     }
-    // Nothing listens where the service should be.
-    let gone = Service::start(vec![])?;
-    let env = gone.env(&[]);
-    gone.finish()?;
+    // Nothing listens where the service should be. The port is the local
+    // end of a connection the test holds open, not one a service let go:
+    // another test's service could bind a freed port and answer. A
+    // connection's own port takes no connections, and while it lives no
+    // listener can be bound to it.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let held = TcpStream::connect(listener.local_addr()?)?;
+    let endpoint = format!("http://{}", held.local_addr()?);
+    let env = SnapshotEnv::from_pairs([("AWS_EC2_METADATA_SERVICE_ENDPOINT", endpoint.as_str())]);
     let signed = Signed::start(&env, 0)?;
     assert_eq!(signed.resolved.method(), None);
     assert_eq!(list(&signed.runtime), NO_CREDENTIALS_ERROR_CODE);
     signed.finish()?;
+    drop((held, listener));
     Ok(())
 }
 
