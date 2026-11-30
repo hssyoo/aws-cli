@@ -273,21 +273,30 @@ fn handlers(event: &str, initialized: &[String]) -> Option<Vec<Handler>> {
     placed.then(|| registered.into_iter().map(|(_, handler)| handler).collect())
 }
 
-/// Run the reproduced handlers of `[command, operation]`'s table event on
-/// `table`. A table they cannot be reproduced on is customized.
+/// The table events a `ServiceOperation` emits as its parse builds its
+/// table, in order: its subcommand table's, `_`-joined by `lineage`, then
+/// its parser's and its argument table's, by its parent's name and its
+/// own. An operation's parent is its service; a waiter's is `wait`.
+pub fn table_events(lineage: &[&str]) -> [String; 3] {
+    let (name, parents) = lineage.split_last().unwrap_or((&"", &[]));
+    let parent = parents.last().copied().unwrap_or_default();
+    [
+        format!("building-command-table.{}", lineage.join("_")),
+        format!("before-building-argument-table-parser.{parent}.{name}"),
+        format!("{TABLE_EVENT}.{parent}.{name}"),
+    ]
+}
+
+/// Run the reproduced handlers of the table event of the command
+/// `events` name ([`table_events`]) on `table`. A table they cannot be
+/// reproduced on is customized.
 pub fn apply(
     table: &mut Table,
     operation: OperationSchema<'_>,
     patterns: &Patterns,
-    command: &str,
-    cli_operation: &str,
+    events: &[String; 3],
 ) {
-    let events = [
-        format!("building-command-table.{command}_{cli_operation}"),
-        format!("before-building-argument-table-parser.{command}.{cli_operation}"),
-        format!("{TABLE_EVENT}.{command}.{cli_operation}"),
-    ];
-    let initialized = patterns.initialized(&events);
+    let initialized = patterns.initialized(events);
     let Some(handlers) = handlers(&events[2], &initialized) else {
         table.customized = true;
         return;

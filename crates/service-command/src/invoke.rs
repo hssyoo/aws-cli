@@ -27,6 +27,7 @@ use client::http::{HttpRequest, HttpResponse};
 use client::paginate::PageIterator;
 use client::runtime_plugin::Customization;
 use client::transport::{Timeouts, Transport, TransportError};
+use client::waiter::WaitError;
 use command::{Context, Invocation, Preflight};
 use format::{Delivered, Destination, Outcome, OutputFormat, TimestampParser};
 use model::shapes::Model;
@@ -50,6 +51,10 @@ pub struct ServiceInvocation {
     pub versions: botocore_runtime::user_agent::Versions<'static>,
     /// `--query`, which the formatter searches the response with.
     pub query: Option<crate::query::Query>,
+    /// The waiter the call polls with, by the name its file gives it, for
+    /// `wait` (`WaiterCaller.invoke`): the call is then a wait, which
+    /// prints nothing.
+    pub waiter: Option<(String, Arc<model::waiters::Waiter>)>,
     ready: OnceCell<Ready>,
 }
 
@@ -78,6 +83,12 @@ enum Call {
     Single { client: Client, prepared: Prepared },
     /// The paginator, its first request prepared, which owns the client.
     Paged(PageIterator<Client>),
+    /// A waiter's polls, the first prepared, each with `input`.
+    Wait {
+        client: Client,
+        first: Prepared,
+        input: Value,
+    },
 }
 
 impl ServiceInvocation {
@@ -102,7 +113,17 @@ impl ServiceInvocation {
             embedded_trust,
             versions,
             query: None,
+            waiter: None,
             ready: OnceCell::new(),
+        }
+    }
+
+    /// This invocation, its call the waiter `name`'s wait.
+    #[must_use]
+    pub fn waiting(self, name: String, waiter: Arc<model::waiters::Waiter>) -> Self {
+        Self {
+            waiter: Some((name, waiter)),
+            ..self
         }
     }
 
@@ -183,6 +204,11 @@ impl Invocation for ServiceInvocation {
         let (client, prepared) = match taken {
             Some(Ok(Call::Single { client, prepared })) => (client, prepared),
             Some(Ok(Call::Paged(pages))) => return paged::run(self, cx, ready, pages),
+            Some(Ok(Call::Wait {
+                client,
+                first,
+                input,
+            })) => return self.wait(cx, &client, &input, first),
             Some(Err(failure)) => return Err(self.after_the_chain(&*ready.credentials, &failure)),
             None => return Err(general(b"the prepared call was already sent".to_vec())),
         };
@@ -340,6 +366,14 @@ impl ServiceInvocation {
     /// token, only the Python route takes.
     fn prepare(&self, client: Client, input: Value) -> Result<Call, CallError> {
         let admitted = &self.admitted;
+        if let Some((_, waiter)) = &self.waiter {
+            let first = client::waiter::prepare(&client, waiter, input.clone())?;
+            return Ok(Call::Wait {
+                client,
+                first,
+                input,
+            });
+        }
         let Some(paginated) = &admitted.paginated else {
             let prepared = client.prepare(&admitted.operation, input)?;
             return Ok(Call::Single { client, prepared });
@@ -416,6 +450,36 @@ impl ServiceInvocation {
             Destination::Pager(_) => {}
         }
         Err(general(partial.error.message.into_bytes()))
+    }
+
+    /// `Waiter.wait`: nothing printed once it succeeds; a `WaiterError`,
+    /// or what an acceptor's search raised, reaches the general handler
+    /// (`GeneralExceptionHandler`); any other failure is the call's. The
+    /// polls and their sleeps are active work, so a Ctrl-C ends the wait
+    /// as it ends a call.
+    fn wait(
+        &self,
+        cx: &mut Context<'_>,
+        client: &Client,
+        input: &Value,
+        first: Prepared,
+    ) -> Result<u8, CommandFailure> {
+        let Some((name, waiter)) = &self.waiter else {
+            return Err(general(b"the wait has no waiter".to_vec()));
+        };
+        let interrupt = cli_core::interrupt::process_state();
+        let mut scope = cli_core::interrupt::Scope::enter(interrupt);
+        let waited = client::waiter::wait(client, name, waiter, input, first);
+        let interrupted = interrupt.is_requested();
+        scope.leave();
+        match waited {
+            _ if interrupted => Ok(self::interrupted(cx)),
+            Ok(()) => Ok(0),
+            Err(WaitError::Failed(text) | WaitError::Raised(text)) => {
+                Err(general(text.into_bytes()))
+            }
+            Err(WaitError::Call(error)) => self.call_failed(cx, error),
+        }
     }
 
     /// What a failed call ends with: `KeyboardInterrupt`'s status, or the

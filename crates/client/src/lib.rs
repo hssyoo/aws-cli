@@ -46,6 +46,7 @@ pub mod runtime_components;
 pub mod runtime_plugin;
 pub mod transport;
 pub mod useragent;
+pub mod waiter;
 pub mod xml;
 
 #[cfg(any(test, feature = "testing"))]

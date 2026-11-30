@@ -80,31 +80,61 @@ impl Binder for ServiceSource<'_> {
             .map_err(Admission::Python)?;
         let outcome = crate::admit::admit(&self.models, self.customizations, parsed)
             .map_err(Admission::Python)?;
-        let command = match &outcome {
-            Outcome::Call(admitted) => &admitted.command,
-            Outcome::Raised { command, .. } => command,
-        };
-        let service = self
-            .models
-            .service(command)
-            .ok_or(Admission::Python(PythonReason::UnsupportedSubcommand))?;
-        let service_id = service
-            .model
-            .facts()
-            .hyphenized_service_id()
-            .unwrap_or_else(|| command.clone());
         let admitted = match outcome {
             Outcome::Call(admitted) => *admitted,
-            Outcome::Raised { failure, .. } => {
-                return Ok(Bound {
-                    invocation: Box::new(crate::invoke::Raised(failure)),
-                    needs: Needs {
-                        service: service_id.into(),
-                        reads_s3_settings: false,
-                    },
-                });
-            }
+            Outcome::Raised { command, failure } => return Ok(self.raised(&command, failure)),
         };
+        let (invocation, needs) = self.invocation(admitted, query)?;
+        Ok(Bound {
+            invocation: Box::new(invocation),
+            needs,
+        })
+    }
+}
+
+impl ServiceSource<'_> {
+    /// The client's customization table.
+    pub const fn customizations(&self) -> &'static [&'static Customization] {
+        self.customizations
+    }
+
+    /// The hyphenized service id of the root `command`, which the
+    /// configured-endpoint lookup keys on.
+    fn service_id(&self, command: &str) -> Option<String> {
+        let service = self.models.service(command)?;
+        let id = service.model.facts().hyphenized_service_id();
+        Some(id.unwrap_or_else(|| command.to_owned()))
+    }
+
+    /// The invocation of a parse whose `operation-args-parsed` handler
+    /// raised `failure`, for the root `command`.
+    pub(crate) fn raised(
+        &self,
+        command: &str,
+        failure: cli_core::cli_error::CommandFailure,
+    ) -> Bound {
+        let service = self
+            .service_id(command)
+            .unwrap_or_else(|| command.to_owned());
+        Bound {
+            invocation: Box::new(crate::invoke::Raised(failure)),
+            needs: Needs {
+                service: service.into(),
+                reads_s3_settings: false,
+            },
+        }
+    }
+
+    /// The invocation of `admitted`, its response searched with `query`,
+    /// and what it needs.
+    pub(crate) fn invocation(
+        &self,
+        admitted: crate::admit::Admitted,
+        query: Option<crate::query::Query>,
+    ) -> Result<(crate::invoke::ServiceInvocation, Needs), Admission> {
+        let unsupported = Admission::Python(PythonReason::UnsupportedSubcommand);
+        let service = self.models.service(&admitted.command).ok_or(unsupported)?;
+        let service_id = self.service_id(&admitted.command).ok_or(unsupported)?;
         let needs = Needs {
             service: service_id.into(),
             reads_s3_settings: reads_s3_settings(&admitted.endpoints),
@@ -118,10 +148,7 @@ impl Binder for ServiceSource<'_> {
             self.versions,
         )
         .with_query(query);
-        Ok(Bound {
-            invocation: Box::new(invocation),
-            needs,
-        })
+        Ok((invocation, needs))
     }
 }
 

@@ -91,6 +91,15 @@ impl BotocoreOverlay {
         })
     }
 
+    /// The waiters file, read whole (`session.get_waiter_model`), for the
+    /// `wait` command of a service [`Self::has_waiters`] gives one.
+    ///
+    /// # Errors
+    /// See [`crate::waiters::Waiters::load`].
+    pub fn load_waiters(&self, source: &impl Source) -> Result<crate::waiters::Waiters, LoadError> {
+        crate::waiters::Waiters::load(source, &self.command_name)
+    }
+
     /// `get_waiter_model_from_service_model` and `waiter_names`: a waiter
     /// model the search of `source` finds, holding a waiter. Probed once;
     /// a detached overlay has none.

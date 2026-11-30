@@ -97,7 +97,63 @@ pub fn admit(
         service: &service.name,
         operation: cli_operation,
     };
-    let call = match crate::bind::bind(table, parsed, &shapes)? {
+    admit_call(service, operation, table, &shapes, parsed, decided)
+}
+
+/// Admit the completed parse of `[command, wait, waiter]`: the waiter's
+/// operation called with the waiter's table's arguments, its events the
+/// waiter command's ([`ModelSource::waiter_matches`]). Python never pages
+/// a waiter's calls (`WaiterCaller`).
+pub fn admit_waiter(
+    source: &ModelSource<'_>,
+    customizations: &[&'static Customization],
+    parsed: &ParseResult<'_>,
+) -> Result<Outcome, PythonReason> {
+    let lookup = || {
+        let [command, _, waiter] = parsed.lineage.as_slice() else {
+            return None;
+        };
+        let (command, waiter) = (&*command.name, &*waiter.name);
+        let service = source.service(command)?;
+        let name = &source.waiters(command)?.waiter(waiter)?.operation;
+        let operation = (service.model.schema().service())
+            .operations()
+            .find(|found| found.name() == name)?;
+        let table = source.waiter_table(command, waiter)?;
+        Some((
+            service,
+            operation,
+            table,
+            source.waiter_matches(command, waiter)?,
+        ))
+    };
+    let Some((service, operation, table, matches)) = lookup() else {
+        return Err(PythonReason::UnsupportedSubcommand);
+    };
+    let mut decided = decide(source, customizations, service, operation, &matches, table)?;
+    decided.paginator = None;
+    // `process-cli-arg` names the operation, as the CLI names it.
+    let cli_operation = source.cli_name(operation.name());
+    let shapes = crate::bind::Shapes {
+        schemas: service.model.schema(),
+        service: &service.name,
+        operation: &cli_operation,
+    };
+    admit_call(service, operation, table, &shapes, parsed, decided)
+}
+
+/// The arguments' binding and the input's validation, the stages after
+/// what the model and the patterns decide.
+fn admit_call(
+    service: &command::models::Service,
+    operation: model::schema::OperationSchema<'_>,
+    table: &command::models::Table,
+    shapes: &crate::bind::Shapes<'_>,
+    parsed: &ParseResult<'_>,
+    decided: Decided,
+) -> Result<Outcome, PythonReason> {
+    let command = &*parsed.lineage[0].name;
+    let call = match crate::bind::bind(table, parsed, shapes)? {
         Binding::Call(call) => call,
         Binding::Raised(failure) => {
             return Ok(Outcome::Raised {
@@ -158,11 +214,25 @@ pub fn operation(
     let lookup = || {
         let service = source.service(command)?;
         let matches = source.matches(command, cli_operation)?;
-        Some((service, service.operation(cli_operation)?, matches))
+        let table = source.table(command, cli_operation)?;
+        Some((service, service.operation(cli_operation)?, matches, table))
     };
-    let Some((service, operation, matches)) = lookup() else {
+    let Some((service, operation, matches, table)) = lookup() else {
         return Err(PythonReason::UnsupportedSubcommand);
     };
+    decide(source, customizations, service, operation, &matches, table)
+}
+
+/// [`operation`]'s stages for `operation` of `service`, invoked through
+/// the command whose patterns `matches` gives and whose table is `table`.
+fn decide(
+    source: &ModelSource<'_>,
+    customizations: &[&'static Customization],
+    service: &command::models::Service,
+    operation: model::schema::OperationSchema<'_>,
+    matches: &[command::patterns::Match],
+    table: &command::models::Table,
+) -> Result<Decided, PythonReason> {
     let model = &service.model;
     let endpoints = EndpointData::load(source.search(), &service.name, model.schema().service())
         .map_err(|_| PythonReason::EndpointData)?;
@@ -186,15 +256,10 @@ pub fn operation(
     };
     // unify_paging_params raises as it builds a table without the paging
     // options.
-    let paged = || {
-        source
-            .table(command, cli_operation)
-            .is_some_and(|table| table.paging.is_some())
-    };
-    if entry.is_some() && !paged() {
+    if entry.is_some() && table.paging.is_none() {
         return Err(PythonReason::Paginator);
     }
-    if coverage::uncovered(&matches, customizations, &service.name, operation.name()).is_some() {
+    if coverage::uncovered(matches, customizations, &service.name, operation.name()).is_some() {
         return Err(PythonReason::UnportedCustomization);
     }
     Ok(Decided {

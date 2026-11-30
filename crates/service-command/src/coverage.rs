@@ -231,7 +231,9 @@ pub static CLI: &[Row] = &[
         },
         // add_waiters adds `wait` to the service's table and returns for an
         // operation's own, whose command object has no service_model
-        // (waiters.py:28-45); the derived table adds the same `wait`.
+        // (waiters.py:28-45), and for `wait`'s, whose has none either; the
+        // derived table adds the same `wait`, whose waiters run on the
+        // registry's slot (`service_command::wait`).
         basis: Basis::Implemented {
             at: "model::overlay::BotocoreOverlay::has_waiters",
         },
