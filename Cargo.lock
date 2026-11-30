@@ -78,6 +78,7 @@ dependencies = [
  "awscli-config",
  "botocore-runtime",
  "libc",
+ "pytext",
 ]
 
 [[package]]
@@ -461,6 +462,7 @@ dependencies = [
  "jmespath",
  "model",
  "pyload",
+ "pytext",
  "service-errors",
  "timestamp",
 ]

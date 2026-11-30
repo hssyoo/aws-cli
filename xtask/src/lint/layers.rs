@@ -57,7 +57,12 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     (
         "cli-core",
         1,
-        &["awscli-argparse", "awscli-config", "botocore-runtime"],
+        &[
+            "awscli-argparse",
+            "awscli-config",
+            "botocore-runtime",
+            "pytext",
+        ],
     ),
     (
         "credentials",
@@ -283,6 +288,7 @@ const SERVICE_COMMAND: &[&str] = &[
     "format",
     "jmespath",
     "model",
+    "pytext",
     "service-errors",
     "timestamp",
 ];

@@ -302,13 +302,13 @@ impl<'a> Stream<'a> {
 /// `str(OSError(errno, os.strerror(errno), filename))`.
 fn spawn_error(error: &std::io::Error, program: &str) -> SpawnError {
     let errno = error.raw_os_error().unwrap_or(0);
-    let description = error.to_string();
-    let strerror = description
-        .strip_suffix(&format!(" (os error {errno})"))
-        .unwrap_or(&description);
+    let strerror = pytext::oserror::message(error);
     let filename = model::pyrepr::py_repr(&model::value::Value::String(program.into()));
     SpawnError {
-        text: format!("[Errno {errno}] {strerror}: {filename}"),
+        text: format!(
+            "{}: {filename}",
+            pytext::oserror::errno_text(errno, &strerror)
+        ),
         not_found: error.kind() == std::io::ErrorKind::NotFound,
     }
 }

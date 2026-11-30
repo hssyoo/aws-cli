@@ -80,6 +80,20 @@ const CRT_MESSAGES: [&str; 43] = [
     "Illegal byte sequence",
 ];
 
+/// `str()` of the `OSError` CPython raises for a call that failed with
+/// `error`: `None` for an error with no errno, which off Unix is every
+/// error, as `std`'s code there is the system's and not the C runtime's.
+pub fn os_error_text(error: &std::io::Error) -> Option<String> {
+    #[cfg(unix)]
+    let errno = error.raw_os_error()?;
+    #[cfg(not(unix))]
+    let errno = {
+        let _ = error;
+        None?
+    };
+    Some(errno_text(errno, &strerror(errno)?))
+}
+
 /// `str(OSError(errno, strerror))`: `[Errno N] strerror`.
 pub fn errno_text(errno: i32, strerror: &str) -> String {
     format!("[Errno {errno}] {strerror}")

@@ -17,6 +17,7 @@ testing = []
 awscli-config = { path = "../awscli-config" }
 botocore-runtime = { path = "../botocore-runtime" }
 awscli-argparse = { path = "../awscli-argparse" }
+pytext = { path = "../pytext" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

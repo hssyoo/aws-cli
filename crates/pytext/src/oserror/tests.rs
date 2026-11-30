@@ -3,13 +3,15 @@ use crate::testing::{Result, python};
 
 /// The errnos the CLI prints: a file it cannot open, read, write or remove,
 /// a pager it cannot start, a stdout it cannot write, plus the rest of the
-/// C library's first table.
+/// C library's table and a number past it.
 #[cfg(unix)]
 #[test]
 fn strerror_is_os_strerror() -> Result<()> {
-    let script = "import os\nfor n in range(0, 134): print(f'[Errno {n}] {os.strerror(n)}')";
+    let script =
+        "import os\nfor n in [*range(0, 134), 99999]: print(f'[Errno {n}] {os.strerror(n)}')";
     let expected = String::from_utf8(python(script, b"")?)?;
     let got: String = (0..134)
+        .chain([99_999])
         .map(|errno| {
             format!(
                 "{}\n",

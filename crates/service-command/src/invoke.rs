@@ -315,17 +315,13 @@ fn write_outfile(
         .map_err(|error| general(os_error(&error).into_bytes()))
 }
 
-/// `[Errno N] strerror` of an `OSError`, the text the C library gives the
-/// error number, which `std::io::Error` writes before ` (os error N)`.
+/// `[Errno N] strerror` of an `OSError`, the system's message for the
+/// error number; the whole text of an error with none.
 fn os_error(error: &std::io::Error) -> String {
-    let Some(errno) = error.raw_os_error() else {
-        return error.to_string();
-    };
-    let shown = error.to_string();
-    let text = shown
-        .strip_suffix(&format!(" (os error {errno})"))
-        .unwrap_or(&shown);
-    format!("[Errno {errno}] {text}")
+    match error.raw_os_error() {
+        Some(errno) => pytext::oserror::errno_text(errno, &pytext::oserror::message(error)),
+        None => error.to_string(),
+    }
 }
 
 impl ServiceInvocation {

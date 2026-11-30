@@ -90,17 +90,7 @@ fn errno(_: &io::Error) -> Option<i32> {
     None
 }
 
-fn errno_text(errno: i32) -> String {
-    let text = io::Error::from_raw_os_error(errno).to_string();
-    let message = text.split(" (os error ").next().unwrap_or(&text);
-    format!("[Errno {errno}] {message}")
-}
-
-/// `str()` of the OSError CPython raises for a call that failed with
-/// `error`; None for an error with no errno.
-pub fn os_error_text(error: &io::Error) -> Option<String> {
-    errno(error).map(errno_text)
-}
+pub use pytext::oserror::os_error_text;
 
 /// What the Python CLI raises for a stdout write that failed with `error`:
 /// the None stdout of a process that started without one, the OSError of
@@ -154,7 +144,8 @@ impl StdoutFailure {
     }
     /// `str()` of the exception, `[Errno N] <strerror>`.
     pub fn text(&self) -> String {
-        errno_text(self.errno)
+        let strerror = pytext::oserror::strerror(self.errno).unwrap_or_default();
+        pytext::oserror::errno_text(self.errno, &strerror)
     }
 }
 #[cfg(unix)]
