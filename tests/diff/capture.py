@@ -8,8 +8,8 @@ The job (JSON, written by `cargo xtask diff`) names:
 - `rows`: each an `id`, `argv`, `env` (a null value removes a variable),
   `data_path` (AWS_DATA_PATH, or null), `responses` (each a `status`,
   `headers` as ordered pairs, and a `body` or `body_base64`), an optional
-  `timeout_s`, and an optional `requests` (0), which `cargo xtask diff`
-  checks;
+  `timeout_s`, an optional `requests` (0), which `cargo xtask diff`
+  checks, and an optional `credentials`: `imds` or `container`, below;
 - `scratch`, a directory this owns, and `captures`, the output file.
 
 One `localstub` server listens behind its TLS intercept proxy for the whole
@@ -23,13 +23,25 @@ request with the row's n-th response, the last repeating, and from the
 `REQUEST_LIMIT`-th request on closes the connection instead, so a run that
 loops ends.
 
+A second, plain-HTTP server on the loopback is the metadata endpoint:
+instance metadata (IMDSv2: a token, then the role, then its credentials,
+each GET refused without the token) and container credentials
+(`CONTAINER_PATH`), answered from `METADATA_CREDENTIALS`. A row with
+`credentials` runs with no keys in its environment and that endpoint named
+directly, no proxy: `imds` sets AWS_EC2_METADATA_SERVICE_ENDPOINT,
+enables instance metadata and sets NO_PROXY to the loopback (botocore's
+fetcher honours the proxy variables), `container` sets
+AWS_CONTAINER_CREDENTIALS_FULL_URI. Its signatures are checked against the
+served secret key.
+
 Each run is one line of `captures`: the row id, the side, the exit status
 (null when the run timed out and was killed), stdout, stderr, the fake
 secret key it had (which its signatures are checked against), the hosts of
 the CONNECTs the proxy accepted (sorted), every request as the server
 received it (method, target, HTTP version, headers in wire order, body
 without chunk framing, a chunked body's size and trailer lines, and whether
-the body was complete), and `harness`: what the capture could not see
+the body was complete), `metadata`: every request the metadata endpoint
+received, in the same form, and `harness`: what the capture could not see
 whole, each `<kind>: <detail>` (a request the server could not parse, a
 connection the proxy refused, requests the recorder dropped, a warning the
 stub logged, output a stray process held open). Byte strings are written as
@@ -91,8 +103,28 @@ OWNED: Final = frozenset(
         "all_proxy",
         "NO_PROXY",
         "no_proxy",
+        # Where metadata credentials come from: the harness's endpoint or
+        # nothing, never the link-local addresses of a real host.
+        "AWS_EC2_METADATA_DISABLED",
+        "AWS_EC2_METADATA_SERVICE_ENDPOINT",
+        "AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE",
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+        "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
     }
 )
+# What the metadata endpoint serves.
+METADATA_TOKEN: Final = "diff-imds-token"
+METADATA_ROLE: Final = "diff-role"
+IMDS_CREDENTIALS_PATH: Final = "/latest/meta-data/iam/security-credentials/"
+CONTAINER_PATH: Final = "/container/credentials"
+METADATA_CREDENTIALS: Final = {
+    "AccessKeyId": "ASIADIFFMETADATA",
+    "SecretAccessKey": "metadata-secret",
+    "Token": "metadata-session-token",
+    "Expiration": "2099-01-01T00:00:00Z",
+    "AccountId": "123456789012",
+}
+CREDENTIALS: Final = ("imds", "container")
 # The reasons a connection closes that mean a request was not seen whole.
 HARNESS_CLOSES: Final = frozenset({"protocol_error", "error"})
 
@@ -162,8 +194,27 @@ def base_env(scratch: Path, proxy: str, ca: str) -> dict[str, str]:
     }
 
 
-def run_env(base: dict[str, str], row: dict[str, Any], route: str) -> dict[str, str]:
+def run_env(
+    base: dict[str, str], row: dict[str, Any], route: str, metadata: str
+) -> dict[str, str]:
+    """The run's environment: `base`, the row's credentials source (on
+    `metadata`, the endpoint's URL), then the row's variables."""
     env = dict(base)
+    credentials = row.get("credentials")
+    if credentials is not None:
+        if credentials not in CREDENTIALS:
+            raise SystemExit(f"row {row['id']}: credentials {credentials!r}")
+        for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+            env.pop(name, None)
+    if credentials == "imds":
+        env.pop("AWS_EC2_METADATA_DISABLED")
+        env["AWS_EC2_METADATA_SERVICE_ENDPOINT"] = metadata
+        # botocore's instance metadata fetcher honours the proxy variables,
+        # and the proxy forwards no plain HTTP, so the loopback bypasses it,
+        # as a host behind a proxy must bypass the metadata address.
+        env["NO_PROXY"] = "127.0.0.1"
+    elif credentials == "container":
+        env["AWS_CONTAINER_CREDENTIALS_FULL_URI"] = metadata.rstrip("/") + CONTAINER_PATH
     for name, value in row.get("env", {}).items():
         if name in OWNED:
             raise SystemExit(f"row {row['id']}: the harness owns {name}")
@@ -185,6 +236,29 @@ def reply(spec: dict[str, Any]) -> HTTPResponse:
         body = spec.get("body", "").encode("utf-8")
     headers = [(name, value) for name, value in spec.get("headers", [])]
     return HTTPResponse.raw(body, status=spec.get("status", 200), headers=headers)
+
+
+def metadata_reply(context: Any) -> HTTPResponse:
+    """The metadata endpoint's answer to one request."""
+    request = context.request.as_received
+    method, target = request.method, request.target
+    document = json.dumps(METADATA_CREDENTIALS).encode()
+    if method == "GET" and target == CONTAINER_PATH:
+        return HTTPResponse.raw(document, headers=[("Content-Type", "application/json")])
+    if method == "PUT" and target == "/latest/api/token":
+        return HTTPResponse.raw(METADATA_TOKEN.encode(), headers=[("Content-Type", "text/plain")])
+    if not target.startswith("/latest/"):
+        return HTTPResponse.raw(b"", status=404)
+    if request.headers.get("x-aws-ec2-metadata-token") != METADATA_TOKEN:
+        return HTTPResponse.raw(b"", status=401)
+    if method == "GET" and target == IMDS_CREDENTIALS_PATH:
+        return HTTPResponse.raw(METADATA_ROLE.encode(), headers=[("Content-Type", "text/plain")])
+    if method == "GET" and target == IMDS_CREDENTIALS_PATH + METADATA_ROLE:
+        imds = {"Code": "Success", "Type": "AWS-HMAC", **METADATA_CREDENTIALS}
+        return HTTPResponse.raw(
+            json.dumps(imds).encode(), headers=[("Content-Type", "text/plain")]
+        )
+    return HTTPResponse.raw(b"", status=404)
 
 
 def load_replies(server: AsyncHTTPTestServer, row: dict[str, Any]) -> None:
@@ -282,30 +356,34 @@ class Stub:
     def __init__(
         self,
         server: AsyncHTTPTestServer,
+        metadata: AsyncHTTPTestServer,
         proxy: Proxy,
         ca: ConnectRecorder,
         warnings: Warnings,
     ) -> None:
         self.server = server
+        self.metadata = metadata
         self.proxy = proxy
         self.ca = ca
         self.warnings = warnings
 
     def reset(self, row: dict[str, Any]) -> None:
         load_replies(self.server, row)
+        self.metadata.clear_requests()
         self.proxy.refused.clear()
         self.ca.hosts.clear()
         self.warnings.messages.clear()
 
     def harness_errors(self) -> list[str]:
-        server = self.server
-        errors = [
-            f"{close.reason}: a connection closed in {close.phase}"
-            for close in server.closed_connections
-            if close.reason in HARNESS_CLOSES
-        ]
-        if server.dropped_requests:
-            errors.append(f"dropped_requests: {server.dropped_requests}")
+        errors = []
+        for server in (self.server, self.metadata):
+            errors += [
+                f"{close.reason}: a connection closed in {close.phase}"
+                for close in server.closed_connections
+                if close.reason in HARNESS_CLOSES
+            ]
+            if server.dropped_requests:
+                errors.append(f"dropped_requests: {server.dropped_requests}")
         errors += [f"proxy_refused: {line}" for line in self.proxy.refused]
         errors += [f"stub_warning: {message}" for message in self.warnings.messages]
         return errors
@@ -320,7 +398,7 @@ async def run_row(
 ) -> dict[str, Any]:
     work = fresh_scratch(scratch)
     stub.reset(row)
-    env = run_env(base, row, side["route"])
+    env = run_env(base, row, side["route"], stub.metadata.url)
     timeout = row.get("timeout_s")
     status, stdout, stderr, errors = await execute(
         side["binary"],
@@ -338,9 +416,14 @@ async def run_row(
         "timed_out": status is None,
         "stdout": latin1(stdout),
         "stderr": latin1(stderr),
-        "secret_key": env.get("AWS_SECRET_ACCESS_KEY"),
+        "secret_key": (
+            env.get("AWS_SECRET_ACCESS_KEY")
+            if row.get("credentials") is None
+            else METADATA_CREDENTIALS["SecretAccessKey"]
+        ),
         "connects": sorted(stub.ca.hosts),
         "requests": [request_record(request) for request in stub.server.requests],
+        "metadata": [request_record(request) for request in stub.metadata.requests],
     }
 
 
@@ -352,10 +435,11 @@ async def capture(job: dict[str, Any]) -> None:
     ca = ConnectRecorder()
     async with (
         AsyncHTTPTestServer() as server,
+        AsyncHTTPTestServer(handler=metadata_reply) as metadata,
         Proxy(server=server, ca=ca) as proxy,
     ):
         server.handler = lambda _: CloseConnection()
-        stub = Stub(server, proxy, ca, warnings)
+        stub = Stub(server, metadata, proxy, ca, warnings)
         base = base_env(scratch, proxy.endpoint_url, str(ca.ca_pem_path()))
         with out.open("w", encoding="utf-8") as stream:
             for row in job["rows"]:

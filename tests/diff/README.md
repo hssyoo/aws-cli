@@ -51,6 +51,18 @@ a cleared environment: fake keys, empty config and credentials files,
 the native route declines), a scratch HOME and working directory at the same
 paths for every run, and stdin empty. Runs time out after 60 s.
 
+A second, plain-HTTP `localstub` server on the loopback is the metadata
+endpoint, which the CLI reaches directly, not through the proxy. It answers
+IMDSv2 (a token for `PUT /latest/api/token`; the role, then the role's
+credentials, for a GET carrying that token; 401 for one without) and
+container credentials (`GET /container/credentials`), from fixed fake
+credentials with an account id. A row with `credentials: imds` runs with
+instance metadata enabled at AWS_EC2_METADATA_SERVICE_ENDPOINT and NO_PROXY
+naming the loopback (botocore's fetcher honours the proxy variables), one with
+`container` with AWS_CONTAINER_CREDENTIALS_FULL_URI; either's signatures are
+checked against the served secret key. The endpoint's requests are compared
+as `metadata:count` and `metadata[*].` like the CLI's own.
+
 ## The corpus
 
 `corpus/*.jsonl`, one row per line:
@@ -60,10 +72,11 @@ paths for every run, and stdin empty. Runs time out after 60 s.
 | `id` | unique across the files read |
 | `source` | what the row was made from (optional) |
 | `argv` | the arguments after `aws` |
-| `env` | variables over the base environment; `null` removes one. The harness owns HOME, every proxy variable (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, each in either case), AWS_CA_BUNDLE, the AWS config and credentials file variables, AWS_DATA_PATH and AWS_CLI_NATIVE_ROUTER |
+| `env` | variables over the base environment; `null` removes one. The harness owns HOME, every proxy variable (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, each in either case), AWS_CA_BUNDLE, the AWS config and credentials file variables, AWS_DATA_PATH, AWS_CLI_NATIVE_ROUTER, and the metadata credentials sources (AWS_EC2_METADATA_DISABLED, AWS_EC2_METADATA_SERVICE_ENDPOINT and its `_MODE`, AWS_CONTAINER_CREDENTIALS_FULL_URI and `_RELATIVE_URI`) |
 | `data_path` | AWS_DATA_PATH, relative to the repository root (`tests/models` for the fake models), or absent |
 | `responses` | the stub's reply to the run's n-th request: `status` (200), `headers` as ordered pairs, `body` or `body_base64`. The last repeats; from the 65th request on the stub closes each connection unanswered |
 | `timeout_s` | overrides the 60 s timeout; at least 1 (optional) |
+| `credentials` | `imds` or `container` (optional): the run has no keys in its environment and takes its credentials from the harness's metadata endpoint, below |
 | `requests` | `0` for a row that sends no request (optional; no other count). A run that ends having sent none, its row not declaring it, is `requests:declared:none:<side>`, and one that sends a request though its row declares none `requests:declared:0:<side>`; no entry covers either. A run a native side declined, that timed out or that the capture did not see whole is left to its own fingerprint |
 
 `seed.jsonl` holds three rows (json, rest-json and query on the fake

@@ -40,6 +40,9 @@ pub struct Capture {
     #[serde(default)]
     pub connects: Vec<String>,
     pub requests: Vec<Request>,
+    /// Each request the metadata endpoint received.
+    #[serde(default)]
+    pub metadata: Vec<Request>,
 }
 
 /// A request as the stub received it.

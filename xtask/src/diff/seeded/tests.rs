@@ -126,7 +126,8 @@ fn standin_runs(env: &str, limit: &str) -> Result<Vec<Capture>, TaskError> {
                              "headers": [["X-Token", uuid]], "body": "", "complete": true});
         json!({"side": side, "requests": [request]})
     };
-    standin(&[
+    let mut runs = metadata_runs(&METADATA_IMDS_STDOUT.replace("{secret}", "metadata-secret"))?;
+    runs.extend(standin(&[
         ("standin-header-uuid", token("a", UUID_A)),
         ("standin-header-uuid", token("b", UUID_B)),
         ("standin-chunked", json!({"requests": [chunked]})),
@@ -139,7 +140,46 @@ fn standin_runs(env: &str, limit: &str) -> Result<Vec<Capture>, TaskError> {
             "standin-limit",
             json!({"stdout": limit, "requests": requests(66)}),
         ),
-    ])
+    ])?);
+    Ok(runs)
+}
+
+/// What `standin-imds` prints, `{secret}` standing for the served key.
+const METADATA_IMDS_STDOUT: &str = "200 diff-imds-token\n200 diff-role\n\
+    200 {\"Code\": \"Success\", \"SecretAccessKey\": \"{secret}\"}\n401 \n";
+
+/// The metadata rows' runs on each side: `standin-imds` printing
+/// `imds_stdout`, with the requests and environment they should have.
+fn metadata_runs(imds_stdout: &str) -> Result<Vec<Capture>, TaskError> {
+    let request = |method: &str, target: &str| {
+        json!({"method": method, "target": target, "version": "1.1", "headers": [],
+               "body": "", "complete": true})
+    };
+    let path = "/latest/meta-data/iam/security-credentials/";
+    let imds = json!({"stdout": imds_stdout, "metadata": [
+        request("PUT", "/latest/api/token"),
+        request("GET", path),
+        request("GET", &format!("{path}diff-role")),
+        request("GET", path),
+    ]});
+    let container = json!({"stdout": "200 {\"AccessKeyId\": \"ASIADIFFMETADATA\"}\n",
+                           "metadata": [request("GET", "/container/credentials")]});
+    let env = "AWS_CONTAINER_CREDENTIALS_FULL_URI=http://127.0.0.1:9/container/credentials\n\
+               AWS_EC2_METADATA_DISABLED=true\nHOME=/h\n";
+    let mut runs = Vec::new();
+    for side in ["a", "b"] {
+        let on = |fields: &Value| {
+            let mut fields = fields.clone();
+            fields["side"] = json!(side);
+            fields
+        };
+        runs.extend(standin(&[
+            ("standin-imds", on(&imds)),
+            ("standin-container", on(&container)),
+            ("standin-container-env", on(&json!({"stdout": env}))),
+        ])?);
+    }
+    Ok(runs)
 }
 
 #[test]
@@ -244,4 +284,120 @@ fn the_wrapper_changes_one_byte_and_the_attempts() -> Result<(), TaskError> {
     let expected = printed.replacen("thing-0", "thing-X", 1);
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
     Ok(())
+}
+
+/// Each way the metadata endpoint's stand-in rows could reach the capture
+/// wrong, and the check still pass.
+#[test]
+fn the_metadata_endpoint_must_reach_the_capture_as_documented() -> Result<(), TaskError> {
+    let env = format!("{}\nHOME=/h\n", ENV_HOLDS.join("\n"));
+    let limit = format!("{}{}", "200 x\n".repeat(64), "closed\n".repeat(2));
+    let report = standin_report()?;
+    let runs = standin_runs(&env, &limit)?;
+    assert!(check_standin(&report, &runs).is_ok());
+    for (name, runs) in metadata_evasions(&runs, &env, &limit)? {
+        assert!(check_standin(&report, &runs).is_err(), "{name}");
+    }
+    Ok(())
+}
+
+/// The report of the stand-in rows that differ as `STANDIN_DIFFERS` says.
+fn standin_report() -> Result<Report, TaskError> {
+    let unparsed = json!({"harness": ["protocol_error: a connection closed in request_headers"]});
+    let hung = json!({"exit": null, "timed_out": true});
+    let get = json!({"method": "GET", "target": "/0", "version": "1.1", "headers": [],
+                     "body": "", "complete": true});
+    let pair = |id: &str, fields: &Value| -> Result<(Capture, Capture), TaskError> {
+        Ok((run_of(id, fields.clone())?, run_of(id, fields.clone())?))
+    };
+    let pairs = vec![
+        pair("standin-declared-none", &json!({"requests": [get]}))?,
+        pair("standin-malformed", &unparsed)?,
+        pair("standin-no-request", &json!({}))?,
+        pair("standin-timeout", &hung)?,
+    ];
+    report_with(pairs, &["standin-declared-none"])
+}
+
+/// `runs` changed each way the metadata rows could reach the capture wrong.
+fn metadata_evasions(
+    runs: &[Capture],
+    env: &str,
+    limit: &str,
+) -> Result<Vec<(&'static str, Vec<Capture>)>, TaskError> {
+    let others = |runs: &[Capture], id: &str| -> Vec<Capture> {
+        runs.iter().filter(|run| run.id != id).cloned().collect()
+    };
+    let edited = |id: &str, side: &str, edit: &dyn Fn(&mut Capture)| -> Vec<Capture> {
+        let mut runs = runs.to_vec();
+        for run in runs
+            .iter_mut()
+            .filter(|run| run.id == id && run.side == side)
+        {
+            edit(run);
+        }
+        runs
+    };
+    let evasions: Vec<(&str, Vec<Capture>)> = vec![
+        // A row missing from the run, or run on one side only.
+        ("imds absent", others(runs, "standin-imds")),
+        (
+            "container env absent",
+            others(runs, "standin-container-env"),
+        ),
+        (
+            "imds on one side",
+            runs.iter()
+                .filter(|run| run.id != "standin-imds" || run.side == "a")
+                .cloned()
+                .collect(),
+        ),
+        // The endpoint saw nothing: the CLI fetched elsewhere.
+        (
+            "no metadata requests",
+            edited("standin-imds", "b", &|run| run.metadata.clear()),
+        ),
+        // The token GET was not refused: the endpoint checks no token.
+        (
+            "no token check",
+            edited("standin-imds", "a", &|run| {
+                run.stdout = METADATA_IMDS_STDOUT
+                    .replace("401 ", "200 diff-role")
+                    .into_bytes();
+            }),
+        ),
+        // The container row got keys, or instance metadata.
+        (
+            "container keys",
+            edited("standin-container-env", "a", &|run| {
+                run.stdout
+                    .extend_from_slice(b"AWS_ACCESS_KEY_ID=AKIDEXAMPLE\n");
+            }),
+        ),
+        (
+            "container imds",
+            edited("standin-container-env", "a", &|run| {
+                run.stdout
+                    .extend_from_slice(b"AWS_EC2_METADATA_SERVICE_ENDPOINT=http://127.0.0.1:9/\n");
+            }),
+        ),
+        // The container credentials were fetched off the loopback.
+        (
+            "container off the loopback",
+            edited("standin-container-env", "a", &|run| {
+                run.stdout = b"AWS_CONTAINER_CREDENTIALS_FULL_URI=http://169.254.170.2/c\n\
+                    AWS_EC2_METADATA_DISABLED=true\n"
+                    .to_vec();
+            }),
+        ),
+        // The base environment names a metadata endpoint.
+        (
+            "base endpoint",
+            standin_runs(
+                &format!("{env}AWS_EC2_METADATA_SERVICE_ENDPOINT=http://127.0.0.1:9/\n"),
+                limit,
+            )?,
+        ),
+    ];
+    Ok(evasions)
 }

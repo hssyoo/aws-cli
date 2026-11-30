@@ -168,3 +168,26 @@ fn a_row_declares_only_that_it_sends_no_request() {
     assert_eq!(declared("0"), Some(Some(0)));
     assert_eq!(declared("null"), Some(None));
 }
+
+#[test]
+fn a_row_names_its_credentials_source_from_a_closed_set() -> Result<(), TaskError> {
+    let parsed = |source: &str| {
+        parse(
+            "rows.jsonl",
+            &format!("{{\"id\":\"r\",\"argv\":[\"x\"],\"responses\":[],\"credentials\":{source}}}"),
+        )
+    };
+    let sources: Vec<Option<Credentials>> = ["\"imds\"", "\"container\""]
+        .into_iter()
+        .map(|source| Ok(parsed(source)?.pop().and_then(|row| row.credentials)))
+        .collect::<Result<_, TaskError>>()?;
+    assert_eq!(
+        sources,
+        [Some(Credentials::Imds), Some(Credentials::Container)]
+    );
+    // A source the harness does not serve, such as a real host's, is refused.
+    for source in ["\"IMDS\"", "\"env\"", "\"http://169.254.169.254\"", "1"] {
+        assert!(parsed(source).is_err(), "{source}");
+    }
+    Ok(())
+}
