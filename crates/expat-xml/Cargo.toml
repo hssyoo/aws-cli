@@ -1,0 +1,20 @@
+[package]
+name = "expat-xml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The fuzz target's body and its replay.
+testing = []
+
+[dev-dependencies]
+# The oracle's wire format: documents go to CPython in base64 and come back
+# as JSON.
+pytext = { path = "../pytext" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

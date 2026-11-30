@@ -388,11 +388,11 @@ fn a_body_botocore_cannot_parse_leaves_the_code_and_message_empty() {
         &mut error,
     );
     assert!(!error.code.is_present());
-    assert!(!error.region_body_invalid);
-    assert_eq!(error.region_body.as_bytes(), b"eu-west-1");
+    assert!(error.region_body_invalid);
+    assert!(!error.region_body.is_present());
 }
 #[test]
-fn well_formed_xml_the_crts_parser_rejects_keeps_its_code_and_message() {
+fn well_formed_xml_the_crts_parser_rejected_keeps_its_code_message_and_region() {
     for body in [
         b"<Error><Code>AccessDenied</Code><Message>denied</Message>\
             <RequestId>id</RequestId ></Error>"
@@ -404,7 +404,7 @@ fn well_formed_xml_the_crts_parser_rejects_keeps_its_code_and_message() {
         parse_service_error_body(body, &mut error);
         assert_eq!(error.code.as_bytes(), b"AccessDenied");
         assert_eq!(error.message, b"denied");
-        assert!(error.region_body_invalid);
+        assert!(!error.region_body_invalid);
     }
 }
 #[test]

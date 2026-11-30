@@ -263,7 +263,7 @@ fn check_malformed(body: &[u8], label: &str) {
             Some(
                 ListLocalError::CrtFailure
                     | ListLocalError::InvalidNumber
-                    | ListLocalError::InvalidXmlText
+                    | ListLocalError::MalformedXml
             )
         ),
         "{label}: {:?} {body}",
@@ -323,7 +323,7 @@ fn expected_local_error(body: &[u8]) -> Option<ListLocalError> {
         Ok(text) => text
             .chars()
             .any(|c| excluded.iter().any(|range| range.contains(&c)))
-            .then_some(ListLocalError::InvalidXmlText),
+            .then_some(ListLocalError::MalformedXml),
     }
 }
 fn check_raw(bytes: &[u8], label: &str) {
@@ -344,7 +344,6 @@ fn check_raw(bytes: &[u8], label: &str) {
                             | ListLocalError::InvalidNumber
                             | ListLocalError::UnexpectedRoot
                             | ListLocalError::InvalidUtf8
-                            | ListLocalError::InvalidXmlText
                             | ListLocalError::MalformedXml
                     )
                 ),
