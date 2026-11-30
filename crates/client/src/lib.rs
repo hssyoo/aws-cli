@@ -15,9 +15,6 @@
 //! The Smithy-shaped pipeline's roots, filled step by step: [`codec`],
 //! [`orchestrator`], [`interceptors`], [`config_bag`],
 //! [`runtime_components`], [`runtime_plugin`], [`identity`], [`retry`].
-//!
-//! Comments cite the design decisions this shape follows ("decision D3");
-//! each is recorded in `docs/decisions/` at the repository root.
 #![forbid(unsafe_code)]
 
 pub mod admission;
