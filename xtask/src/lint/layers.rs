@@ -26,6 +26,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // L0: leaves.
     ("awscli-argparse", &["pytext"]),
     ("awscli-config", &[]),
+    // botocore's runtime behaviour both client stacks share: exception
+    // texts, standard retry and the User-Agent. It knows no CLI.
+    ("botocore-runtime", &[]),
     ("build-support", &[]),
     ("crt-sys", &["build-support"]),
     // The endpoint rules engine: a rule set's decoder and evaluator, and
@@ -47,14 +50,26 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("timestamp", &["pytext"]),
     // L1: credentials, model, crt and cli-core; `cli-core` is the common
     // floor the other three may stand on.
-    ("cli-core", &["awscli-argparse", "awscli-config"]),
+    (
+        "cli-core",
+        &["awscli-argparse", "awscli-config", "botocore-runtime"],
+    ),
     ("credentials", &["awscli-config", "cli-core", "http-wire"]),
     (
         "crt",
-        &["cli-core", "crt-sys", "http-wire", "numa", "sigv4"],
+        &[
+            "botocore-runtime",
+            "cli-core",
+            "crt-sys",
+            "http-wire",
+            "numa",
+            "sigv4",
+        ],
     ),
     ("model", &["jmespath", "pyload", "pytext", "timestamp"]),
-    // L2: client and format.
+    // L2: client and format. The client knows no CLI: it stands on
+    // botocore-runtime, never on cli-core, and is built from a plain
+    // `ClientConfig` the CLI resolves its settings into.
     ("client", CLIENT),
     ("format", &["cli-core", "model", "pytext", "timestamp"]),
     // L3: the command API, over format and the model, never the client.
@@ -84,7 +99,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
 ];
 
 const CLIENT: &[&str] = &[
-    "cli-core",
+    "botocore-runtime",
     "credentials",
     "crt",
     "endpoint-rules",
@@ -103,7 +118,7 @@ const COMMAND: &[&str] = &[
     "model",
     "pyload",
 ];
-const CUSTOMIZATIONS: &[&str] = &["cli-core", "client", "model"];
+const CUSTOMIZATIONS: &[&str] = &["client", "model"];
 const MODEL_TOOLS: &[&str] = &[
     "awscli-argparse",
     "cli-core",
@@ -117,6 +132,7 @@ const SERVICE_ERRORS: &[&str] = &["cli-core", "client", "format", "model"];
 const SERVICE_COMMAND: &[&str] = &[
     "awscli-argparse",
     "awscli-config",
+    "botocore-runtime",
     "cli-core",
     "client",
     "command",
@@ -125,10 +141,12 @@ const SERVICE_COMMAND: &[&str] = &[
     "jmespath",
     "model",
     "service-errors",
+    "timestamp",
 ];
 const S3: &[&str] = &[
     "awscli-argparse",
     "awscli-config",
+    "botocore-runtime",
     "cli-core",
     "credentials",
     "crt",
@@ -142,6 +160,7 @@ const S3: &[&str] = &[
 const ROUTER: &[&str] = &[
     "awscli-argparse",
     "awscli-config",
+    "botocore-runtime",
     "cli-core",
     "command",
     "credentials",

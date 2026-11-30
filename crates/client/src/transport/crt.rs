@@ -5,7 +5,7 @@
 pub use ::crt::debug::Logger;
 pub use ::crt::runtime::Trust;
 pub use ::crt::transport::metadata::MetadataConnector;
-pub use ::crt::transport::{CrtTransport, MAX_POOL_CONNECTIONS};
+pub use ::crt::transport::{CrtTransport, MAX_POOL_CONNECTIONS, Proxies};
 
 #[cfg(test)]
 mod tests;

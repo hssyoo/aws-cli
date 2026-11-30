@@ -1,14 +1,14 @@
 //! The `User-Agent` a call sends (botocore's `UserAgentString.to_string`,
 //! awscli's session extras): the client-wide parts from the settings, and
 //! the feature ids the call itself registers, which [`render`] emits in
-//! the order `cli_core` declares them, so the header is the same on every
+//! the order `botocore_runtime` declares them, so the header is the same on every
 //! run; Python's come in set order (useragent.py
 //! `UserAgentString._build_feature_metadata` joins a set), which varies.
 //!
-//! [`render`]: cli_core::client_config::user_agent::render
+//! [`render`]: botocore_runtime::user_agent::render
+use crate::config::ClientConfig;
 use crate::endpoint::{EndpointParams, ParamValue};
-use cli_core::client_config::ClientSettings;
-use cli_core::client_config::user_agent::{
+use botocore_runtime::user_agent::{
     self, Distribution, Extras, Feature, Features, Host, Inputs, Versions,
 };
 
@@ -60,14 +60,14 @@ pub fn endpoint_features(params: &EndpointParams) -> Features {
 /// The header for a call of a client with `settings`: the settings' own
 /// feature ids and `call`'s, which hold the answering credential provider's
 /// once the call has asked for credentials.
-pub fn header(settings: &ClientSettings, context: &UserAgentContext, call: Features) -> String {
+pub fn header(settings: &ClientConfig, context: &UserAgentContext, call: Features) -> String {
     let mut features = settings.user_agent_features();
     features.extend(call.iter());
     let inputs = Inputs {
-        execution_env: settings.execution_env.as_ref().map(|v| v.value.as_slice()),
+        execution_env: settings.execution_env.as_deref(),
         features,
-        retry_mode: settings.retry_mode().value,
-        app_id: settings.app_id.as_ref().map(|v| v.value.as_slice()),
+        retry_mode: settings.retry_mode,
+        app_id: settings.app_id.as_deref(),
         extras: Extras {
             installer: context.extras.installer,
             prompt: context.extras.prompt,

@@ -856,7 +856,7 @@ fn sized_download(
     target_gbps: f64,
     part_size: u64,
 ) -> recursive::TransferRequest {
-    use cli_core::client_config::MemoryLimit;
+    use crate::client_config::MemoryLimit;
     let inputs = config::SizingInputs {
         direction: Direction::Download,
         shape,
@@ -956,7 +956,8 @@ fn sized(request: &recursive::TransferRequest) -> RuntimeOptions {
 
 #[test]
 fn runtime_options_carry_the_requests_client_target_and_pool() {
-    use cli_core::client_config::{MemoryLimit, Resolved, Source};
+    use crate::client_config::MemoryLimit;
+    use cli_core::client_config::{Resolved, Source};
     let client = RuntimeOptions {
         user_agent: "aws-cli/2.0 md/test".into(),
         keep_alive: true,

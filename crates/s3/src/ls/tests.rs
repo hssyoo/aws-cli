@@ -1198,7 +1198,7 @@ fn crt_entries_convert_to_typed_ls_entries() {
 }
 #[test]
 fn listings_pass_the_tier_as_an_explicit_memory_limit() {
-    use cli_core::client_config::{ClientConfig, Command};
+    use crate::client_config::{ClientConfig, Command};
     let client = ClientConfig::new(Command::Ls);
     let options = native::list_runtime_options(&client, crt::runtime::RuntimeOptions::default());
     assert_eq!(options.throughput_target_gbps, client.target_gbps.value);
@@ -1209,12 +1209,12 @@ fn listings_pass_the_tier_as_an_explicit_memory_limit() {
 fn run_failure_with(
     input: &Args,
     globals: &cli_core::command::Globals,
-    client: &cli_core::client_config::ClientConfig,
+    client: &crate::client_config::ClientConfig,
     payload: &[u8],
 ) -> (String, u8) {
     let env = std::collections::BTreeMap::<String, String>::new();
     let files = awscli_config::ParsedFiles::parse(Default::default());
-    let context = cli_core::command::CommandContext {
+    let context = crate::command::CommandContext {
         env: &env,
         shared_files: &files,
         globals,
@@ -1233,7 +1233,7 @@ fn run_failure_with(
     )
 }
 fn run_failure(paths: &str, region: &str) -> (String, u8) {
-    use cli_core::client_config::{ClientConfig, Command};
+    use crate::client_config::{ClientConfig, Command};
     let globals = cli_core::command::Globals {
         region: Some(region.into()),
         ..Default::default()
@@ -1268,7 +1268,7 @@ fn run_refuses_an_empty_region_before_the_target() {
 #[test]
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn run_reports_an_endpoint_rule_error_before_any_request() {
-    use cli_core::client_config::{ClientConfig, Command};
+    use crate::client_config::{ClientConfig, Command};
     let prefix = std::env::var_os("AWS_NATIVE_FALLBACK_PREFIX").unwrap();
     let payload = std::fs::read(std::path::Path::new(&prefix).join("awscli-v2.blob")).unwrap();
     let mut client = ClientConfig::new(Command::Ls);
@@ -1308,7 +1308,7 @@ fn run_reports_an_endpoint_rule_error_before_any_request() {
 #[test]
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn run_refuses_a_prefix_that_is_not_utf8_after_the_endpoint_rules() {
-    use cli_core::client_config::{ClientConfig, Command};
+    use crate::client_config::{ClientConfig, Command};
     use std::os::unix::ffi::OsStrExt;
     let prefix = std::env::var_os("AWS_NATIVE_FALLBACK_PREFIX").unwrap();
     let payload = std::fs::read(std::path::Path::new(&prefix).join("awscli-v2.blob")).unwrap();

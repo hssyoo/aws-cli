@@ -1,13 +1,37 @@
 //! Shared endpoint and credential inputs for admitted native S3 commands.
 mod cacert;
 
+use crate::client_config::ClientConfig;
 use crate::credentials::Chain;
+use awscli_config::ParsedFiles;
 use cli_core::cli_error::{Category, CommandFailure};
-use cli_core::command::CommandContext;
+use cli_core::command::{CredentialSource, Globals};
 use cli_core::{EnvMap, aws_profile, region};
 use crt::redirect::Resolver;
 use crt::runtime::RuntimeOptions;
+use std::path::Path;
 use std::sync::Arc;
+
+/// Inputs captured once by the executable and borrowed by native commands.
+#[derive(Debug)]
+pub struct CommandContext<'a, E: EnvMap> {
+    pub env: &'a E,
+    pub shared_files: &'a ParsedFiles,
+    pub globals: &'a Globals,
+    pub directory: &'a Path,
+    pub payload: &'a [u8],
+    pub client: &'a ClientConfig,
+}
+
+/// Describe selected credential inputs without including their secret values.
+pub fn credential_source<'a, E: EnvMap>(context: &CommandContext<'a, E>) -> &'static str {
+    CredentialSource::select(
+        context.env,
+        context.shared_files,
+        context.globals.profile.as_deref(),
+    )
+    .describe()
+}
 
 /// Captures runtime options before starting any CRT worker threads.
 pub fn runtime_options(
@@ -266,11 +290,9 @@ pub fn failure(message: impl Into<Vec<u8>>) -> CommandFailure {
 }
 
 /// Translate the resolved invocation exactly once into CRT constructor inputs.
-pub fn client_options(
-    client: &cli_core::client_config::ClientConfig,
-    uploads: bool,
-) -> RuntimeOptions {
-    use cli_core::client_config::{ChecksumMode, Trust, user_agent};
+pub fn client_options(client: &ClientConfig, uploads: bool) -> RuntimeOptions {
+    use botocore_runtime::user_agent;
+    use cli_core::client_config::{ChecksumMode, Trust};
     let checksum = |mode| match mode {
         ChecksumMode::WhenSupported => crt::runtime::ChecksumMode::WhenSupported,
         ChecksumMode::WhenRequired => crt::runtime::ChecksumMode::WhenRequired,
@@ -295,7 +317,7 @@ pub fn client_options(
         single_request_threshold: client.multipart_threshold.as_ref().map(|v| v.value),
         max_active_connections_override: client.max_connections.as_ref().map_or(0, |v| v.value),
         throughput_target_gbps: client.target_gbps.value,
-        memory_limit_in_bytes: if client.command == cli_core::client_config::Command::Ls {
+        memory_limit_in_bytes: if client.command == crate::client_config::Command::Ls {
             client.memory_bytes()
         } else {
             0
@@ -313,11 +335,11 @@ pub fn client_options(
         }),
         request_checksum_calculation: checksum(client.settings.request_checksum.value),
         response_checksum_validation: checksum(client.settings.response_checksum.value),
-        user_agent: user_agent::assemble(
+        user_agent: crate::client_config::user_agent::assemble(
             client,
             &user_agent::host(),
             user_agent::distribution().as_ref(),
-            cli_core::client_config::user_agent::Versions::NATIVE,
+            cli_core::client_config::user_agent::NATIVE_VERSIONS,
             uploads,
         ),
         ..Default::default()
@@ -330,15 +352,15 @@ pub fn client_options(
 /// through its source client's paginator, which registers the id for the
 /// pages it requests (botocore/paginate.py), and transfers through a client
 /// that never registers it.
-pub fn listing_user_agent(client: &cli_core::client_config::ClientConfig) -> String {
-    use cli_core::client_config::user_agent;
+pub fn listing_user_agent(client: &ClientConfig) -> String {
+    use botocore_runtime::user_agent;
     let mut inputs = client.user_agent_inputs(false);
     inputs.features.insert(user_agent::Feature::Paginator);
     user_agent::render(
         &inputs,
         &user_agent::host(),
         user_agent::distribution().as_ref(),
-        cli_core::client_config::user_agent::Versions::NATIVE,
+        cli_core::client_config::user_agent::NATIVE_VERSIONS,
     )
 }
 
@@ -350,8 +372,8 @@ pub fn listing_user_agent(client: &cli_core::client_config::ClientConfig) -> Str
 /// registered its own (`Session.create_client`), and sends each delete from the
 /// CRT's done callback, outside the command's context
 /// (`DeleteSourceSubscriber`).
-pub fn source_delete_user_agent(client: &cli_core::client_config::ClientConfig) -> String {
-    use cli_core::client_config::user_agent;
+pub fn source_delete_user_agent(client: &ClientConfig) -> String {
+    use botocore_runtime::user_agent;
     let mut inputs = client.user_agent_inputs(false);
     inputs
         .features
@@ -363,7 +385,7 @@ pub fn source_delete_user_agent(client: &cli_core::client_config::ClientConfig) 
         &inputs,
         &user_agent::host(),
         user_agent::distribution().as_ref(),
-        cli_core::client_config::user_agent::Versions::NATIVE,
+        cli_core::client_config::user_agent::NATIVE_VERSIONS,
     )
 }
 

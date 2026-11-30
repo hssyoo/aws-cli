@@ -47,7 +47,7 @@ pub struct ServiceInvocation {
     pub output_epochs: bool,
     /// The payload's CA bundle, trusted when nothing configures another.
     pub embedded_trust: Option<&'static [u8]>,
-    pub versions: cli_core::client_config::user_agent::Versions<'static>,
+    pub versions: botocore_runtime::user_agent::Versions<'static>,
     /// `--query`, which the formatter searches the response with.
     pub query: Option<crate::query::Query>,
     ready: OnceCell<Ready>,
@@ -87,7 +87,7 @@ impl ServiceInvocation {
         customizations: &'static [&'static Customization],
         service_id: String,
         embedded_trust: Option<&'static [u8]>,
-        versions: cli_core::client_config::user_agent::Versions<'static>,
+        versions: botocore_runtime::user_agent::Versions<'static>,
     ) -> Self {
         let output_epochs = (model.schema().service())
             .operation(&admitted.operation)
@@ -527,17 +527,17 @@ impl ServiceInvocation {
             model: Arc::clone(&self.model),
             endpoints: self.admitted.endpoints.clone(),
             endpoint,
-            settings: settings.clone(),
+            config: client::ClientConfig::from(settings),
             credentials,
             transport,
-            runtime: Arc::new(client::runtime::SystemRuntime::new(
+            runtime: Arc::new(crate::runtime::SystemRuntime::new(
                 cli_core::interrupt::process_state(),
             )),
             customizations: self.customizations,
             parse: cli_parse_hooks(cx.output.timestamps),
             user_agent: UserAgentContext {
-                host: cli_core::client_config::user_agent::host(),
-                distribution: cli_core::client_config::user_agent::distribution(),
+                host: botocore_runtime::user_agent::host(),
+                distribution: botocore_runtime::user_agent::distribution(),
                 versions: self.versions,
                 extras: session_extras(settings),
             },
@@ -565,7 +565,7 @@ fn cli_parse_hooks(timestamps: TimestampParser) -> client::protocol::ParseHooks 
 fn session_extras(
     settings: &cli_core::client_config::ClientSettings,
 ) -> client::useragent::SessionExtras {
-    use cli_core::client_config::user_agent::{INSTALLER, PROMPT};
+    use botocore_runtime::user_agent::{INSTALLER, PROMPT};
     client::useragent::SessionExtras {
         installer: INSTALLER,
         prompt: PROMPT,
@@ -681,7 +681,9 @@ impl Transport for LazyTransport {
             client::transport::crt::CrtTransport::new(
                 trust,
                 keep_alive,
-                env,
+                client::transport::crt::Proxies::new(move |url| {
+                    cli_core::proxy::Environment::from_map(&env).forward(url)
+                }),
                 client::transport::crt::Logger::new(debug),
             )
         });

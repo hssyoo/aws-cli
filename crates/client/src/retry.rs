@@ -1,12 +1,12 @@
 //! botocore's standard retry mode for the model client
 //! (`botocore/retries/standard.py`), on the parts it shares with the S3
-//! client ([`cli_core::retry`]): what the `classify_retry` stage sees of an
+//! client ([`botocore_runtime::retry`]): what the `classify_retry` stage sees of an
 //! attempt and may decide, the classification, and the handler.
 use crate::error::ServiceError;
 use crate::http::HttpResponse;
 use crate::transport::TransportError;
-pub use cli_core::retry::ErrorKind;
-use cli_core::retry::{Quota, backoff_ceiling};
+pub use botocore_runtime::retry::ErrorKind;
+use botocore_runtime::retry::{Quota, backoff_ceiling};
 use model::schema::{OperationSchema, TypeRegistry};
 use model::shapes::Model;
 use std::sync::{Mutex, PoisonError};

@@ -51,6 +51,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "botocore-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "build-support"
 version = "0.1.0"
 dependencies = [
@@ -69,6 +76,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "libc",
 ]
 
@@ -78,6 +86,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "command",
  "credentials",
@@ -89,6 +98,7 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "awscli-argparse",
+ "botocore-runtime",
  "cli-core",
  "credentials",
  "crt",
@@ -139,6 +149,7 @@ name = "crt"
 version = "0.1.0"
 dependencies = [
  "arbitrary",
+ "botocore-runtime",
  "cli-core",
  "crt-sys",
  "http-wire",
@@ -360,6 +371,7 @@ dependencies = [
  "arbitrary",
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "credentials",
  "crt",
@@ -433,6 +445,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "cli-router",
  "client",
@@ -445,6 +458,7 @@ dependencies = [
  "model",
  "pyload",
  "service-errors",
+ "timestamp",
 ]
 
 [[package]]

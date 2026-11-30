@@ -20,6 +20,13 @@ name = "awscli-config"
 version = "0.1.0"
 
 [[package]]
+name = "botocore-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "build-support"
 version = "0.1.0"
 dependencies = [
@@ -50,6 +57,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "libc",
 ]
 
@@ -57,7 +65,7 @@ dependencies = [
 name = "client"
 version = "0.1.0"
 dependencies = [
- "cli-core",
+ "botocore-runtime",
  "credentials",
  "crt",
  "endpoint-rules",
@@ -85,6 +93,7 @@ name = "crt"
 version = "0.1.0"
 dependencies = [
  "arbitrary",
+ "botocore-runtime",
  "cli-core",
  "crt-sys",
  "http-wire",
@@ -269,6 +278,7 @@ dependencies = [
  "arbitrary",
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "credentials",
  "crt",

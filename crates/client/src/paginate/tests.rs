@@ -10,8 +10,8 @@ use crate::credentials::{CredentialError, CredentialSource, SigningCredentials};
 use crate::endpoint::{EndpointConfig, EndpointData, EndpointInputs};
 use crate::http::{Headers, HttpResponse};
 use crate::testing::{FixedRuntime, InMemoryTransport};
+use botocore_runtime::user_agent::{Host, Versions};
 use cli_core::client_config::ClientSettings;
-use cli_core::client_config::user_agent::{Host, Versions};
 use model::shapes::Model;
 use std::sync::Arc;
 
@@ -105,7 +105,7 @@ fn fixture() -> TestResult<Fixture> {
             signing: true,
             ..EndpointInputs::default()
         }),
-        settings: ClientSettings::new("zfake.list"),
+        config: ClientSettings::new("zfake.list").into(),
         credentials: Arc::new(Keys),
         transport: transport.clone(),
         runtime: Arc::new(FixedRuntime::new(now, 0.0)),

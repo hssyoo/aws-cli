@@ -26,7 +26,7 @@ fn transport(trust: ::crt::runtime::Trust, env: cli_core::SnapshotEnv) -> TestRe
     Ok(CrtTransport::new(
         trust,
         false,
-        env,
+        Proxies::new(move |url| cli_core::proxy::Environment::from_map(&env).forward(url)),
         ::crt::debug::Logger::new(false),
     )?)
 }

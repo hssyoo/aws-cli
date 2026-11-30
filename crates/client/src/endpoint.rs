@@ -347,7 +347,7 @@ impl EndpointConfig {
     /// the variant check cannot read.
     pub fn check(&self, data: &EndpointData) -> Result<(), CallError> {
         if let Some(region) = self.given_region.as_deref()
-            && !cli_core::region::is_valid_name(region)
+            && !botocore_runtime::region::is_valid_name(region)
         {
             return Err(CallError::Endpoint(format!(
                 "Provided region_name '{region}' doesn't match a supported format."

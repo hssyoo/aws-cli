@@ -149,7 +149,7 @@ fn refresh_for_identity(
 /// rule set reads it and the client signs: the credentials' own, which
 /// loads them as botocore's deferred property does.
 fn deferred_account_id(client: &Client) -> Result<Option<String>, CallError> {
-    if !client.settings.signing.value
+    if !client.config.signing
         || !endpoint::reads_account_id(&client.components.endpoint_resolver.data)
     {
         return Ok(None);
@@ -213,11 +213,11 @@ fn sign(client: &Client, prepared: &Prepared, request: &mut HttpRequest) -> Resu
     if let Some(method) = resolver.method() {
         let mut features = prepared.features;
         features.extend(
-            cli_core::client_config::user_agent::credential_features(method)
+            botocore_runtime::user_agent::credential_features(method)
                 .iter()
                 .copied(),
         );
-        let agent = crate::useragent::header(&client.settings, &client.user_agent, features);
+        let agent = crate::useragent::header(&client.config, &client.user_agent, features);
         request.headers.set("User-Agent", agent);
     }
     (scheme.signer()).sign_http_request(request, &identity, option, components)

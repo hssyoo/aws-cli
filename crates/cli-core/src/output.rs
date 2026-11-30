@@ -258,38 +258,6 @@ pub fn print_right_aligned(out: &mut impl Write, width: usize, value: &[u8]) -> 
     }
     out.write_all(value)
 }
-pub fn basename_for_object(key: &[u8]) -> &[u8] {
-    key.iter()
-        .rposition(|&byte| byte == b'/')
-        .map_or(key, |index| &key[index + 1..])
-}
-pub fn basename_for_common_prefix(prefix: &[u8]) -> &[u8] {
-    let Some(index) = prefix.iter().rposition(|&byte| byte == b'/') else {
-        return prefix;
-    };
-    let preceding = &prefix[..index];
-    preceding
-        .iter()
-        .rposition(|&byte| byte == b'/')
-        .map_or(preceding, |index| &preceding[index + 1..])
-}
-pub fn format_size(size: u64, human_readable: bool) -> String {
-    if human_readable {
-        human_size(size)
-    } else {
-        size.to_string()
-    }
-}
-pub fn format_summary_size(size: u128, human_readable: bool) -> String {
-    if human_readable {
-        human_size(size.min(u128::from(u64::MAX)) as u64)
-    } else {
-        size.to_string()
-    }
-}
-fn human_size(size: u64) -> String {
-    format_human_readable_rate(size as f64)
-}
 /// The Python CLI formats a byte rate and a human-readable size alike.
 pub fn format_human_readable_rate(mut value: f64) -> String {
     if value == 1.0 {

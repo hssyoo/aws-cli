@@ -6,12 +6,12 @@
 //! anything else. The ls command hands the classification to the
 //! error-handler chain; the cp result lines print the sentence after the
 //! transfer location.
-use cli_core::botocore_error;
+use botocore_runtime::exceptions;
 use crt::s3::TransferResult;
 use std::fmt;
 
 /// The message of the NoCredentialsError.
-pub const NO_CREDENTIALS_MESSAGE: &str = cli_core::botocore_error::NO_CREDENTIALS;
+pub const NO_CREDENTIALS_MESSAGE: &str = exceptions::NO_CREDENTIALS;
 pub use crt::s3::NO_CREDENTIALS_ERROR_CODE;
 /// `str(PaginationError)` for a listing page that named the continuation
 /// token it was requested with. Both listing operations call their input
@@ -225,7 +225,7 @@ pub fn sentence_bytes(reason: Reason<'_>) -> Vec<u8> {
             message,
             operation,
             retries_exhausted,
-        } => out.extend_from_slice(&botocore_error::client_error(
+        } => out.extend_from_slice(&exceptions::client_error(
             code,
             operation_name(operation),
             retries_exhausted,
@@ -240,7 +240,7 @@ pub fn sentence_bytes(reason: Reason<'_>) -> Vec<u8> {
                 Some(key) => format!("Key \"{key}\" does not exist"),
                 None => http_reason_phrase(status).to_owned(),
             };
-            out.extend_from_slice(&botocore_error::client_error(
+            out.extend_from_slice(&exceptions::client_error(
                 status.to_string().as_bytes(),
                 operation_name(operation),
                 retries_exhausted,
@@ -249,10 +249,10 @@ pub fn sentence_bytes(reason: Reason<'_>) -> Vec<u8> {
         }
         Kind::NoCredentials => out.extend_from_slice(NO_CREDENTIALS_MESSAGE.as_bytes()),
         Kind::EndpointConnection => out.extend_from_slice(
-            botocore_error::endpoint_connection(&reason.request_url().to_string()).as_bytes(),
+            exceptions::endpoint_connection(&reason.request_url().to_string()).as_bytes(),
         ),
         Kind::ProxyConnection(proxy) => {
-            out.extend_from_slice(&botocore_error::proxy_connection(proxy));
+            out.extend_from_slice(&exceptions::proxy_connection(proxy));
         }
         Kind::ChecksumMismatch { name, message } => {
             out.extend_from_slice(name);

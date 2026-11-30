@@ -418,12 +418,12 @@ fn progress_text(r: &Recorder) -> String {
     let beginning = if r.expected_bytes_transferred > 0 {
         format!(
             "{}/{estimate}{} ({}/s) with ",
-            cli_core::output::format_size(
+            crate::text::format_size(
                 r.bytes_transferred
                     .saturating_add(r.bytes_failed_to_transfer),
                 true
             ),
-            cli_core::output::format_size(r.expected_bytes_transferred, true),
+            crate::text::format_size(r.expected_bytes_transferred, true),
             cli_core::output::format_human_readable_rate(r.bytes_transfer_speed)
         )
     } else {

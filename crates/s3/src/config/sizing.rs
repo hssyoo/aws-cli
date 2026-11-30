@@ -1,9 +1,11 @@
 //! The client sizing of a cp or rm command: its throughput target, buffer
 //! pool, single-request budget, and connection cap, resolved once from the
 //! shape of the command and the settings the invocation resolved.
+use crate::client_config::MemoryLimit;
 use crate::download::WriterMode;
 use crate::transfer::Direction;
-use cli_core::client_config::{MemoryLimit, Resolved, Source, memory_limit_for_throughput};
+use cli_core::client_config::{Resolved, Source};
+use crt::runtime::memory_limit_for_throughput;
 
 /// Extra CRT connections beyond the scheduler window. The single synchronous
 /// paginator needs one listing request alongside GETs; 32 leaves 31 slots of

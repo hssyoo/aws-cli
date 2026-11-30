@@ -1,7 +1,6 @@
 //! Owned global overrides and immutable command inputs.
 use crate::EnvMap;
 use awscli_config::ParsedFiles;
-use std::path::Path;
 mod platform;
 pub use platform::terminal_columns;
 
@@ -27,16 +26,6 @@ pub fn formatter_width(env: &impl EnvMap, terminal: Option<usize>) -> usize {
 pub fn columns_from_environment(env: &impl EnvMap) -> Option<usize> {
     let value = awscli_argparse::unpack::parse_int(env.var("COLUMNS")?).ok()?;
     (value > 0).then(|| usize::try_from(value).unwrap_or(usize::MAX))
-}
-
-/// Describe selected credential inputs without including their secret values.
-pub fn credential_source<'a, E: EnvMap>(context: &CommandContext<'a, E>) -> &'static str {
-    CredentialSource::select(
-        context.env,
-        context.shared_files,
-        context.globals.profile.as_deref(),
-    )
-    .describe()
 }
 
 /// The provider of the CLI's credential chain that answers for the selected
@@ -156,17 +145,6 @@ pub struct Globals {
     /// explicit 0, which disables the timeout, and any other count of seconds
     /// as given.
     pub read_timeout: Option<i64>,
-}
-
-/// Inputs captured once by the executable and borrowed by native commands.
-#[derive(Debug)]
-pub struct CommandContext<'a, E: EnvMap> {
-    pub env: &'a E,
-    pub shared_files: &'a ParsedFiles,
-    pub globals: &'a Globals,
-    pub directory: &'a Path,
-    pub payload: &'a [u8],
-    pub client: &'a crate::client_config::ClientConfig,
 }
 
 #[cfg(test)]

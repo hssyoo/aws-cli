@@ -4,6 +4,25 @@
 //! and the model client's both build on them.
 use std::time::Duration;
 
+/// A client's retry mode (`retry_mode`), which the User-Agent reports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RetryMode {
+    #[default]
+    Standard,
+    Adaptive,
+}
+
+impl RetryMode {
+    /// Whether the native clients implement the mode: standard's backoff
+    /// and quota are this module's; adaptive's client rate limiter is not
+    /// ported. This is the one decision: settings resolution sends an
+    /// invocation with an unimplemented mode to Python before any client
+    /// exists, and the model client refuses to be built with one.
+    pub const fn is_implemented(self) -> bool {
+        matches!(self, Self::Standard)
+    }
+}
+
 /// The longest backoff (`ExponentialBackoff._MAX_BACKOFF`).
 pub const BACKOFF_MAX: Duration = Duration::from_secs(20);
 

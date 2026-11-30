@@ -188,7 +188,10 @@ impl Bundles {
         })
     }
     fn bundle(&self, name: impl AsRef<Path>) -> std::io::Result<()> {
-        std::fs::write(self.directory.join(name), ca_bundle::TEST_CERTIFICATE_PEM)
+        std::fs::write(
+            self.directory.join(name),
+            cli_core::client_config::testing::TEST_CERTIFICATE_PEM,
+        )
     }
     fn resolve(
         &self,
@@ -219,7 +222,7 @@ impl Bundles {
         platform: Platform,
     ) -> Result<ClientConfig, PythonReason> {
         resolve(&Inputs {
-            env: &crate::SnapshotEnv::from_pairs(env.iter().copied()),
+            env: &cli_core::SnapshotEnv::from_pairs(env.iter().copied()),
             files: &self.files,
             globals,
             command,
@@ -374,14 +377,14 @@ fn a_bundle_of_more_than_certificates_is_python_s_unless_the_crt_loads_it() -> s
          [profile crt]\nca_bundle = mixed.pem\ns3 =\n  preferred_transfer_client = crt\n\
          [profile prefers-crt]\ns3 =\n  preferred_transfer_client = crt\n",
     )?;
-    let certificate = ca_bundle::TEST_CERTIFICATE_PEM;
-    let key = ca_bundle::TEST_KEY_PEM;
+    let certificate = cli_core::client_config::testing::TEST_CERTIFICATE_PEM;
+    let key = cli_core::client_config::testing::TEST_KEY_PEM;
     for contents in [
         format!("{certificate}{key}"),
         key.to_owned(),
         format!(
             "{}\n{certificate}",
-            "#".repeat(ca_bundle::LINE_BUFFER_BYTES)
+            "#".repeat(cli_core::client_config::testing::LINE_BUFFER_BYTES)
         ),
     ] {
         std::fs::write(bundles.directory.join("mixed.pem"), contents)?;

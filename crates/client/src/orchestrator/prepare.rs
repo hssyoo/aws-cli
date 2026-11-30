@@ -10,7 +10,7 @@ use crate::error::CallError;
 use crate::http::HttpRequest;
 use crate::interceptors::InterceptorContext;
 use crate::protocol::Serialized;
-use cli_core::client_config::user_agent::Features;
+use botocore_runtime::user_agent::Features;
 use model::schema::{Flag, OperationSchema};
 use model::validate::{Validation, validate_input};
 use model::value::{Map, Value};
@@ -53,7 +53,7 @@ fn prepare_for(
     let mut input = input;
     modify_before_serialization(client, &mut ctx, &mut input)?;
     fill_idempotency_tokens(client, operation, &mut input);
-    checksum::default_validation_mode(operation, &client.settings, &mut input);
+    checksum::default_validation_mode(operation, &client.config, &mut input);
     let (endpoint, endpoint_features) = resolve_endpoint(client, &mut ctx, &input, account_id)?;
     let serialized = serialize(client, operation, &input)?;
     let parts = Parts {
@@ -234,7 +234,7 @@ fn apply_endpoint(
     url: &str,
     features: Features,
 ) -> Result<HttpRequest, CallError> {
-    let user_agent = crate::useragent::header(&client.settings, &client.user_agent, features);
+    let user_agent = crate::useragent::header(&client.config, &client.user_agent, features);
     (client.components.protocol).update_endpoint(serialized, url, &user_agent)
 }
 
@@ -264,7 +264,7 @@ fn resolve_checksums(
 ) -> Result<Features, CallError> {
     let (checksums, features) = checksum::resolve(
         ctx.operation,
-        &client.settings,
+        &client.config,
         input,
         &serialized.headers,
         &endpoint.url,
@@ -296,13 +296,9 @@ fn resolve_auth_scheme(
                 service: &client.service,
                 operation,
                 endpoint,
-                signing_enabled: client.settings.signing.value,
+                signing_enabled: client.config.signing,
                 client_region: client.region.as_deref(),
-                payload_signing: client
-                    .settings
-                    .payload_signing
-                    .as_ref()
-                    .map(|setting| setting.value),
+                payload_signing: client.config.payload_signing,
             })?;
     auth::choose(options, components.auth_schemes)
 }

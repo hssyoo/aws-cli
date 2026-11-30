@@ -499,12 +499,14 @@ pub fn render_command_failure(
 )]
 fn write_command_failure_text(text: &mut Vec<u8>, failure: &CommandFailure, format: ErrorFormat) {
     match failure.category {
-        Category::ClientError => text.extend_from_slice(&crate::botocore_error::client_error(
-            failure.code.as_bytes(),
-            failure.operation.as_bytes(),
-            failure.retries_exhausted.map(u64::from),
-            &failure.message,
-        )),
+        Category::ClientError => {
+            text.extend_from_slice(&botocore_runtime::exceptions::client_error(
+                failure.code.as_bytes(),
+                failure.operation.as_bytes(),
+                failure.retries_exhausted.map(u64::from),
+                &failure.message,
+            ))
+        }
         Category::ParamValidation => write_coded_text(text, format, "ParamValidation", failure, ""),
         // NoRegionErrorHandler and PagerErrorHandler share the status and
         // name their own code.

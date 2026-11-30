@@ -1,5 +1,6 @@
 use super::*;
-use cli_core::client_config::{ChecksumMode, ClientConfig, Command};
+use crate::client_config::{ClientConfig, Command};
+use cli_core::client_config::ChecksumMode;
 use std::io::{BufReader, Read};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
