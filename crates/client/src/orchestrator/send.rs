@@ -72,8 +72,14 @@ impl Received {
     }
 }
 
-/// [`Client::send`]: the send phases in order.
+/// [`Client::send`]: the send phases in order, after the session's
+/// credentials are loaded (`create_client` loads them for a client that
+/// may sign, before an unsigned operation too): the chain's error ends the
+/// call before it sends. `--no-sign-request` loads none.
 pub(crate) fn send(client: &Client, mut prepared: Prepared) -> Result<Output, CallError> {
+    if client.config.signing {
+        (client.components.credentials.load()).map_err(|error| CallError::Credentials(error.0))?;
+    }
     let operation = find(&client.model, &prepared.operation)?;
     let slots = std::mem::take(&mut prepared.slots);
     let service_id = client.service_id.as_deref();
@@ -197,12 +203,12 @@ fn modify_before_signing(
 
 /// The scheme's identity, asked of its resolver on every attempt (the
 /// source refreshes what is due, during a backoff too, and nothing here
-/// caches); then the `User-Agent` with the resolver's credential feature
+/// caches); then the `User-Agent` with the session's credential feature
 /// ids; then the signature. An identity error, or none, ends the call
-/// without a retry. The provider registers its feature ids as it answers,
-/// and `rebuild_and_replace_user_agent_handler` rebuilds the header after
-/// the signer, which does not sign `User-Agent`. The anonymous identity of
-/// an unsigned call reads no credentials and names no provider.
+/// without a retry. The provider registers its feature ids as the chain
+/// finds it, for an unsigned call too, whose anonymous identity reads no
+/// credentials; `rebuild_and_replace_user_agent_handler` rebuilds the
+/// header after the signer, which does not sign `User-Agent`.
 fn sign(client: &Client, prepared: &Prepared, request: &mut HttpRequest) -> Result<(), CallError> {
     let components = &client.components;
     let SelectedAuth { option, scheme } = &prepared.auth;
@@ -210,7 +216,11 @@ fn sign(client: &Client, prepared: &Prepared, request: &mut HttpRequest) -> Resu
     let identity = resolver
         .resolve_identity()?
         .ok_or(CallError::NoCredentials)?;
-    if let Some(method) = resolver.method() {
+    let session = &*components.credentials;
+    let method = (client.config.signing)
+        .then(|| crate::credentials::CredentialSource::method(session))
+        .flatten();
+    if let Some(method) = method {
         let mut features = prepared.features;
         features.extend(::credentials::chain::features(method).iter().copied());
         let agent = crate::useragent::header(&client.config, &client.user_agent, features);

@@ -80,6 +80,9 @@ pub struct RuntimeComponents {
     /// Each scheme's identity resolver, asked on every attempt: the
     /// credentials both SigV4 schemes sign with.
     pub identity_resolvers: IdentityResolvers,
+    /// The session's credentials, loaded before a call whatever its scheme
+    /// (`create_client`), whose provider the `User-Agent` names.
+    pub credentials: Arc<dyn CredentialSource>,
     pub http_client: Arc<dyn Transport>,
     pub runtime: Arc<dyn Runtime>,
     /// The interceptors, retry classifiers, long-polling scopes and
@@ -99,7 +102,8 @@ impl RuntimeComponents {
             retry_strategy,
             auth_scheme_option_resolver: AuthSchemeOptionResolver,
             auth_schemes: &AUTH_SCHEMES,
-            identity_resolvers: identity_resolvers(parts.credentials),
+            identity_resolvers: identity_resolvers(Arc::clone(&parts.credentials)),
+            credentials: parts.credentials,
             http_client: parts.transport,
             runtime: parts.runtime,
             plugins,

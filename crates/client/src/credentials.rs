@@ -35,6 +35,15 @@ pub trait CredentialSource: crate::identity::ResolveIdentity {
     /// # Errors
     /// A refresh botocore raises to the caller.
     fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError>;
+    /// The chain walked, as botocore's `create_client` walks it for every
+    /// client that may sign, unsigned operations' too: once, before the
+    /// call, nothing refreshed. A source already loaded walks nothing.
+    ///
+    /// # Errors
+    /// The provider error the walk raises.
+    fn load(&self) -> Result<(), CredentialError> {
+        Ok(())
+    }
     /// botocore's `method` of the provider that answered, once
     /// [`Self::credentials`] has found credentials; `None` before then, or
     /// for a source that cannot say. The `User-Agent` names the provider by

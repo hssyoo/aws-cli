@@ -547,11 +547,11 @@ impl ServiceInvocation {
         credentials: &dyn CredentialSource,
         failure: &CommandFailure,
     ) -> CommandFailure {
-        match credentials.credentials() {
+        match credentials.load() {
             Err(error) => {
                 service_errors::call_failure(&CallError::Credentials(error.0), &self.model)
             }
-            Ok(_) => failure.clone(),
+            Ok(()) => failure.clone(),
         }
     }
 
@@ -682,8 +682,8 @@ pub(crate) fn offline_transport(
 }
 
 /// The client's credential source: botocore's chain for the selected
-/// profile, walked when the client first signs (`crate::credentials`), or
-/// none for an unsigned call. The metadata services' sessions verify TLS
+/// profile, walked before the client first sends (`crate::credentials`), or
+/// none under `--no-sign-request`. The metadata services' sessions verify TLS
 /// with the client's trust. No credential provider runs here.
 fn credentials(
     cx: &Preflight<'_>,
