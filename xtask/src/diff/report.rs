@@ -397,15 +397,18 @@ pub fn build(run: &Run, rows: &[Row], pairs: &[(Capture, Capture)], known: &[Kno
     }
     report.groups = ordered(groups);
     report.proposed = proposals(&report.groups, mode);
-    report.unused_known = (0..known.len())
-        .filter(|index| !used.contains(index))
-        .map(|index| known[index].fingerprint.clone())
-        .collect();
-    report.unused_here = (0..known.len())
-        .filter(|index| !used.contains(index) && known[*index].mode == mode)
-        .map(|index| known[index].fingerprint.clone())
-        .collect();
+    report.unused_known = unused(known, &used, None);
+    report.unused_here = unused(known, &used, Some(mode));
     report
+}
+
+/// The fingerprints of the entries no row used, of `mode` alone if given.
+fn unused(known: &[Known], used: &BTreeSet<usize>, mode: Option<&str>) -> Vec<String> {
+    (0..known.len())
+        .filter(|index| !used.contains(index))
+        .filter(|index| mode.is_none_or(|mode| known[*index].mode == mode))
+        .map(|index| known[index].fingerprint.clone())
+        .collect()
 }
 
 /// A run that ends having sent no request, its row not declaring

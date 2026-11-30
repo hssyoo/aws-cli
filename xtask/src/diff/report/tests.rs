@@ -83,10 +83,20 @@ fn capture(id: &str, stdout: &str, target: &str, date: &str) -> Result<Capture, 
     )
 }
 
+/// The fields every entry dates itself with.
+const DATED: &str = r#""owner": "o", "temporary": false, "expires": "2099-01-01""#;
+
+/// `text` with each `{DATED}` filled.
+fn dated(text: &str) -> String {
+    text.replace("{DATED}", DATED)
+}
+
 const KNOWN: &str = r#"[
-  {"fingerprint": "stdout:$.A", "cases": ["known"], "mode": "determinism", "reason": "documented", "owner": "o", "temporary": false, "expires": "2099-01-01"},
-  {"fingerprint": "stdout:$.A", "cases": "*", "mode": "oracle", "reason": "only between routes", "owner": "o", "temporary": false, "expires": "2099-01-01"},
-  {"fingerprint": "exit:0->1", "cases": "*", "mode": "determinism", "reason": "never seen", "owner": "o", "temporary": false, "expires": "2099-01-01"}
+  {"fingerprint": "stdout:$.A", "cases": ["known"], "mode": "determinism", "reason": "documented",
+   {DATED}},
+  {"fingerprint": "stdout:$.A", "cases": "*", "mode": "oracle", "reason": "only between routes",
+   {DATED}},
+  {"fingerprint": "exit:0->1", "cases": "*", "mode": "determinism", "reason": "never seen", {DATED}}
 ]"#;
 
 const DATE: &str = "20261125T120000Z";
@@ -109,7 +119,7 @@ fn report(b: Route) -> Result<Report, TaskError> {
             capture("new", "{\"A\": 2}", "T.B", DATE)?,
         ),
     ];
-    Ok(build(&run(b), &rows, &pairs, &known(KNOWN)?))
+    Ok(build(&run(b), &rows, &pairs, &known(&dated(KNOWN))?))
 }
 
 fn fingerprints(report: &Report) -> Vec<&str> {
@@ -208,15 +218,15 @@ fn the_known_differences_need_cases_a_mode_and_a_reason() {
     };
     assert_eq!(known("[]").ok(), Some(Vec::new()));
     assert_eq!(
-        failure(
-            r#"[{"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": " ", "owner": "o", "temporary": false, "expires": "2099-01-01"}]"#
-        ),
+        failure(&dated(
+            r#"[{"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": " ", {DATED}}]"#
+        )),
         "the known difference f gives no reason"
     );
     assert_eq!(
-        failure(
-            r#"[{"fingerprint": "f", "cases": "*", "mode": "route", "reason": "r", "owner": "o", "temporary": false, "expires": "2099-01-01"}]"#
-        ),
+        failure(&dated(
+            r#"[{"fingerprint": "f", "cases": "*", "mode": "route", "reason": "r", {DATED}}]"#
+        )),
         "the known difference f has mode \"route\", not one of oracle, baseline, determinism"
     );
     for text in [
@@ -269,12 +279,29 @@ fn known_differences_name_an_owner_and_expire() -> Result<(), TaskError> {
     ] {
         assert!(unread.is_err(), "{unread:?}");
     }
-    for expires in ["2027-1-01", "2027-02-29", "2026-11-28", "2026-13-01"] {
-        let known = entry(Some("me"), Some(false), Some(expires))?;
+    Ok(())
+}
+
+/// A blank owner, or an expiry that is malformed, impossible or past, fails.
+#[test]
+fn a_known_difference_with_a_blank_owner_or_a_bad_expiry_fails() -> Result<(), TaskError> {
+    let today = epoch_day("2026-11-29").ok_or_else(|| deps::error("date"))?;
+    let entry = |owner: &str, expires: &str| {
+        let value = json!([{"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": "r",
+                            "owner": owner, "temporary": false, "expires": expires}]);
+        let known: Result<Vec<Known>, _> = serde_json::from_value(value);
+        known.map_err(|error| deps::error(error.to_string()))
+    };
+    for (owner, expires) in [
+        ("me", "2027-1-01"),
+        ("me", "2027-02-29"),
+        ("me", "2026-11-28"),
+        ("me", "2026-13-01"),
+        (" ", "2027-01-01"),
+    ] {
+        let known = entry(owner, expires)?;
         assert!(dated_entries(&known, today).is_err(), "{known:?}");
     }
-    let blank = entry(Some(" "), Some(true), Some("2027-01-01"))?;
-    assert!(dated_entries(&blank, today).is_err());
     Ok(())
 }
 
@@ -463,9 +490,8 @@ fn two_causes_in_a_request_are_two_fingerprints() -> Result<(), TaskError> {
 
 /// Known differences of one entry for every row.
 fn entry(fingerprint: &str, mode: &str) -> String {
-    format!(
-        r#"[{{"fingerprint": "{fingerprint}", "cases": "*", "mode": "{mode}", "reason": "r", "owner": "o", "temporary": false, "expires": "2099-01-01"}}]"#
-    )
+    let fields = format!(r#""cases": "*", "mode": "{mode}", "reason": "r", {DATED}"#);
+    format!(r#"[{{"fingerprint": "{fingerprint}", {fields}}}]"#)
 }
 
 #[test]
@@ -740,7 +766,8 @@ fn no_entry_covers_the_differences_past_the_named_ones() -> Result<(), TaskError
     let accepted: Vec<String> = proposed
         .iter()
         .map(|fingerprint| {
-            let fields = r#""cases": ["r"], "mode": "determinism", "reason": "r", "owner": "o", "temporary": false, "expires": "2099-01-01""#;
+            let fields = r#""cases": ["r"], "mode": "determinism", "reason": "r""#;
+            let fields = format!("{fields}, {DATED}");
             format!(r#"{{"fingerprint": {fingerprint:?}, {fields}}}"#)
         })
         .collect();

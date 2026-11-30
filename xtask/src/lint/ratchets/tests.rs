@@ -75,7 +75,8 @@ fn the_committed_record_reads() -> Result<(), TaskError> {
             "primitive-copies",
             "carve-outs",
             "python-only-globals",
-            "never-reached"
+            "never-reached",
+            "native-only-routes"
         ]
     );
     Ok(())
