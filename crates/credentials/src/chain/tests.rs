@@ -127,8 +127,10 @@ fn a_prediction_out_of_step_with_the_table_is_caught() {
 
 /// The ids each provider class of botocore's credentials.py registers by
 /// literal (`register_feature_id('…')`), by `METHOD`, as their `m/` codes
-/// (useragent.py `_USERAGENT_FEATURE_MAPPINGS`).
-fn botocore_feature_codes() -> std::io::Result<BTreeMap<String, BTreeSet<String>>> {
+/// (useragent.py `_USERAGENT_FEATURE_MAPPINGS`). `None` for a class that
+/// registers a computed set (`register_feature_ids`), which no literal
+/// parse can check: a native port of one fails until its test is written.
+fn botocore_feature_codes() -> std::io::Result<BTreeMap<String, Option<BTreeSet<String>>>> {
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../aws-cli/awscli/botocore");
     let mapping = std::fs::read_to_string(root.join("useragent.py"))?;
@@ -153,7 +155,8 @@ fn botocore_feature_codes() -> std::io::Result<BTreeMap<String, BTreeSet<String>
             .skip(1)
             .filter_map(|rest| code(rest.split('\'').next()?))
             .collect();
-        found.insert(method.to_owned(), codes);
+        let computed = class.contains("register_feature_ids(");
+        found.insert(method.to_owned(), (!computed).then_some(codes));
     }
     Ok(found)
 }
@@ -172,11 +175,11 @@ fn edited(method: &str, edit: impl Fn(&mut ProviderInfo)) -> Vec<ProviderInfo> {
 /// botocore class registers.
 fn feature_mismatch(
     table: &[ProviderInfo],
-    botocore: &BTreeMap<String, BTreeSet<String>>,
+    botocore: &BTreeMap<String, Option<BTreeSet<String>>>,
 ) -> Option<&'static str> {
     table.iter().filter(|info| info.native).find_map(|info| {
         let declared: BTreeSet<_> = info.features.iter().map(|f| f.code().to_owned()).collect();
-        (botocore.get(info.method) != Some(&declared)).then_some(info.method)
+        (botocore.get(info.method) != Some(&Some(declared))).then_some(info.method)
     })
 }
 
@@ -187,7 +190,11 @@ fn feature_mismatch(
 fn each_native_provider_declares_the_feature_ids_botocore_registers() -> std::io::Result<()> {
     let botocore = botocore_feature_codes()?;
     assert_eq!(
-        botocore.get("iam-role").map(|codes| codes.len()),
+        botocore
+            .get("iam-role")
+            .cloned()
+            .flatten()
+            .map(|codes| codes.len()),
         Some(1),
         "the parse finds InstanceMetadataProvider's id"
     );
@@ -202,6 +209,16 @@ fn each_native_provider_declares_the_feature_ids_botocore_registers() -> std::io
     }
     let ported = edited("boto-config", |info| info.native = true);
     assert_eq!(feature_mismatch(&ported, &botocore), Some("boto-config"));
+    // assume-role registers a computed set: no declaration passes for it.
+    assert_eq!(botocore.get("assume-role"), Some(&None));
+    let ported = edited("assume-role", |info| {
+        info.native = true;
+        info.features = &[Feature::CredentialsProfile];
+    });
+    assert_eq!(feature_mismatch(&ported, &botocore), Some("assume-role"));
+    // A METHOD botocore lacks has nothing to match.
+    let ported = edited("env", |info| info.method = "renamed");
+    assert_eq!(feature_mismatch(&ported, &botocore), Some("renamed"));
     Ok(())
 }
 
