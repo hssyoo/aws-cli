@@ -129,12 +129,16 @@ fn parse_int_accepts_int_ascii_policy() {
         ("-0", 0),
         ("9223372036854775807", i64::MAX),
         ("-9223372036854775808", i64::MIN),
+        // CPython maps Unicode digits and spaces to ASCII first.
+        ("１", 1),
+        ("\u{3000}-１_０\u{a0}", -10),
+        ("\u{663}", 3),
     ] {
         assert_eq!(parse_int(text), Ok(expected));
     }
     for text in [
-        "", " ", "+", "-", "_1", "1_", "1__0", "+_1", "abc", "1a", "1 0", "0x10", "1.0", "１",
-        "\u{1c}10", "10\u{1f}",
+        "", " ", "+", "-", "_1", "1_", "1__0", "+_1", "abc", "1a", "1 0", "0x10", "1.0", "１x",
+        "\u{1c}10", "10\u{1f}", "\u{2167}",
     ] {
         assert_eq!(parse_int(text), Err(ParseIntError::InvalidLiteral));
     }

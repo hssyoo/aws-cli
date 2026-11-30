@@ -58,17 +58,20 @@ pub enum ParseIntError {
     DigitLimit(usize),
     OutOfRange,
 }
-/// Python int syntax with the declared ASCII-only policy.
+/// Python's `int()` of a `str` in base 10.
 ///
-/// `int()` strips C's six whitespace characters from ASCII text, the
-/// vertical tab among them, but not the separators U+001C to U+001F that
-/// `str.strip()` also removes. Like CPython, it checks the whole literal's
-/// syntax, then the digit limit, and only then converts, so an invalid
-/// literal is reported as one however many digits it has, and the 64-bit
-/// range applies only to a literal within the limit.
+/// CPython first maps the text to ASCII (Unicode decimal digits to theirs,
+/// Unicode whitespace to a space; [`pytext::number::ascii_literal`]), then
+/// strips C's six whitespace characters, the vertical tab among them, but
+/// not the separators U+001C to U+001F that `str.strip()` also removes.
+/// Like CPython, it checks the whole literal's syntax, then the digit
+/// limit, and only then converts, so an invalid literal is reported as one
+/// however many digits it has, and the 64-bit range applies only to a
+/// literal within the limit.
 pub fn parse_int(text: &str) -> Result<i64, ParseIntError> {
     assert!(text.len() <= INT_TEXT_LEN_MAX);
-    let body = text.trim_matches(pytext::number::C_SPACE);
+    let ascii = pytext::number::ascii_literal(text);
+    let body = ascii.trim_matches(pytext::number::C_SPACE);
     let canonical = pytext::number::int(body).ok_or(ParseIntError::InvalidLiteral)?;
     let count = pytext::number::digit_count(body);
     if count > PYTHON_INT_MAX_STR_DIGITS {
