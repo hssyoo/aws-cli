@@ -36,6 +36,32 @@ fn carve_out_phrases_are_counted_without_case() {
     assert_eq!(in_table("# stays only while\nrow\tstays only while\n"), 1);
 }
 
+/// The evasions of the phrase list: the newer phrasings, a phrase split
+/// over comment lines, and overlapping phrases, which count once.
+#[test]
+fn carve_out_evasions_are_counted() {
+    for text in [
+        "the slots stay empty until the providers are ported",
+        "the edge stays until s3 moves",
+        "they stay until ported",
+        "native for now",
+        "// the edge stays\n    // only while s3 is routed",
+        "/// it is\n/// transitional",
+        "//! until\n//! S3 joins",
+    ] {
+        assert_eq!(carve_outs_in(text), 1, "{text:?}");
+    }
+    assert_eq!(carve_outs_in("it stays until s3 joins the rest"), 1);
+    assert_eq!(carve_outs_in("for now; and transitional"), 2);
+    for text in [
+        "live until shutdown",
+        "a temporary file",
+        "Resource temporarily unavailable",
+    ] {
+        assert_eq!(carve_outs_in(text), 0, "{text:?}");
+    }
+}
+
 #[test]
 fn the_committed_record_reads() -> Result<(), TaskError> {
     let names: Vec<&str> = recorded(RECORDED)?

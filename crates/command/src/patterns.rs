@@ -548,6 +548,33 @@ pub fn pattern_matches(pattern: &str, event: &str) -> bool {
         .all(|want| parts.next().is_some_and(|part| want == "*" || want == part))
 }
 
+/// The table events a `ServiceOperation` emits as its parse builds its
+/// table, in order: its subcommand table's, `_`-joined by `lineage`, then
+/// its parser's and its argument table's, by its parent's name and its
+/// own. An operation's parent is its service; a waiter's is `wait`.
+pub fn table_events(lineage: &[&str]) -> [String; 3] {
+    let (name, parents) = lineage.split_last().unwrap_or((&"", &[]));
+    let parent = parents.last().copied().unwrap_or_default();
+    [
+        format!("{TABLE_EVENT}{}", lineage.join("_")),
+        format!("before-building-argument-table-parser.{parent}.{name}"),
+        format!("building-argument-table.{parent}.{name}"),
+    ]
+}
+
+/// The events a `BasicCommand` that `lineage` names emits as it builds
+/// its subcommand table and parses (`BasicCommand.__call__`): the
+/// [`table_events`]' subcommand table and parser, with `building-arg-table`
+/// of its `_`-joined lineage between them in place of the argument table's.
+pub fn basic_command_events(lineage: &[&str]) -> [String; 3] {
+    let [table, parser, _] = table_events(lineage);
+    [
+        table,
+        format!("building-arg-table.{}", lineage.join("_")),
+        parser,
+    ]
+}
+
 /// What names one model operation's invocation: the service's identities,
 /// all computed from its model, and the operation's names.
 #[derive(Debug, Clone, Copy)]
@@ -575,70 +602,47 @@ pub struct Subject<'a> {
 
 impl Subject<'_> {
     /// The CLI's events for an invocation of the operation that runs it,
-    /// in the order they are emitted. `CLIDriver.main` emits
-    /// `building-top-level-params`, `building-command-table.main`,
-    /// `top-level-args-parsed` and `session-initialized`;
-    /// `ServiceCommand._create_command_table` emits the service's
-    /// `building-command-table`; `ServiceOperation` emits its subcommand
-    /// table's (`building-command-table.<lineage joined by _>`), then
-    /// `before-building-argument-table-parser`, `building-argument-table`,
-    /// `operation-args-parsed`, one `load-cli-arg` per argument
-    /// (`_unpack_arg`, keyed by the endpoint prefix), `process-cli-arg`
-    /// for a supplied argument (`CLIArgument._unpack_argument`, keyed by
-    /// the model's service name) and `calling-command`. The `doc-*` events
-    /// are emitted only by help, which runs under Python whatever the
-    /// patterns say, so no subject emits them.
+    /// in the order they are emitted: [`Self::lineage_events`] of
+    /// `[command, cli_operation]`.
     pub fn cli_events(&self) -> Vec<String> {
-        let (command, operation) = (self.command, self.cli_operation);
-        let mut events = vec![
-            "building-top-level-params".to_owned(),
-            "building-command-table.main".to_owned(),
-            "top-level-args-parsed".to_owned(),
-            "session-initialized".to_owned(),
-            format!("building-command-table.{command}"),
-            format!("building-command-table.{command}_{operation}"),
-            format!("before-building-argument-table-parser.{command}.{operation}"),
-            format!("building-argument-table.{command}.{operation}"),
-            format!("operation-args-parsed.{command}.{operation}"),
-        ];
-        for argument in self.arguments {
-            events.push(format!(
-                "load-cli-arg.{}.{operation}.{argument}",
-                self.endpoint_prefix
-            ));
-        }
-        events.push(format!("process-cli-arg.{}.{operation}", self.service));
-        events.push(format!("calling-command.{command}.{operation}"));
-        events
+        self.lineage_events(&[self.command, self.cli_operation])
     }
 
-    /// The CLI's events for an invocation of `<command> wait <waiter>`,
-    /// whose waiter polls the operation, in the order they are emitted:
-    /// the session's, the service's table, then `WaitCommand`'s
-    /// (`BasicCommand.__call__`: its subcommand table, `_`-joined by
-    /// lineage, its argument table and its parser), then the waiter's
-    /// `ServiceOperation`'s, under `wait` as its parent. `load-cli-arg`
-    /// names the waiter (`_unpack_arg`), `process-cli-arg` the operation
-    /// (`CLIArgument._unpack_argument`).
-    pub fn waiter_events(&self, waiter: &str) -> Vec<String> {
-        let command = self.command;
+    /// The CLI's events for an invocation of `lineage`, whose last command
+    /// is a `ServiceOperation` that calls the operation and whose commands
+    /// between the root and it are `BasicCommand`s (a service's `wait`), in
+    /// the order they are emitted. `CLIDriver.main` emits
+    /// `building-top-level-params`, `building-command-table.main`,
+    /// `top-level-args-parsed` and `session-initialized`;
+    /// `ServiceCommand._create_command_table` emits the root's
+    /// `building-command-table`; each `BasicCommand` its
+    /// [`basic_command_events`]; the `ServiceOperation` its
+    /// [`table_events`], then `operation-args-parsed`, one `load-cli-arg`
+    /// per argument (`_unpack_arg`, keyed by the endpoint prefix and the
+    /// command's name), `process-cli-arg` for a supplied argument
+    /// (`CLIArgument._unpack_argument`, keyed by the model's service name
+    /// and the operation's CLI name) and `calling-command`, each by its
+    /// parent's name and its own. The `doc-*` events are emitted only by
+    /// help, which runs under Python whatever the patterns say, so no
+    /// subject emits them.
+    pub fn lineage_events(&self, lineage: &[&str]) -> Vec<String> {
         let mut events = vec![
             "building-top-level-params".to_owned(),
             "building-command-table.main".to_owned(),
             "top-level-args-parsed".to_owned(),
             "session-initialized".to_owned(),
-            format!("building-command-table.{command}"),
-            format!("building-command-table.{command}_wait"),
-            format!("building-arg-table.{command}_wait"),
-            format!("before-building-argument-table-parser.{command}.wait"),
-            format!("building-command-table.{command}_wait_{waiter}"),
-            format!("before-building-argument-table-parser.wait.{waiter}"),
-            format!("building-argument-table.wait.{waiter}"),
-            format!("operation-args-parsed.wait.{waiter}"),
+            format!("building-command-table.{}", self.command),
         ];
+        for end in 2..lineage.len() {
+            events.extend(basic_command_events(&lineage[..end]));
+        }
+        let (name, parents) = lineage.split_last().unwrap_or((&"", &[]));
+        let parent = parents.last().copied().unwrap_or_default();
+        events.extend(table_events(lineage));
+        events.push(format!("operation-args-parsed.{parent}.{name}"));
         for argument in self.arguments {
             events.push(format!(
-                "load-cli-arg.{}.{waiter}.{argument}",
+                "load-cli-arg.{}.{name}.{argument}",
                 self.endpoint_prefix
             ));
         }
@@ -646,7 +650,7 @@ impl Subject<'_> {
             "process-cli-arg.{}.{}",
             self.service, self.cli_operation
         ));
-        events.push(format!("calling-command.wait.{waiter}"));
+        events.push(format!("calling-command.{parent}.{name}"));
         events
     }
 

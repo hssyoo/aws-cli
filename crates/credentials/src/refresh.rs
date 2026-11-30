@@ -94,10 +94,11 @@ impl fmt::Display for RefreshError {
             Self::StillExpired => f.write_str(
                 "Credentials were refreshed, but the refreshed credentials are still expired.",
             ),
-            Self::MissingExpiry { provider } => write!(
-                f,
-                "Error when retrieving credentials from {provider}: \
-                 Credential refresh failed, response did not contain: expiry_time"
+            Self::MissingExpiry { provider } => f.write_str(
+                &botocore_runtime::exceptions::credential_refresh_incomplete(
+                    provider,
+                    "expiry_time",
+                ),
             ),
         }
     }

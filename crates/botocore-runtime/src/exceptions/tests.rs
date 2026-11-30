@@ -29,6 +29,15 @@ fn each_text_is_botocore_s() {
              [SSL: CERTIFICATE_VERIFY_FAILED]",
         ),
         (
+            credential_retrieval("container-role", "boom"),
+            "Error when retrieving credentials from container-role: boom",
+        ),
+        (
+            credential_refresh_incomplete("custom-process", "expiry_time"),
+            "Error when retrieving credentials from custom-process: \
+             Credential refresh failed, response did not contain: expiry_time",
+        ),
+        (
             http_client("boom"),
             "An HTTP Client raised an unhandled exception: boom",
         ),

@@ -242,15 +242,13 @@ impl fmt::Display for LoadError {
             Self::CredentialRetrieval {
                 provider,
                 error_msg,
-            } => write!(
-                f,
-                "Error when retrieving credentials from {provider}: {error_msg}"
-            ),
-            Self::EmptyRefresh { provider } => write!(
-                f,
-                "Error when retrieving credentials from {provider}: Credential refresh failed, \
-                 response did not contain: access_key, secret_key, token, expiry_time"
-            ),
+            } => f.write_str(&exceptions::credential_retrieval(provider, error_msg)),
+            Self::EmptyRefresh { provider } => {
+                f.write_str(&exceptions::credential_refresh_incomplete(
+                    provider,
+                    "access_key, secret_key, token, expiry_time",
+                ))
+            }
             Self::InstanceMetadataEndpointMode { mode } => write!(
                 f,
                 "Invalid EC2 Instance Metadata endpoint mode: {mode} \

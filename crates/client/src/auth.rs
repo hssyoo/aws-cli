@@ -9,9 +9,18 @@
 //! [`AuthSchemeOptionResolver`] gives the call's options in `prepare` (it
 //! may refuse), the first option an [`AuthScheme`] of the client serves is
 //! chosen, and on every attempt that scheme's identity resolver and
-//! [`Sign`]er sign the request. A new scheme (S3's SigV4, unsigned body,
-//! SigV4a, bearer) is one more [`AuthScheme`] in [`AUTH_SCHEMES`], with the
-//! fields it reads added to [`SigningOverrides`].
+//! [`Sign`]er sign the request.
+//!
+//! Selection is still a closed match, so a new scheme (unsigned body,
+//! SigV4a, bearer) touches several places: an [`AuthSchemeId`] and an
+//! [`AuthScheme`] in [`AUTH_SCHEMES`] (`auth/schemes.rs`), with the fields
+//! it reads added to [`SigningOverrides`]; a `Signer` variant and its arms
+//! in `operation_signer` or `client_signer`, [`static_refusal`] and
+//! [`select`] (this file); its identity resolver keyed in
+//! `runtime_components.rs`; and, for an identity other than credentials
+//! (a bearer token), the source threaded through `call.rs`,
+//! `runtime_components.rs` and `orchestrator/configure.rs` to that
+//! resolver.
 use crate::admission::Unsupported;
 use crate::credentials::SigningCredentials;
 use crate::endpoint::ResolvedEndpoint;

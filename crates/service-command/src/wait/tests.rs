@@ -14,6 +14,8 @@ fn route(argv: &[&str]) -> Result<Verdict> {
 #[test]
 fn a_waiter_s_table_is_its_operation_s_under_wait() -> Result<()> {
     testing::with_models(|models| {
+        let source = testing::source(models, &[]);
+        let models = &source;
         let waiters = models.waiters("zpages").ok_or("zpages has waiters")?;
         let choices: Vec<&str> = waiters.choices().collect();
         assert_eq!(
@@ -32,7 +34,7 @@ fn a_waiter_s_table_is_its_operation_s_under_wait() -> Result<()> {
         };
         assert_eq!(
             names(models.waiter_table("zpages", "job-ready"))?,
-            names(models.table("zpages", "get-jobs"))?
+            names(models.models().table("zpages", "get-jobs"))?
         );
         let node = models.wait_node("zpages").ok_or("zpages wait")?;
         assert_eq!(node.kind, awscli_argparse::tables::CommandKind::Basic);
@@ -111,6 +113,8 @@ fn a_page_option_of_a_waiter_is_python_s() -> Result<()> {
     let argv = ["dynamodb", "wait", "table-exists", "--table-name", "t"];
     assert!(matches!(route(&argv)?, Verdict::Run(_)));
     let (svc, waiter) = testing::with_models(|models| {
+        let source = testing::source(models, &[]);
+        let models = &source;
         let paged = ["ec2", "s3api", "iam", "cloudformation"]
             .into_iter()
             .find_map(|svc| {

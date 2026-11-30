@@ -74,6 +74,13 @@ fn the_committed_list_covers_what_redirects_or_silences_an_oracle() {
         "crates/model-tools/tests/projection/digests.tsv",
         "crates/model-tools/tests/verdicts.rs",
         "crates/model-tools/tests/projection.rs",
+        "crates/cli-router/src/effective_config/tests.rs",
+        "crates/command/src/patterns/tests.rs",
+        "crates/model/src/frontend/c2j/keys/tests.rs",
+        "crates/customizations/tests/parity/calls.rs",
+        "crates/model/tests/fake_matrix/gaps.txt",
+        "AGENTS.md",
+        "aws-cli/AGENTS.md",
     ] {
         assert!(
             list.iter().any(|pattern| diff::matches(pattern, path)),

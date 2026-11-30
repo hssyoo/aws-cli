@@ -2,7 +2,11 @@ use super::*;
 use crate::client_config::user_agent;
 use botocore_runtime::user_agent::{self as ua, Distribution, Feature, Host, Versions};
 use cli_core::command::CredentialSource;
+/// The header of `config`'s command, its chain answered by the provider
+/// its record predicts (`CredentialSource::select`), which the walk finds.
 fn header(config: &ClientConfig, uploads: bool) -> String {
+    let settings = &config.settings;
+    let method = (settings.signing.value).then(|| settings.credential_source.method());
     user_agent::assemble(
         config,
         &Host {
@@ -20,6 +24,7 @@ fn header(config: &ClientConfig, uploads: bool) -> String {
             rust: "1.96.0",
         },
         uploads,
+        method,
     )
 }
 #[test]
@@ -107,6 +112,7 @@ fn sanitization_and_optional_components_follow_upstream() {
             Some(&Distribution::default()),
             versions,
             false,
+            None,
         );
         assert!(actual.contains(expected), "{actual}");
         assert!(!actual.contains("md/distrib"));
@@ -158,6 +164,7 @@ fn maximum_inputs_and_all_available_features_stay_bounded() {
             rust: &"9".repeat(32),
         },
         true,
+        None,
     );
     assert!(actual.len() < 16 * 1024);
     assert!(actual.ends_with("md/command#s3.cp"));
@@ -182,6 +189,7 @@ fn maximum_inputs_and_all_available_features_stay_bounded() {
             rust: "test",
         },
         false,
+        None,
     );
     assert!(version_only.contains(" md/distrib#.8 md/prompt#off"));
 }
@@ -223,6 +231,7 @@ fn os_release_shlex_rejects_or_lowercases_reaches_the_header_as_written() {
                 rust: "test",
             },
             false,
+            None,
         )
     };
     let unknown = header("ID=\"x\r\nVERSION_ID=\"7\"\r\n");
@@ -304,7 +313,8 @@ fn feature_matrix() -> Vec<(ClientConfig, bool)> {
 #[test]
 fn record_features_never_claim_an_exclusive_pair() {
     for (config, uploads) in feature_matrix() {
-        let features = config.user_agent_features(uploads);
+        let method = config.settings.credential_source.method();
+        let features = config.user_agent_features(uploads, Some(method));
         assert!(!features.contains(Feature::RetryModeStandard));
         assert!(!features.contains(Feature::RetryModeAdaptive));
         let claims_both =
@@ -559,6 +569,7 @@ fn os_family_mapping_and_machine_lowercasing() {
                 rust: "1.96.0",
             },
             false,
+            None,
         );
         assert!(actual.contains(expected), "{actual}");
     }
@@ -600,6 +611,7 @@ fn header_with(config: &ClientConfig, distribution: Option<&Distribution>) -> St
             rust: "1.96.0",
         },
         false,
+        None,
     )
 }
 #[test]

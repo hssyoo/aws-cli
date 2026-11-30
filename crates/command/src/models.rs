@@ -61,51 +61,10 @@ pub struct Service {
     /// Each of `operations`' index in the model's operations.
     indices: Vec<usize>,
     tables: Vec<OnceCell<Table>>,
-    waiters: OnceCell<Option<ServiceWaiters>>,
 }
 
 /// The name `add_waiters` gives the command it adds.
 pub const WAIT: &str = "wait";
-
-/// A service's `wait` command: the waiters file, and its subcommands,
-/// `xform_name(name, '-')` of each waiter's name, in `waiter_names` order
-/// (`build_all_waiter_state_cmds`), each with the waiter it runs.
-#[derive(Debug)]
-pub struct ServiceWaiters {
-    pub model: model::waiters::Waiters,
-    /// Each subcommand's name and its waiter's, in table order.
-    pub names: Vec<(String, String)>,
-    /// A handler of the `wait` command's own events the derivation does
-    /// not reproduce edits its tables.
-    pub customized: bool,
-    tables: Vec<OnceCell<Table>>,
-}
-
-impl ServiceWaiters {
-    /// The subcommands' names, in table order.
-    pub fn choices(&self) -> impl Iterator<Item = &str> {
-        self.names.iter().map(|(cli, _)| cli.as_str())
-    }
-    /// The waiter the subcommand `cli` runs, by the name the file gives it.
-    pub fn name(&self, cli: &str) -> Option<&str> {
-        let found = self.names.iter().find(|(held, _)| held == cli);
-        found.map(|(_, name)| name.as_str())
-    }
-    /// The waiter the subcommand `cli` runs, when the runner runs it.
-    pub fn waiter(&self, cli: &str) -> Option<&std::sync::Arc<model::waiters::Waiter>> {
-        self.model.get(self.name(cli)?)?.as_ref().ok()
-    }
-}
-
-/// The events of `command`'s `wait` command as it builds its table and
-/// parses (`BasicCommand.__call__`, `WaitCommand._build_subcommand_table`).
-fn wait_events(command: &str) -> [String; 3] {
-    [
-        format!("building-command-table.{command}_{WAIT}"),
-        format!("building-arg-table.{command}_{WAIT}"),
-        format!("before-building-argument-table-parser.{command}.{WAIT}"),
-    ]
-}
 
 impl Service {
     /// The model operation the CLI name `operation` stands for, with its
@@ -130,7 +89,7 @@ impl Service {
 /// An append-only list whose values never move, so a borrow of one lives
 /// as long as the list.
 #[derive(Debug)]
-struct Cache<T> {
+pub struct Cache<T> {
     value: OnceCell<T>,
     next: OnceCell<Box<Cache<T>>>,
 }
@@ -143,7 +102,14 @@ impl<T> Default for Cache<T> {
     }
 }
 impl<T> Cache<T> {
-    fn find_or_insert(&self, wanted: impl Fn(&T) -> bool, make: impl FnOnce() -> T) -> &T {
+    pub const fn new() -> Self {
+        Self {
+            value: OnceCell::new(),
+            next: OnceCell::new(),
+        }
+    }
+    /// The first value `wanted` picks, else `make`'s, kept.
+    pub fn find_or_insert(&self, wanted: impl Fn(&T) -> bool, make: impl FnOnce() -> T) -> &T {
         let mut node = self;
         loop {
             match node.value.get() {
@@ -319,7 +285,6 @@ impl<'a> ModelSource<'a> {
             choices,
             indices,
             tables,
-            waiters: OnceCell::new(),
         })
     }
 
@@ -365,7 +330,7 @@ impl<'a> ModelSource<'a> {
     /// edit there is not reproduced.
     fn derive(&self, service: &Service, operation: OperationSchema<'_>, lineage: &[&str]) -> Table {
         let entry = service.paginator(operation.name());
-        let events = argedits::table_events(lineage);
+        let events = crate::patterns::table_events(lineage);
         let mut table = table::derive_edited(operation, entry, &self.special, |table| {
             argedits::apply(table, operation, &self.patterns, &events);
         });
@@ -373,115 +338,38 @@ impl<'a> ModelSource<'a> {
         table
     }
 
-    /// The `wait` command of the root `command`, when its table holds the
-    /// one `add_waiters` adds: the service's waiters, by CLI name.
-    pub fn waiters(&self, command: &str) -> Option<&ServiceWaiters> {
-        let service = self.service(command)?;
-        let wait = || {
-            let added = service.choices.iter().any(|name| name == WAIT);
-            if !added || service.operations.iter().any(|name| name == WAIT) {
-                return None;
-            }
-            let model = service.model.overlay().load_waiters(&self.models).ok()?;
-            // Python builds every waiter's command, and its description
-            // from its acceptors, as it builds the table: a waiter it cannot
-            // build fails them all, and one the runner refuses keeps them
-            // all Python's.
-            let operations: Vec<&str> = (service.model.schema().service())
-                .operations()
-                .map(|operation| operation.name())
-                .collect();
-            let runs = model.names().all(|name| {
-                matches!(model.get(name), Some(Ok(waiter))
-                    if operations.contains(&waiter.operation.as_str()))
-            });
-            if !runs {
-                return None;
-            }
-            let mut names: Vec<(String, String)> = Vec::new();
-            for name in model.names() {
-                let cli = xform_name(name, "-", &self.special);
-                match names.iter_mut().find(|(held, _)| *held == cli) {
-                    Some(entry) => entry.1 = name.to_owned(),
-                    None => names.push((cli, name.to_owned())),
-                }
-            }
-            let tables = names.iter().map(|_| OnceCell::new()).collect();
-            Some(ServiceWaiters {
-                model,
-                names,
-                tables,
-                customized: self.edits(&wait_events(command)),
-            })
-        };
-        service.waiters.get_or_init(wait).as_ref()
-    }
-
-    /// The argument table of `command wait waiter`: its operation's,
-    /// built under the waiter's own table events (`WaiterStateCommand`).
-    pub fn waiter_table(&self, command: &str, waiter: &str) -> Option<&Table> {
-        let service = self.service(command)?;
-        let waiters = self.waiters(command)?;
-        let index = waiters.names.iter().position(|(cli, _)| cli == waiter)?;
-        let operation = waiters.waiter(waiter)?.operation.as_str();
+    /// The argument table of the `ServiceOperation` that `lineage` names
+    /// below the root `lineage[0]`, over the root's model operation
+    /// `operation` (by its model name), with the edits its table events
+    /// meet. A hand-written command whose subcommands run model operations
+    /// builds their tables with it; each call derives the table again, so
+    /// the caller keeps it.
+    pub fn subcommand_table(&self, lineage: &[&str], operation: &str) -> Option<Table> {
+        let service = self.service(lineage.first()?)?;
         let model_operation = (service.model.schema().service())
             .operations()
             .find(|found| found.name() == operation)?;
-        let cell = waiters.tables.get(index)?;
-        Some(cell.get_or_init(|| self.derive(service, model_operation, &[command, WAIT, waiter])))
+        Some(self.derive(service, model_operation, lineage))
     }
 
-    /// The node of `command`'s `wait`: a `BasicCommand` with no arguments
-    /// of its own, whose subcommands are the waiters. `None` for a service
-    /// without one, or whose `wait` a handler the derivation does not
-    /// reproduce edits.
-    pub fn wait_node(&self, command: &str) -> Option<Node<'_>> {
-        let waiters = self.waiters(command)?;
-        if waiters.customized || self.service(command)?.customized {
-            return None;
-        }
-        Some(Node {
-            name: Cow::Borrowed(WAIT),
-            kind: CommandKind::Basic,
-            arguments: Cow::Borrowed(&[]),
-            subcommands: Some(Cow::Owned(waiters.choices().collect())),
-            overrides: Cow::Borrowed(&[]),
-        })
+    /// Whether a handler the derivation does not reproduce meets one of
+    /// `events`, so edits the command that emits them.
+    pub fn customizes(&self, events: &[String]) -> bool {
+        self.edits(events)
     }
 
-    /// The node of `command wait waiter`: a `ServiceOperation` over the
-    /// waiter's table. `None` for a table the derivation does not
-    /// reproduce.
-    pub fn waiter_node(&self, command: &str, waiter: &str) -> Option<Node<'_>> {
-        self.wait_node(command)?;
-        let table = self.waiter_table(command, waiter)?;
-        if table.customized {
-            return None;
-        }
-        let lifts = table
-            .overrides
-            .iter()
-            .map(|&(option, unless_next)| RequiredOverride {
-                option,
-                unless_next,
-            });
-        Some(Node {
-            name: Cow::Owned(waiter.to_owned()),
-            kind: CommandKind::Operation,
-            arguments: Cow::Owned(table.arguments.iter().map(argparse).collect()),
-            subcommands: None,
-            overrides: Cow::Owned(lifts.collect()),
-        })
-    }
-
-    /// Every pattern that matches the events of `command wait waiter`,
-    /// the CLI's for the waiter command and the client's for its
-    /// operation, with what it names ([`Patterns::matches`]).
-    pub fn waiter_matches(&self, command: &str, waiter: &str) -> Option<Vec<Match>> {
+    /// Every pattern that matches the events of invoking `lineage`, whose
+    /// last command runs the root's model operation `operation` over
+    /// `table` ([`Subject::lineage_events`]), with what it names.
+    pub fn lineage_matches(
+        &self,
+        lineage: &[&str],
+        operation: &str,
+        table: &Table,
+    ) -> Option<Vec<Match>> {
+        let command = *lineage.first()?;
         let service = self.service(command)?;
-        let operation = self.waiters(command)?.waiter(waiter)?.operation.clone();
-        let cli_operation = self.cli_name(&operation);
-        let table = self.waiter_table(command, waiter)?;
+        let cli_operation = self.cli_name(operation);
         let arguments: Vec<&str> = table
             .arguments
             .iter()
@@ -494,14 +382,14 @@ impl<'a> ModelSource<'a> {
             endpoint_prefix: facts.endpoint_prefix().unwrap_or_default(),
             service_id: &service_id,
             command,
-            operation: &operation,
+            operation,
             cli_operation: &cli_operation,
             arguments: &arguments,
             packed: service.packed,
         };
         Some(
             self.patterns
-                .matches_events(&subject, subject.waiter_events(waiter)),
+                .matches_events(&subject, subject.lineage_events(lineage)),
         )
     }
 
@@ -588,6 +476,29 @@ fn edit_table(
 }
 
 /// The argparse form of a derived argument.
+/// The node of an operation `name` over `table`, as argparse builds a
+/// `ServiceOperation`'s: `None` for a table the derivation does not
+/// reproduce.
+pub fn operation_node<'t>(name: &str, table: &'t Table) -> Option<Node<'t>> {
+    if table.customized {
+        return None;
+    }
+    let lifts = table
+        .overrides
+        .iter()
+        .map(|&(option, unless_next)| RequiredOverride {
+            option,
+            unless_next,
+        });
+    Some(Node {
+        name: Cow::Owned(name.to_owned()),
+        kind: CommandKind::Operation,
+        arguments: Cow::Owned(table.arguments.iter().map(argparse).collect()),
+        subcommands: None,
+        overrides: Cow::Owned(lifts.collect()),
+    })
+}
+
 fn argparse(argument: &DerivedArgument) -> Argument<'_> {
     Argument {
         name: &argument.name,

@@ -258,20 +258,35 @@ def derived_tables(commands: list[str], make_driver: Any = None) -> dict[str, An
     return {"roots": roots, "services": services}
 
 
-# The router reasons that leave a command to Python by design: a name the
-# command table holds that the derivation gives no operation's table. Any
-# other (the models unavailable, say) is a failure to derive.
-ROUTED_ON_PURPOSE: Final = {"unsupported_command"}
+# The commands native leaves to Python by design, each a name the command
+# table holds that the derivation gives no operation's table, with the
+# router's reason. The list only shrinks: a command routed to Python that
+# is not listed fails, and so does a listed one that is no longer routed
+# (remove it). Any other reason (the models unavailable, say) is a failure
+# to derive.
+ROUTED_ON_PURPOSE: Final = {
+    ("ecs", "execute-command"): "unsupported_command",
+    ("rds", "add-option-to-option-group"): "unsupported_command",
+    ("rds", "remove-option-from-option-group"): "unsupported_command",
+    ("ssm", "start-session"): "unsupported_command",
+}
 
 
-def routed(service: dict[str, Any], mine: dict[str, Any], operation: str) -> str | None:
+def routed(
+    listed: dict[tuple[str, str], str],
+    name: str,
+    service: dict[str, Any],
+    mine: dict[str, Any],
+    operation: str,
+) -> str | None:
     """The reason native routes a Python operation it does not derive to
-    Python, when that is by design: a choice of native's table, with a
-    reason in ROUTED_ON_PURPOSE, and no command the table builds for a
-    model operation (one a customization replaced or added)."""
+    Python, when that is by design: a choice of native's table, listed
+    with that reason, and no command the table builds for a model
+    operation (one a customization replaced or added)."""
     reason = mine.get("routed", {}).get(operation)
     if (
-        reason in ROUTED_ON_PURPOSE
+        reason is not None
+        and listed.get((name, operation)) == reason
         and operation in mine["choices"]
         and operation not in service["modeled"]
     ):
@@ -279,10 +294,16 @@ def routed(service: dict[str, Any], mine: dict[str, Any], operation: str) -> str
     return None
 
 
-def compare_derived(upstream: dict[str, Any], native: dict[str, Any]) -> list[str]:
-    """Every difference on a table the derivation renders natively, and a
-    note for each it leaves to Python."""
+def compare_derived(
+    upstream: dict[str, Any],
+    native: dict[str, Any],
+    listed: dict[tuple[str, str], str] = ROUTED_ON_PURPOSE,
+) -> list[str]:
+    """Every difference on a table the derivation renders natively, a note
+    for each it leaves to Python, and each `listed` command of a compared
+    service that it does not leave to Python."""
     lines = []
+    seen = set()
     if upstream["roots"] != native["roots"]:
         lines.append("roots differ: " + diff_text(upstream["roots"], native["roots"]))
     for name, service in upstream["services"].items():
@@ -298,7 +319,8 @@ def compare_derived(upstream: dict[str, Any], native: dict[str, Any]) -> list[st
         for operation, arguments in service["operations"].items():
             derived = mine["operations"].get(operation)
             if derived is None:
-                if reason := routed(service, mine, operation):
+                if reason := routed(listed, name, service, mine, operation):
+                    seen.add((name, operation))
                     print(f"{name} {operation}: routed to Python ({reason})")
                 else:
                     lines.append(f"{name} {operation}: not derived")
@@ -306,24 +328,41 @@ def compare_derived(upstream: dict[str, Any], native: dict[str, Any]) -> list[st
                 print(f"{name} {operation}: table customized; failures stay Python's")
             elif derived["arguments"] != arguments:
                 lines.append(f"{name} {operation}: " + diff_text(arguments, derived["arguments"]))
-        lines += compare_waiters(name, service, mine)
+        waiters, routed_wait = compare_waiters(listed, name, service, mine)
+        lines += waiters
+        if routed_wait:
+            seen.add((name, "wait"))
+    for name, operation in sorted(listed):
+        compared = upstream["services"].get(name) is not None
+        # A listed command that already fails is reported once, as that.
+        failed = any(line.startswith(f"{name} {operation}:") for line in lines)
+        if compared and (name, operation) not in seen and not failed:
+            lines.append(
+                f"{name} {operation}: listed in ROUTED_ON_PURPOSE but not routed to Python;"
+                " remove it"
+            )
     return lines
 
 
-def compare_waiters(name: str, service: dict[str, Any], mine: dict[str, Any]) -> list[str]:
+def compare_waiters(
+    listed: dict[tuple[str, str], str],
+    name: str,
+    service: dict[str, Any],
+    mine: dict[str, Any],
+) -> tuple[list[str], bool]:
     """Every difference on `name`'s `wait` command and its waiters' tables,
-    and a note for each it leaves to Python: native has no waiters only
-    where it routes `wait` to Python by design."""
+    a note for each it leaves to Python, and whether it routes `wait` to
+    Python: native has no waiters only where it does so by design."""
     upstream, native = service["waiters"], mine.get("waiters", False)
     if native is False:
-        return [f"{name} wait: native names no waiters"]
+        return [f"{name} wait: native names no waiters"], False
     if upstream is None or native is None:
         if upstream is None and native is None:
-            return []
-        if native is None and (reason := routed(service, mine, "wait")):
+            return [], False
+        if native is None and (reason := routed(listed, name, service, mine, "wait")):
             print(f"{name} wait: routed to Python ({reason})")
-            return []
-        return [f"{name} wait: waiters on one side only"]
+            return [], True
+        return [f"{name} wait: waiters on one side only"], False
     lines = []
     if mine["customized"] or native["customized"]:
         print(f"{name} wait: command table customized; failures stay Python's")
@@ -339,7 +378,7 @@ def compare_waiters(name: str, service: dict[str, Any], mine: dict[str, Any]) ->
             lines.append(
                 f"{name} wait {waiter}: " + diff_text(arguments, derived["arguments"])
             )
-    return lines
+    return lines, False
 
 
 def diff_text(upstream: Any, native: Any) -> str:

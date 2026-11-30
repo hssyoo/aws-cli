@@ -48,7 +48,9 @@ pub struct ClientSettings {
     /// Whether any setting selects an endpoint URL for the service.
     pub endpoint_override: bool,
     pub agentic_callers: botocore_runtime::user_agent::Features,
-    /// The provider the credential chain answers from.
+    /// The provider the credential chain is predicted to answer from
+    /// ([`CredentialSource::select`]). No native command's request reads it:
+    /// each names the provider its walk found.
     pub credential_source: CredentialSource,
 }
 impl ClientSettings {

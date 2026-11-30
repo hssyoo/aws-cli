@@ -80,12 +80,14 @@ pub fn copy_runtime_options(
         globals.profile.as_deref(),
     )
     .map_err(|_| failure("error: --region must not be empty"))?;
-    let credentials = signing_credentials(context)?;
+    let chain = signing_credentials(context)?;
+    let method = chain.as_ref().and_then(Chain::method);
+    let credentials = chain.as_ref().map(Chain::source).unwrap_or_default();
     let proxies = cli_core::proxy::Environment::from_map(context.env);
     let endpoint = match resolve_endpoint(context, proxies, region, bucket)? {
         crate::endpoint::Resolved::Endpoint(endpoint) => endpoint,
         crate::endpoint::Resolved::RuleError(refusal) => {
-            let mut refused = refused_runtime(context, region, uploads, refusal);
+            let mut refused = refused_runtime(context, region, (uploads, method), refusal);
             refused.options.credentials = credentials;
             return Ok(refused);
         }
@@ -94,7 +96,7 @@ pub fn copy_runtime_options(
         .recipe
         .map(|recipe| Arc::new(recipe) as Arc<dyn Resolver>);
     let endpoint_url = String::from_utf8(endpoint.url).map_err(|e| failure(e.to_string()))?;
-    let mut options = client_options(context.client, uploads);
+    let mut options = client_options(context.client, uploads, method);
     let netloc = endpoint
         .client_netloc
         .as_deref()
@@ -119,16 +121,16 @@ pub fn copy_runtime_options(
 }
 
 /// What the client signs with: the command's credential chain, walked as
-/// botocore's `Session.create_client` walks its own, and nothing for an
+/// botocore's `Session.create_client` walks its own, and none for an
 /// unsigned client, which asks no provider.
 ///
 /// A provider that fails here is the command's failure, raised before any
 /// request, which the general handler reports with status 255.
 fn signing_credentials(
     context: &CommandContext<'_, impl EnvMap>,
-) -> Result<crt::credentials::Source, CommandFailure> {
+) -> Result<Option<Chain>, CommandFailure> {
     if !context.client.settings.signing.value {
-        return Ok(crt::credentials::Source::default());
+        return Ok(None);
     }
     let selected = context.globals.profile.as_deref();
     // The router admits a selected profile only when it has a section, so
@@ -143,14 +145,14 @@ fn signing_credentials(
     };
     let services = (context.services)(command_trust(context), context.env, context.globals.debug);
     Chain::walk(context.env, context.shared_files, profile, &services)
-        .map(|chain| chain.source())
+        .map(Some)
         .map_err(|error| failure(error.to_string()))
 }
 
 /// The trust the command's client has, which the metadata services'
 /// sessions verify an `https` endpoint with.
 fn command_trust(context: &CommandContext<'_, impl EnvMap>) -> crt::runtime::Trust {
-    let mut options = client_options(context.client, false);
+    let mut options = client_options(context.client, false, None);
     embedded_ca(context, &mut options);
     options.trust
 }
@@ -191,13 +193,16 @@ fn resolve_endpoint(
     .map_err(|error| endpoint_failure(error, &diagnostic))
 }
 
+/// The runtime of a refused request, whose client's User-Agent names
+/// whether the command uploads and the provider its chain found
+/// ([`client_options`]).
 fn refused_runtime(
     context: &CommandContext<'_, impl EnvMap>,
     region: &str,
-    uploads: bool,
+    (uploads, method): (bool, Option<&str>),
     refusal: crate::endpoint::RuleError,
 ) -> PreparedRuntime {
-    let mut options = client_options(context.client, uploads);
+    let mut options = client_options(context.client, uploads, method);
     options.region = region.to_owned();
     embedded_ca(context, &mut options);
     PreparedRuntime {
@@ -281,7 +286,14 @@ pub fn failure(message: impl Into<Vec<u8>>) -> CommandFailure {
 }
 
 /// Translate the resolved invocation exactly once into CRT constructor inputs.
-pub fn client_options(client: &ClientConfig, uploads: bool) -> RuntimeOptions {
+/// `credentials` is botocore's `METHOD` of the provider the command's chain
+/// found, which its User-Agent names: `None` for an unsigned client, or a
+/// chain that found none.
+pub fn client_options(
+    client: &ClientConfig,
+    uploads: bool,
+    credentials: Option<&str>,
+) -> RuntimeOptions {
     use botocore_runtime::user_agent;
     use cli_core::client_config::{ChecksumMode, Trust};
     let checksum = |mode| match mode {
@@ -332,6 +344,7 @@ pub fn client_options(client: &ClientConfig, uploads: bool) -> RuntimeOptions {
             user_agent::distribution().as_ref(),
             cli_core::client_config::user_agent::NATIVE_VERSIONS,
             uploads,
+            credentials,
         ),
         ..Default::default()
     }
@@ -345,7 +358,7 @@ pub fn client_options(client: &ClientConfig, uploads: bool) -> RuntimeOptions {
 /// that never registers it.
 pub fn listing_user_agent(client: &ClientConfig) -> String {
     use botocore_runtime::user_agent;
-    let mut inputs = client.user_agent_inputs(false);
+    let mut inputs = client.user_agent_inputs(false, None);
     inputs.features.insert(user_agent::Feature::Paginator);
     user_agent::render(
         &inputs,
@@ -365,7 +378,7 @@ pub fn listing_user_agent(client: &ClientConfig) -> String {
 /// (`DeleteSourceSubscriber`).
 pub fn source_delete_user_agent(client: &ClientConfig) -> String {
     use botocore_runtime::user_agent;
-    let mut inputs = client.user_agent_inputs(false);
+    let mut inputs = client.user_agent_inputs(false, None);
     inputs
         .features
         .remove(user_agent::Feature::S3TransferCrtAuto);

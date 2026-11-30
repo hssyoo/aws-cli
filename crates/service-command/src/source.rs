@@ -21,6 +21,8 @@ pub struct ServiceSource<'a> {
     embedded_trust: Option<&'static [u8]>,
     versions: Versions<'static>,
     services: crate::invoke::ServicesFactory,
+    /// Each service's `wait` command, loaded once ([`Self::waiters`]).
+    pub(crate) waiters: command::models::Cache<(String, Option<crate::wait::ServiceWaiters>)>,
 }
 
 impl<'a> ServiceSource<'a> {
@@ -36,6 +38,7 @@ impl<'a> ServiceSource<'a> {
             embedded_trust,
             versions,
             services: offline,
+            waiters: command::models::Cache::new(),
         }
     }
     /// This source, its invocations' credential chains walking with the

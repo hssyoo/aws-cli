@@ -12,9 +12,10 @@ pub fn assemble(
     distribution: Option<&Distribution>,
     versions: Versions<'_>,
     uploads: bool,
+    credentials: Option<&str>,
 ) -> String {
     render(
-        &config.user_agent_inputs(uploads),
+        &config.user_agent_inputs(uploads, credentials),
         host,
         distribution,
         versions,

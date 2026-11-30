@@ -205,10 +205,14 @@ fn os_integer_fails_as_int_does(argument: Option<&Argument>, value: &Value) -> b
     let Value::OsString(text) = value else {
         return false;
     };
-    let bytes = text.as_encoded_bytes();
     argument.is_some_and(|a| a.cli_type == Some(CliType::Integer) && a.nargs.is_none())
-        && !bytes.starts_with(b"file://")
-        && !bytes.starts_with(b"fileb://")
+        && !names_paramfile(text.as_encoded_bytes())
+}
+/// Whether `load-cli-arg` reads `text` as a local parameter file: it
+/// starts with a prefix of `paramfile.LOCAL_PREFIX_MAP`, `file://` or
+/// `fileb://`.
+pub fn names_paramfile(text: &[u8]) -> bool {
+    text.starts_with(b"file://") || text.starts_with(b"fileb://")
 }
 /// Whether `argument` keeps `value`'s bytes ([`crate::OsBytes`]): the
 /// whole value, or a lone value that names no parameter file.
@@ -217,8 +221,7 @@ fn os_bytes_are_kept(argument: Option<&Argument>, value: &Value) -> bool {
         let Value::OsString(text) = value else {
             return false;
         };
-        let bytes = text.as_encoded_bytes();
-        !bytes.starts_with(b"file://") && !bytes.starts_with(b"fileb://")
+        !names_paramfile(text.as_encoded_bytes())
     };
     argument.is_some_and(|a| match a.os_bytes {
         crate::OsBytes::Refused => false,
@@ -232,11 +235,7 @@ fn paramfile_uri(value: &Value) -> Option<&str> {
         Value::Array(v) if v.len() == 1 => v[0].as_str()?,
         _ => return None,
     };
-    if text.starts_with("file://") || text.starts_with("fileb://") {
-        Some(text)
-    } else {
-        None
-    }
+    names_paramfile(text.as_bytes()).then_some(text)
 }
 fn convert(argument: Option<&Argument>, value: Value) -> Result<Value, Option<Failure>> {
     let bytes = matches!(value, Value::Bytes(_));
