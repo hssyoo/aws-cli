@@ -800,8 +800,7 @@ fn local_listing_failures_return_before_callback_error_handling() {
         ListLocalError::UnexpectedRoot,
         ListLocalError::InvalidNumber,
         ListLocalError::CrtFailure,
-        ListLocalError::PageBodyTooLarge,
-        ListLocalError::PageLimitExceeded,
+        ListLocalError::OutOfMemory,
     ] {
         let mut backend = FakeBackend {
             result: ListResult {
