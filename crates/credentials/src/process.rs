@@ -92,10 +92,10 @@ fn started(program: &str, arguments: &[String]) -> io::Result<Output> {
 }
 
 /// Finds `program` as CPython's `subprocess` does
-/// ([`cli_core::subprocess::candidates`]) and runs the first that starts.
+/// ([`::process::subprocess::candidates`]) and runs the first that starts.
 ///
 /// # Errors
-/// As [`cli_core::subprocess::output`]: when no candidate starts, the
+/// As [`::process::subprocess::output`]: when no candidate starts, the
 /// failure `subprocess` raises.
 #[cfg(unix)]
 fn started(program: &str, arguments: &[String]) -> io::Result<Output> {
@@ -106,8 +106,8 @@ fn started(program: &str, arguments: &[String]) -> io::Result<Output> {
 /// [`started`] with `path` as the search path.
 #[cfg(unix)]
 fn searched(path: Option<&OsStr>, program: &str, arguments: &[String]) -> io::Result<Output> {
-    let candidates = cli_core::subprocess::candidates(program, path);
-    cli_core::subprocess::output(&candidates, program, arguments)
+    let candidates = ::process::subprocess::candidates(program, path);
+    ::process::subprocess::output(&candidates, program, arguments)
 }
 
 impl fmt::Debug for Runner {
@@ -214,7 +214,7 @@ impl Process {
         let command = if cfg!(windows) {
             windows_shell_split(&self.command)
         } else {
-            cli_core::subprocess::shell_split(&self.command).map_err(str::to_owned)
+            ::process::subprocess::shell_split(&self.command).map_err(str::to_owned)
         }
         .map_err(unusable)?;
         let output = (self.runner.0)(&command).map_err(|error| unusable(error.to_string()))?;

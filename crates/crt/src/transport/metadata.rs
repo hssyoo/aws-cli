@@ -16,11 +16,11 @@
 use crate::debug::Logger;
 use crate::http::{Client, Error as HttpError};
 use crate::runtime::Trust;
-use cli_core::proxy::{Environment, Forward, ForwardProxy};
-use cli_core::{EnvMap, SnapshotEnv};
 use http_wire::{
     Headers, HttpRequest, HttpResponse, Location, Timeouts, Transport, TransportError,
 };
+use process::proxy::{Environment, Forward, ForwardProxy};
+use process::{EnvMap, SnapshotEnv};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -34,12 +34,12 @@ pub const PROXY_UNSUPPORTED: &str = "The proxy for the instance metadata service
 /// The variables a session's proxies are read from
 /// ([`Environment::from_map`]).
 const PROXY_VARIABLES: [&str; 7] = [
-    cli_core::proxy::VARIABLES[0],
-    cli_core::proxy::VARIABLES[1],
-    cli_core::proxy::VARIABLES[2],
-    cli_core::proxy::VARIABLES[3],
-    cli_core::proxy::VARIABLES[4],
-    cli_core::proxy::VARIABLES[5],
+    process::proxy::VARIABLES[0],
+    process::proxy::VARIABLES[1],
+    process::proxy::VARIABLES[2],
+    process::proxy::VARIABLES[3],
+    process::proxy::VARIABLES[4],
+    process::proxy::VARIABLES[5],
     "REQUEST_METHOD",
 ];
 

@@ -10,8 +10,8 @@ use botocore_runtime::user_agent::{SUPPLIED_BYTES_MAX, agentic_caller_features};
 /// CRT's it was built with, and the compiler's.
 pub const NATIVE_VERSIONS: Versions<'static> = Versions {
     cli: crate::AWS_CLI_VERSION,
-    crt: env!("AWSCRT_VERSION"),
-    rust: env!("RUST_VERSION"),
+    crt: process::AWSCRT_VERSION,
+    rust: process::RUST_VERSION,
 };
 
 /// The User-Agent's inputs a client of `inputs.service` reads: the app id

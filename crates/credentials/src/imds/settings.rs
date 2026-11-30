@@ -21,8 +21,8 @@
 use super::DISABLED;
 use crate::LoadError;
 use crate::process::parse_failure;
+use ::process::EnvMap;
 use awscli_config::{Entries, ParsedFiles};
-use cli_core::EnvMap;
 use std::borrow::Cow;
 use std::fmt;
 use std::net::Ipv6Addr;

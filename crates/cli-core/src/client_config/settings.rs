@@ -206,8 +206,8 @@ pub fn resolve_settings<E: EnvMap>(
 /// would answer from.
 pub fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings {
     let mut settings = ClientSettings::new(inputs.command);
-    settings.credential_source =
-        CredentialSource::select(inputs.env, inputs.files, inputs.globals.profile.as_deref());
+    let profile = crate::aws_profile::chain_profile(inputs.env, inputs.globals.profile.as_deref());
+    settings.credential_source = CredentialSource::select(inputs.env, inputs.files, profile);
     settings
 }
 /// The reads `ClientArgsCreator.compute_client_args` and the endpoint

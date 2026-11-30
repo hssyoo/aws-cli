@@ -16,9 +16,11 @@ testing = []
 [dependencies]
 awscli-config = { path = "../awscli-config" }
 botocore-runtime = { path = "../botocore-runtime" }
+credentials = { path = "../credentials" }
 awscli-argparse = { path = "../awscli-argparse" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }
+process = { path = "../process" }
 
 [dev-dependencies]
 pyload = { path = "../pyload", features = ["testing"] }

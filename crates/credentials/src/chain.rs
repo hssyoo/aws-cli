@@ -6,13 +6,13 @@
 //! providers in this order, the router's credential rows are those of the
 //! keys each provider reads (Honored for a native provider, a Python
 //! refusal for one this crate lacks), and the predicted provider
-//! (`cli_core::command::CredentialSource`) names native providers only.
+//! ([`crate::CredentialSource`]) names native providers only.
 //! Tests hold each of those to this table, so porting a provider starts
 //! by setting its `native` here. A native provider also declares the
 //! User-Agent feature ids it registers when it answers, which the client
 //! adds for the identity's method.
 
-use cli_core::client_config::user_agent::Feature;
+use botocore_runtime::user_agent::Feature;
 
 /// One provider of botocore's chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

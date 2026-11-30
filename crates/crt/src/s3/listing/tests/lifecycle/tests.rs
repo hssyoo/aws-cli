@@ -21,7 +21,7 @@ use crate::s3::{
     UNKNOWN_ERROR_CODE,
 };
 use crate::signal::lock;
-use cli_core::interrupt::Canceled;
+use process::interrupt::Canceled;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 fn objects() -> Query<'static> {

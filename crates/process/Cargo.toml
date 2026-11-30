@@ -1,0 +1,17 @@
+[package]
+name = "process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The proxy routes botocore's session resolves a URL to.
+botocore-runtime = { path = "../botocore-runtime" }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

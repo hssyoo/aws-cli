@@ -117,7 +117,7 @@ fn untimestamped(stderr: &[u8]) -> Result<Vec<&[u8]>, String> {
         if line.is_empty() {
             continue;
         }
-        let line = if cli_core::output::STREAMS_TRANSLATE_NEWLINES {
+        let line = if process::STREAMS_TRANSLATE_NEWLINES {
             line.strip_suffix(b"\r")
                 .ok_or_else(|| format!("record without CRLF: {}", line.escape_ascii()))?
         } else {

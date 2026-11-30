@@ -49,33 +49,26 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     // model that implements its runtime trait.
     ("jmespath", 0, &[]),
     ("numa", 0, &[]),
+    // The process's facts every layer reads: the environment snapshot,
+    // SIGINT, randomness, child programs, the proxy environment, worker
+    // threads and the binary's versions. It knows no CLI.
+    ("process", 0, &["botocore-runtime"]),
     ("pyload", 0, &["sha256"]),
     // CPython's text primitives, one implementation each.
     ("pytext", 0, &[]),
     ("sha256", 0, &[]),
     ("sigv4", 0, &["pytext", "sha256", "timestamp"]),
     ("timestamp", 0, &["pytext"]),
-    // L1: credentials, model, crt and cli-core; `cli-core` is the common
-    // floor the other three may stand on.
-    (
-        "cli-core",
-        1,
-        &[
-            "awscli-argparse",
-            "awscli-config",
-            "botocore-runtime",
-            "pyload",
-            "pytext",
-        ],
-    ),
+    // L1: credentials, model and crt, over the leaves and the process's
+    // facts; none knows the CLI.
     (
         "credentials",
         1,
         &[
             "awscli-config",
             "botocore-runtime",
-            "cli-core",
             "http-wire",
+            "process",
             "pytext",
             "timestamp",
         ],
@@ -85,20 +78,35 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
         1,
         &[
             "botocore-runtime",
-            "cli-core",
             "crt-sys",
             "expat-xml",
             "http-wire",
             "numa",
+            "process",
             "pytext",
         ],
     ),
     ("model", 1, &["jmespath", "pyload", "pytext", "timestamp"]),
-    // L2: client and format. The client knows no CLI: it stands on
-    // botocore-runtime, never on cli-core, and is built from a plain
-    // `ClientConfig` the CLI resolves its settings into.
+    // L2: cli-core, client and format. `cli-core` holds the CLI's
+    // settings, which name the credential provider they predict. The
+    // client knows no CLI and no CRT: it stands on botocore-runtime, is
+    // built from a plain `ClientConfig` the CLI resolves its settings into,
+    // and sends through the transport its caller gives it.
+    (
+        "cli-core",
+        2,
+        &[
+            "awscli-argparse",
+            "awscli-config",
+            "botocore-runtime",
+            "credentials",
+            "process",
+            "pyload",
+            "pytext",
+        ],
+    ),
     ("client", 2, CLIENT),
-    ("format", 2, &["cli-core", "model", "pytext", "timestamp"]),
+    ("format", 2, &["model", "process", "pytext", "timestamp"]),
     // L3: the command API, over format and the model, never the client.
     ("command", 3, COMMAND),
     // The CLI's rendering of a call's errors (`errorhandler.py`): over the
@@ -145,22 +153,17 @@ const SIBLINGS: &[(&str, &str, &str)] = &[
     ),
     ("pyload", "sha256", "the payload's digest"),
     (
+        "process",
+        "botocore-runtime",
+        "the proxy routes are botocore's session's",
+    ),
+    (
         "sigv4",
         "pytext",
         "CPython's text primitives are the leaves' own",
     ),
     ("sigv4", "sha256", "the signature's digest"),
     ("sigv4", "timestamp", "the signing date"),
-    (
-        "credentials",
-        "cli-core",
-        "cli-core is the common floor of its layer",
-    ),
-    (
-        "crt",
-        "cli-core",
-        "cli-core is the common floor of its layer",
-    ),
     (
         "aws-cli",
         "python-fallback",
@@ -388,7 +391,7 @@ fn check_package(package: &serde_json::Value, report: &mut Report) -> Result<(),
             let line = declared_line(manifest, key)?;
             let detail = format!(
                 "{name} may not depend on {on}: a crate depends only on lower layers \
-                 (leaves; cli-core, credentials, crt, model; client, format; the command \
+                 (leaves; credentials, crt, model; cli-core, client, format; the command \
                  API; the commands; routing; the binary), as `ALLOWED` in \
                  xtask/src/lint/layers.rs lists them"
             );

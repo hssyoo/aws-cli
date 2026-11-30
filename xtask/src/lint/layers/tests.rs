@@ -45,7 +45,7 @@ fn a_planted_upward_dependency_fails_on_its_manifest_line() -> Result<(), TaskEr
     assert_eq!(
         diagnostics[0].detail,
         "timestamp may not depend on client: a crate depends only on lower layers (leaves; \
-         cli-core, credentials, crt, model; client, format; the command API; the commands; \
+         credentials, crt, model; cli-core, client, format; the command API; the commands; \
          routing; the binary), as `ALLOWED` in xtask/src/lint/layers.rs lists them"
     );
     Ok(())
