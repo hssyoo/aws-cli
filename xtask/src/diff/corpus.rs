@@ -7,8 +7,11 @@
 //! stub gives the run's requests in order (the last repeating), each a
 //! `status`, `headers` as ordered pairs, and a `body` or `body_base64`, and
 //! an optional `timeout_s` of at least a second, and `requests`, which a
-//! row that sends no request must declare `0` (no other count). A row cannot set the
-//! variables the harness owns ([`OWNED`]).
+//! row that sends no request must declare `0` (no other count), and
+//! `credentials`, `imds` or `container`, to run with no keys and the
+//! harness's metadata endpoint as the credentials source
+//! (`tests/diff/capture.py`). A row cannot set the variables the harness
+//! owns ([`OWNED`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -36,6 +39,17 @@ pub struct Row {
     /// having sent none fails ([`super::report`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requests: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials: Option<Credentials>,
+}
+
+/// Where a row's credentials come from instead of its environment: the
+/// harness's fake instance metadata or container credentials endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Credentials {
+    Imds,
+    Container,
 }
 
 impl Row {
@@ -127,9 +141,10 @@ pub fn parse(name: &str, text: &str) -> Result<Vec<Row>, TaskError> {
 }
 
 /// The variables the harness sets, which a row cannot: its HOME and files,
-/// the route, the fake models, and every proxy variable, so that nothing
-/// leaves the machine (`tests/diff/capture.py` refuses them too).
-pub const OWNED: [&str; 14] = [
+/// the route, the fake models, every proxy variable, and the metadata
+/// credentials sources, so that nothing leaves the machine
+/// (`tests/diff/capture.py` refuses them too).
+pub const OWNED: [&str; 19] = [
     "HOME",
     "AWS_CONFIG_FILE",
     "AWS_SHARED_CREDENTIALS_FILE",
@@ -144,6 +159,11 @@ pub const OWNED: [&str; 14] = [
     "all_proxy",
     "NO_PROXY",
     "no_proxy",
+    "AWS_EC2_METADATA_DISABLED",
+    "AWS_EC2_METADATA_SERVICE_ENDPOINT",
+    "AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
 ];
 
 fn check(row: &Row) -> Result<(), String> {

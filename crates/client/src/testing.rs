@@ -377,6 +377,20 @@ impl Transport for InMemoryTransport {
     }
 }
 
+/// `str(uuid.uuid4())`: 8-4-4-4-12 lowercase hex, version 4, RFC 4122
+/// variant.
+pub fn is_uuid4(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    let lengths: Vec<usize> = groups.iter().map(|group| group.len()).collect();
+    let hex = text
+        .bytes()
+        .all(|byte| byte == b'-' || byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    lengths == [8, 4, 4, 4, 12]
+        && hex
+        && groups[2].starts_with('4')
+        && groups[3].starts_with(['8', '9', 'a', 'b'])
+}
+
 /// A runtime that never waits: a fixed clock, uuids numbered from 1, one
 /// fixed draw, and sleeps that are recorded instead of slept.
 #[derive(Debug)]

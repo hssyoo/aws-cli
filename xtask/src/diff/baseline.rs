@@ -112,7 +112,7 @@ fn commit(root: &Path, value: &str) -> Result<String, TaskError> {
     command
         .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
         .arg(format!("{value}^{{commit}}"));
-    let output = command.output()?;
+    let output = process::output_unchecked(&mut command)?;
     let sha = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if !output.status.success() || !is_sha(&sha) {
         return Err(not());
@@ -288,9 +288,7 @@ fn worktree(root: &Path, source: &Path, sha: &str) -> Result<(), TaskError> {
 /// Whether `source` is the top of a git worktree, not a directory inside
 /// another one.
 fn is_own_worktree(source: &Path) -> Result<bool, TaskError> {
-    let output = git(source)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()?;
+    let output = process::output_unchecked(git(source).args(["rev-parse", "--show-toplevel"]))?;
     let top = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
     Ok(output.status.success() && fs::canonicalize(&top).ok() == fs::canonicalize(source).ok())
 }

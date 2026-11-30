@@ -8,11 +8,6 @@ use model::value::{Map, Value, Wtf8Buf};
 /// The type's name as CPython's messages print it (`tp_name`).
 pub(super) use model::pyrepr::py_type_name as type_name;
 
-/// `bool(value)`, `None` for a value that is not there.
-pub(super) fn truthy(value: Option<&Value>) -> bool {
-    value.is_some_and(crate::python::truthy)
-}
-
 /// `len(value)`: a `str` counts code points.
 pub(super) fn len(value: &Value) -> Result<i128, String> {
     let count = match value {

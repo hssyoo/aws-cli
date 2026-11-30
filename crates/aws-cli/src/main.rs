@@ -9,6 +9,7 @@ use std::process::ExitCode;
 mod invocation;
 mod python;
 mod registry;
+mod services;
 
 #[cfg(all(target_os = "linux", target_env = "musl"))]
 #[global_allocator]

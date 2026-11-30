@@ -1,5 +1,6 @@
 //! Native S3 commands and bounded transfer scheduling.
 
+pub mod client_config;
 pub mod command;
 pub mod config;
 pub mod constants;
@@ -9,6 +10,7 @@ pub mod credentials;
 pub mod download;
 pub mod endpoint;
 pub mod endpoint_rules;
+pub mod entry;
 pub mod filter;
 pub mod list_stats;
 pub mod local_error;
@@ -22,6 +24,7 @@ pub mod rm;
 pub mod sync;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod text;
 pub mod transfer;
 pub mod uri;
 pub mod write_pool;

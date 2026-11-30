@@ -47,10 +47,9 @@ pub fn float_from_py_text(text: &[u8]) -> Option<f64> {
     std::str::from_utf8(text).ok().and_then(float_from_text)
 }
 
-/// `int()`'s `ValueError`, whose `%.200R` cuts the repr to 200 characters.
+/// `int()`'s `ValueError` for `text`.
 fn invalid_int_literal(text: &[u8]) -> String {
-    let repr: String = str_repr_text(text).chars().take(200).collect();
-    format!("invalid literal for int() with base 10: {repr}")
+    pytext::number::invalid_int_literal(&str_repr_text(text))
 }
 
 /// `repr(value)` for the Python object the value stands for.

@@ -2,7 +2,8 @@
 //! each setting the generic path audits. The fake source's `sts` stands
 //! for any client that is not S3's.
 use super::*;
-use cli_core::client_config::{Resolved, RetryMode, Source};
+use botocore_runtime::retry::RetryMode;
+use cli_core::client_config::{Resolved, Source};
 
 fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -293,11 +294,14 @@ fn output_is_honoured() {
         &[("AWS_DEFAULT_OUTPUT", "text"), ("AWS_PAGER", "more")],
         "[default]\ncli_timestamp_format = wire\n",
     );
-    assert_eq!(run.output.format, ::command::OutputFormat::Text);
-    let aws_pager = run.output.pager.aws_pager.as_deref();
+    let Some(output) = &run.output else {
+        panic!("a formatted response's output settings resolve");
+    };
+    assert_eq!(output.format, ::command::OutputFormat::Text);
+    let aws_pager = output.pager.aws_pager.as_deref();
     assert_eq!(aws_pager, Some(std::ffi::OsStr::new("more")));
     // wire timestamps print as the response's text, whatever the zone.
-    assert!(!run.output.timestamps.needs_local_zone());
+    assert!(!output.timestamps.needs_local_zone());
     let verdict = identity_verdict(&[], "[default]\noutput = table\n");
     assert_python(verdict, PythonReason::OutputFormat, "table");
 }

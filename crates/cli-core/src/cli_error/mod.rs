@@ -14,7 +14,7 @@ pub use disposition::{Environment, command_failure_format, dispose_failure, disp
 pub use stdout_flush::{
     FLUSH_FAILURE_STATUS, NO_STDOUT_MESSAGE, StandardStream, StdoutFailure, Termination,
     UNREPORTED_FAILURE_STATUS, WRITE_FAILED_MESSAGE, flush_pending_stdout, flush_streams_at_exit,
-    forget_unkept_stderr, os_error_text, report_stdout_flush_failure, stdout_write_failure_message,
+    forget_unkept_stderr, report_stdout_flush_failure, stdout_write_failure_message,
     stream_buffer_len,
 };
 
@@ -33,7 +33,7 @@ pub enum PythonReason {
     /// or a main-parse failure came after such a word was consumed.
     UnsupportedCommand,
     /// A command of a registered root without a native handler, whatever
-    /// its outcome: an `s3` subcommand the enum path does not bind, a model
+    /// its outcome: an `s3` subcommand its entry does not bind, a model
     /// operation in a registry without a binder, or a parse failure of a
     /// table a customization edits.
     UnsupportedSubcommand,
@@ -209,8 +209,8 @@ pub enum PythonReason {
     LocalZone,
     /// The model source could not be built: the payload has no customization
     /// patterns (a system build), or the model search path is one native
-    /// cannot expand as Python does; any command but the pinned ones is
-    /// Python's.
+    /// cannot expand as Python does; any command but the hand-written
+    /// ones the registry's entries supply is Python's.
     ModelSourceUnavailable,
     /// A Python customization whose event pattern matches the service or
     /// the operation (`handlers_registry.PLUGIN_REGISTRY`, botocore's
@@ -499,12 +499,14 @@ pub fn render_command_failure(
 )]
 fn write_command_failure_text(text: &mut Vec<u8>, failure: &CommandFailure, format: ErrorFormat) {
     match failure.category {
-        Category::ClientError => text.extend_from_slice(&crate::botocore_error::client_error(
-            failure.code.as_bytes(),
-            failure.operation.as_bytes(),
-            failure.retries_exhausted.map(u64::from),
-            &failure.message,
-        )),
+        Category::ClientError => {
+            text.extend_from_slice(&botocore_runtime::exceptions::client_error(
+                failure.code.as_bytes(),
+                failure.operation.as_bytes(),
+                failure.retries_exhausted.map(u64::from),
+                &failure.message,
+            ))
+        }
         Category::ParamValidation => write_coded_text(text, format, "ParamValidation", failure, ""),
         // NoRegionErrorHandler and PagerErrorHandler share the status and
         // name their own code.

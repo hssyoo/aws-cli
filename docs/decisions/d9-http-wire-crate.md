@@ -24,6 +24,10 @@ client and for the metadata services alike.
 **Consequences.**
 - One transport trait and one error enum. The enum is exhaustive, so a new
   outcome makes every sender's mapping say what it means.
-- Credentials and client share the types without either depending on the
-  other.
+- Credentials and client share the types, which `http-wire` owns. This
+  does not make the two independent: the client depends on `credentials`
+  (it signs with the chain's credentials, `client/src/credentials.rs`),
+  and so, through it and through `crt`, on `cli-core`. Only the reverse
+  edge, credentials on the client, is ruled out (the layer lint). An
+  earlier wording said neither depended on the other; that was wrong.
 - The crate is an internal layer, not a plugin API (D7).

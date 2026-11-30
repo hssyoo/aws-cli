@@ -15,11 +15,13 @@ libc.workspace = true
 numa = { path = "../numa" }
 crt = { path = "../crt" }
 endpoint-rules = { path = "../endpoint-rules" }
+command = { path = "../command" }
 credentials = { path = "../credentials" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }
+timestamp = { path = "../timestamp" }
 model = { path = "../model" }
-sigv4 = { path = "../sigv4" }
+botocore-runtime = { path = "../botocore-runtime" }
 serde_json.workspace = true
 cli-core = { path = "../cli-core" }
 awscli-config = { path = "../awscli-config" }
@@ -27,9 +29,11 @@ awscli-argparse = { path = "../awscli-argparse" }
 arbitrary = { workspace = true, optional = true }
 
 [dev-dependencies]
+cli-core = { path = "../cli-core", features = ["testing"] }
 http-wire = { path = "../http-wire" }
 arbitrary.workspace = true
 pyload = { path = "../pyload", features = ["testing"] }
+sigv4 = { path = "../sigv4" }
 
 [lints]
 workspace = true

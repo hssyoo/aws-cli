@@ -38,8 +38,8 @@ mod host;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use encode::{quote, quote_bytes};
 pub use host::host_header;
+use pytext::urllib::quote;
 
 use timestamp::Timestamp;
 

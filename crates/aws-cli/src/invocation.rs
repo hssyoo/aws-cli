@@ -19,8 +19,6 @@ const REPORT_STDERR_BYTES: usize = 4096;
 /// routing's refusal prints it.
 const FALLBACK_METADATA: &str = "fallback";
 
-type CommandStreams = (BufferedStream<CommandStdout>, BufferedStream<Descriptor>);
-
 enum Outcome {
     Status(crate::HostExitStatus),
     Python(cli_error::PythonReason),
@@ -48,7 +46,10 @@ fn route_and_dispatch(env: &SnapshotEnv, arguments: &[OsString]) -> io::Result<O
         formatter_width: command::formatter_width(env, columns),
     };
     let source = crate::registry::source(env);
-    let registry = crate::registry::registry(source.as_ref());
+    let wait = source.as_ref().map(service_command::WaitCommands::new);
+    let s3_commands = crate::registry::s3_commands(payload());
+    let entries = crate::registry::entries(&s3_commands, wait.as_ref());
+    let registry = crate::registry::registry(source.as_ref(), &entries);
     let mut parsed = awscli_argparse::parse_os(argv, &options, &registry.tables());
     let files = shared_config::load(&awscli_config::StdFs, env).map_err(io::Error::other)?;
     let boto_config_credentials =
@@ -61,9 +62,7 @@ fn route_and_dispatch(env: &SnapshotEnv, arguments: &[OsString]) -> io::Result<O
         .into_iter()
         .filter_map(|name| Some((name.to_owned(), env.var_os(name)?.to_owned())))
         .collect();
-    let probe_platform = crt::runtime::platform;
-    let acquire_process_lock = crt::process_lock::acquire;
-    let verdict = cli_router::route_with_process_lock(
+    let verdict = cli_router::route(
         &mut parsed,
         &unpack::Environment {
             directory: &directory,
@@ -78,8 +77,6 @@ fn route_and_dispatch(env: &SnapshotEnv, arguments: &[OsString]) -> io::Result<O
             embedded_trust: payload_embeds_trust(),
             registry: &registry,
         },
-        probe_platform,
-        acquire_process_lock,
     );
     let environment = cli_error::Environment {
         argv,
@@ -127,16 +124,6 @@ fn dispatch(
                 }
             }
         }
-        Verdict::Native(native) => {
-            if let Some(reason) = cli_error::dispose_native(environment) {
-                return Ok(Outcome::Python(reason));
-            }
-            let status = crate::bootstrap::run_after_preparation(
-                || crate::bootstrap::prepare_native(environment.env),
-                || Ok(run_admitted(&native, environment, parsed, directory)),
-            )?;
-            Ok(Outcome::Status(status as crate::HostExitStatus))
-        }
         Verdict::Run(run) => {
             if let Some(reason) = cli_error::dispose_native(environment) {
                 return Ok(Outcome::Python(reason));
@@ -150,7 +137,7 @@ fn dispatch(
                 globals: &run.globals,
                 directory,
                 settings: &run.settings,
-                output: &run.output,
+                output: run.output.as_ref(),
                 stdout_is_tty: environment.stdout_is_tty,
             };
             if let Err(reason) = run.invocation.preflight(&preflight) {
@@ -195,32 +182,6 @@ fn run_python(
     )
 }
 
-fn run_admitted(
-    native: &cli_router::Native,
-    environment: &cli_error::Environment<'_, SnapshotEnv>,
-    parsed: &awscli_argparse::ParseResult<'_>,
-    directory: &std::path::Path,
-) -> u8 {
-    let format = cli_error::command_failure_format(environment, parsed);
-    let context = command::CommandContext {
-        env: environment.env,
-        shared_files: environment.shared_files,
-        globals: &native.globals,
-        directory,
-        payload: payload(),
-        client: &native.client,
-    };
-    install_permanent_sigint_watcher();
-    let streams = native.command.streams();
-    let mut streams = (command_stdout(streams), command_stderr(streams));
-    let outcome = run_with_debug(native, &context, environment.argv, &mut streams);
-    cli_error::forget_unkept_stderr(&mut streams.1);
-    let termination = match outcome {
-        Ok(status) => cli_error::Termination::Exited(status),
-        Err(failure) => report_command_failure(&mut streams.1, &failure, format),
-    };
-    cli_error::flush_streams_at_exit(&mut streams.0, &mut streams.1, termination)
-}
 /// A run of a registry command: its streams buffered as its policy says, and
 /// a failure it returns rendered as the native handlers' are.
 fn run_registered(
@@ -290,30 +251,12 @@ fn payload() -> &'static [u8] {
     pyload::embedded()
 }
 fn payload_embeds_trust() -> bool {
-    s3::command::embeds_trust_bundle(payload())
+    cli_core::client_config::embedded_ca_bundle(payload()).is_some()
 }
 fn install_permanent_sigint_watcher() {
     if let Ok(watcher) = cli_core::interrupt::install_process_watcher() {
         std::mem::forget(watcher);
     }
-}
-fn run_with_debug(
-    native: &cli_router::Native,
-    context: &command::CommandContext<'_, SnapshotEnv>,
-    argv: &[OsString],
-    streams: &mut CommandStreams,
-) -> Result<u8, cli_error::CommandFailure> {
-    let logger = log_invocation(native.globals.debug, argv);
-    if native.globals.debug {
-        log_credential_source(&logger, native, context);
-        native.client.log_resolved(
-            cli_core::proxy::Environment::from_map(context.env),
-            |line| {
-                logger.record_bytes("awscli.native.config", line);
-            },
-        );
-    }
-    run_native(native, context, streams)
 }
 /// The `--debug` lines every native command starts with: the version, as
 /// `CLIDriver.main` logs it, and the arguments.
@@ -325,58 +268,4 @@ fn log_invocation(debug: bool, argv: &[OsString]) -> std::sync::Arc<crt::debug::
     );
     logger.arguments(argv);
     logger
-}
-fn log_credential_source(
-    logger: &crt::debug::Logger,
-    native: &cli_router::Native,
-    context: &command::CommandContext<'_, SnapshotEnv>,
-) {
-    let signing = &native.client.settings.signing;
-    let credentials = if signing.value {
-        let profile = cli_core::aws_profile::select_or_default(
-            context.env,
-            context.globals.profile.as_deref(),
-        );
-        format!(
-            "Credential source: {} (profile: {})",
-            command::credential_source(context),
-            profile.display()
-        )
-    } else {
-        format!(
-            "Credential source: none, requests are unsigned ({})",
-            signing.source
-        )
-    };
-    logger.record("awscli.native.credentials", &credentials);
-}
-fn run_native(
-    native: &cli_router::Native,
-    context: &command::CommandContext<'_, SnapshotEnv>,
-    (stdout, stderr): &mut CommandStreams,
-) -> Result<u8, cli_error::CommandFailure> {
-    let mut stdout = TextStream::new(stdout);
-    match &native.command {
-        // A listing writes its own stderr straight to descriptor 2, so a
-        // stderr open without write access fails the write the standard
-        // library's stderr would report as written.
-        cli_router::Command::S3Ls(args) => s3::ls::run(
-            context,
-            args,
-            &mut stdout,
-            &mut TextStream::new(Descriptor::stderr()),
-        ),
-        cli_router::Command::S3Cp(args) => {
-            s3::cp::run(context, args, &mut stdout, &mut TextStream::new(stderr))
-        }
-        cli_router::Command::S3Mv(args) => {
-            s3::mv::run(context, args, &mut stdout, &mut TextStream::new(stderr))
-        }
-        cli_router::Command::S3Rm(args) => {
-            s3::rm::run(context, args, &mut stdout, &mut TextStream::new(stderr))
-        }
-        cli_router::Command::S3Sync(args) => {
-            s3::sync::run(context, args, &mut stdout, &mut TextStream::new(stderr))
-        }
-    }
 }

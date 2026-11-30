@@ -140,7 +140,29 @@ pub enum Refusal {
     Trait(&'static str),
     /// The router sends an invocation with the setting to Python, for this
     /// reason.
-    Router(cli_core::cli_error::PythonReason),
+    Router(RouterReason),
+}
+
+/// The reasons a [`Refusal::Router`] names: why the CLI's router sends an
+/// invocation to Python before any client is built. The client names them
+/// so its vocabulary holds no CLI type; the CLI maps each to its own
+/// verdict (`service_command::coverage::python_reason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouterReason {
+    /// A client setting the native client does not implement.
+    ClientSetting,
+    /// A command alias.
+    CommandAlias,
+    /// A credential form the native chain does not implement.
+    CredentialForm,
+    /// CLI history is enabled.
+    HistoryEnabled,
+    /// A command with no native handler.
+    UnsupportedCommand,
+    /// An option outside the handler's native surface.
+    UnsupportedOption,
+    /// A subcommand of a registered root with no native handler.
+    UnsupportedSubcommand,
 }
 
 #[cfg(test)]

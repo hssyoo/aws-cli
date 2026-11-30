@@ -31,7 +31,7 @@
 //! alone, registers handlers for that service's operations and one
 //! `context.update` on the shared event.
 use cli_core::cli_error::PythonReason;
-use client::hooks::{Basis, Refusal};
+use client::hooks::{Basis, Refusal, RouterReason};
 use client::runtime_plugin::Customization;
 use command::patterns::{Match, MatchKind, root_table_event};
 
@@ -137,7 +137,20 @@ const fn sets_commands(entry: &'static str, how: &'static str) -> Row {
 const SESSION: &str = "session-initialized";
 const ARGUMENT_TABLE: &str = "building-argument-table";
 const COMMAND_TABLE: &str = "building-command-table";
-const OPTION: Refusal = Refusal::Router(PythonReason::UnsupportedOption);
+/// The router's verdict for a [`RouterReason`] a refusal names.
+pub const fn python_reason(reason: RouterReason) -> PythonReason {
+    match reason {
+        RouterReason::ClientSetting => PythonReason::ClientSetting,
+        RouterReason::CommandAlias => PythonReason::CommandAlias,
+        RouterReason::CredentialForm => PythonReason::CredentialForm,
+        RouterReason::HistoryEnabled => PythonReason::HistoryEnabled,
+        RouterReason::UnsupportedCommand => PythonReason::UnsupportedCommand,
+        RouterReason::UnsupportedOption => PythonReason::UnsupportedOption,
+        RouterReason::UnsupportedSubcommand => PythonReason::UnsupportedSubcommand,
+    }
+}
+
+const OPTION: Refusal = Refusal::Router(RouterReason::UnsupportedOption);
 
 /// The awscli initializers every model operation reaches, with their
 /// bases. One reached by any other pattern is uncovered.
@@ -218,7 +231,9 @@ pub static CLI: &[Row] = &[
         },
         // add_waiters adds `wait` to the service's table and returns for an
         // operation's own, whose command object has no service_model
-        // (waiters.py:28-45); the derived table adds the same `wait`.
+        // (waiters.py:28-45), and for `wait`'s, whose has none either; the
+        // derived table adds the same `wait`, whose waiters run on the
+        // registry's slot (`service_command::wait`).
         basis: Basis::Implemented {
             at: "model::overlay::BotocoreOverlay::has_waiters",
         },
@@ -232,7 +247,7 @@ pub static CLI: &[Row] = &[
         // AliasSubCommandInjector.on_building_command_table (alias.py:166).
         basis: Basis::Inert {
             acts_when: "the alias file defines aliases under the command's tree",
-            refused_as: Refusal::Router(PythonReason::CommandAlias),
+            refused_as: Refusal::Router(RouterReason::CommandAlias),
         },
     },
     Row {
@@ -277,7 +292,7 @@ pub static CLI: &[Row] = &[
         // It sets the assume-role provider's cache (assumerole.py:19).
         basis: Basis::Inert {
             acts_when: "the credential chain reaches the assume-role provider",
-            refused_as: Refusal::Router(PythonReason::CredentialForm),
+            refused_as: Refusal::Router(RouterReason::CredentialForm),
         },
     },
     Row {
@@ -296,7 +311,7 @@ pub static CLI: &[Row] = &[
         // attach_history_handler (history/__init__.py:49).
         basis: Basis::Inert {
             acts_when: "cli_history is enabled",
-            refused_as: Refusal::Router(PythonReason::HistoryEnabled),
+            refused_as: Refusal::Router(RouterReason::HistoryEnabled),
         },
     },
     Row {
@@ -310,7 +325,7 @@ pub static CLI: &[Row] = &[
         // them (`g`), so they stay Python's.
         basis: Basis::Inert {
             acts_when: "the credential chain reaches the SSO provider",
-            refused_as: Refusal::Router(PythonReason::CredentialForm),
+            refused_as: Refusal::Router(RouterReason::CredentialForm),
         },
     },
     Row {
@@ -336,7 +351,7 @@ pub static CLI: &[Row] = &[
         // is a parse failure Python reproduces.
         basis: Basis::Inert {
             acts_when: "cloudfront update-distribution is given --default-root-object",
-            refused_as: Refusal::Router(PythonReason::UnsupportedSubcommand),
+            refused_as: Refusal::Router(RouterReason::UnsupportedSubcommand),
         },
     },
     Row {
@@ -521,6 +536,22 @@ pub static CLI: &[Row] = &[
     sets_commands(
         "awscli.customizations.sessionmanager.register_ssm_session",
         "ssm's start-session in place of the operation",
+    ),
+    // The renamers: each reads its own table, which then holds only its
+    // model's operations, and gives some of them new names (the pack
+    // records each as the operation it runs).
+    sets_commands(
+        "awscli.customizations.agenttoolkit.register_agent_toolkit_commands",
+        "agent-toolkit's three kept operations, two renamed, and its six hand-written commands",
+    ),
+    sets_commands(
+        "awscli.customizations.cloudwatch.register_rename_otel_commands",
+        "cloudwatch's otel names for the o-tel operations, which stay as hidden aliases",
+    ),
+    sets_commands(
+        "awscli.customizations.signin.register_rename_signin_commands",
+        "signin's oauth2 names for the o-auth2 operations; create-o-auth2-token stays as a \
+         hidden alias",
     ),
 ];
 

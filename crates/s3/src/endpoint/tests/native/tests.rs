@@ -517,7 +517,7 @@ fn configured_endpoint(
     region: &str,
     bucket: Option<&str>,
     endpoint: Option<&str>,
-    client: &cli_core::client_config::ClientConfig,
+    client: &crate::client_config::ClientConfig,
     env: &[(&str, &str)],
 ) -> Result<Endpoint, Box<dyn std::error::Error>> {
     expect_endpoint(configured_resolution(
@@ -530,7 +530,7 @@ fn configured_resolution(
     region: &str,
     bucket: Option<&str>,
     endpoint: Option<&str>,
-    client: &cli_core::client_config::ClientConfig,
+    client: &crate::client_config::ClientConfig,
     env: &[(&str, &str)],
 ) -> Result<Resolved, EndpointError> {
     let env: std::collections::BTreeMap<String, String> = env
@@ -560,8 +560,7 @@ fn configured_addressing_modes_cover_custom_hosts_and_bucket_forms() -> TestResu
     let bytes = payload()?;
     let view = pyload::View::new(&bytes)?;
     for &(bucket, endpoint, style, expected) in CONFIGURED_ADDRESSING_CASES {
-        let mut client =
-            cli_core::client_config::ClientConfig::new(cli_core::client_config::Command::Ls);
+        let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
         client.addressing_style.value = style;
         let result = configured_endpoint(view, "us-east-1", Some(bucket), endpoint, &client, &[])?;
         assert_eq!(result.url, expected.as_bytes());
@@ -612,8 +611,7 @@ fn configured_pseudo_regions_follow_fips_for_each_addressing_style() -> TestResu
             "http://bucket.localhost:4566",
         ),
     ] {
-        let mut client =
-            cli_core::client_config::ClientConfig::new(cli_core::client_config::Command::Ls);
+        let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
         client.addressing_style.value = style;
         let result = configured_endpoint(view, region, Some(bucket), endpoint, &client, &[])?;
         assert_eq!(String::from_utf8_lossy(&result.url), expected);
@@ -626,8 +624,7 @@ fn configured_pseudo_regions_follow_fips_for_each_addressing_style() -> TestResu
 fn configured_acceleration_preserves_bucketless_and_refused_request_rules() -> TestResult {
     let bytes = payload()?;
     let view = pyload::View::new(&bytes)?;
-    let mut client =
-        cli_core::client_config::ClientConfig::new(cli_core::client_config::Command::Ls);
+    let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
     client.use_accelerate_endpoint.value = true;
     for style in [AddressingStyle::Auto, AddressingStyle::Path] {
         client.addressing_style.value = style;
@@ -663,8 +660,7 @@ fn configured_acceleration_preserves_bucketless_and_refused_request_rules() -> T
 fn configured_block_dualstack_adds_to_environment_and_custom_endpoints_suppress_it() -> TestResult {
     let bytes = payload()?;
     let view = pyload::View::new(&bytes)?;
-    let mut client =
-        cli_core::client_config::ClientConfig::new(cli_core::client_config::Command::Ls);
+    let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
     for (env, block, dual) in [
         (Some("false"), true, true),
         (Some("true"), false, true),
@@ -809,7 +805,7 @@ const CONFIGURED_ADDRESSING_CASES: &[AddressingCase] = &[
 
 fn check_acceleration_refusals(
     view: pyload::View<'_>,
-    client: &cli_core::client_config::ClientConfig,
+    client: &crate::client_config::ClientConfig,
 ) -> TestResult {
     for bucket in ["bucket.with.dots", "a.b", "Bucket_1"] {
         let result = configured_resolution(view, "us-east-1", Some(bucket), None, client, &[])?;
@@ -843,7 +839,7 @@ fn no_configured_region_resolves_botocore_s_global_endpoint() -> TestResult {
     let bytes = payload()?;
     let view = pyload::View::new(&bytes)?;
     let files = awscli_config::ParsedFiles::parse(Default::default());
-    let client = cli_core::client_config::ClientConfig::new(cli_core::client_config::Command::Ls);
+    let client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
     let local = "http://localhost:4566";
     let cases: &[GlobalCase<'_>] = &[
         (

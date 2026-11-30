@@ -22,6 +22,7 @@
 #[cfg(test)]
 use crate::admission::Unsupported;
 use crate::auth::SelectedAuth;
+use crate::config::ClientConfig;
 use crate::config_bag::Slots;
 use crate::credentials::CredentialSource;
 use crate::endpoint::{EndpointConfig, EndpointData};
@@ -34,8 +35,7 @@ use crate::runtime_components::RuntimeComponents;
 use crate::runtime_plugin::Customization;
 use crate::transport::{Timeouts, Transport};
 pub use crate::useragent::UserAgentContext;
-use cli_core::client_config::ClientSettings;
-use cli_core::client_config::user_agent::Features;
+use botocore_runtime::user_agent::Features;
 use model::shapes::Model;
 use model::value::Value;
 use std::sync::Arc;
@@ -48,7 +48,7 @@ pub struct ClientParts {
     pub model: Arc<Model>,
     pub endpoints: EndpointData,
     pub endpoint: EndpointConfig,
-    pub settings: ClientSettings,
+    pub config: ClientConfig,
     pub credentials: Arc<dyn CredentialSource>,
     pub transport: Arc<dyn Transport>,
     pub runtime: Arc<dyn Runtime>,
@@ -75,7 +75,7 @@ pub struct Client {
     /// The model directory name, which customizations scope by.
     pub(crate) service: String,
     pub(crate) model: Arc<Model>,
-    pub(crate) settings: ClientSettings,
+    pub(crate) config: ClientConfig,
     pub(crate) customizations: &'static [&'static Customization],
     pub(crate) parse: ParseHooks,
     pub(crate) user_agent: UserAgentContext,

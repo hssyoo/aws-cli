@@ -17,7 +17,7 @@ type Object = Map<String, Json>;
 /// [`C2jTraits`] keeps their values for the cold map and the type. A
 /// `match`, which compiles to a switch on the length, where a table is a
 /// search.
-const fn flag(key: &str) -> Option<Flag> {
+pub(super) const fn flag(key: &str) -> Option<Flag> {
     Some(match key.as_bytes() {
         b"flattened" => Flag::XmlFlattened,
         b"streaming" => Flag::Streaming,
@@ -39,7 +39,7 @@ const fn flag(key: &str) -> Option<Flag> {
 
 /// The C2J trait keys of a shape or reference, as `match` runs them for
 /// every key of every reference at no measurable cost (the tests keep it
-/// and [`C2jTraits::apply`]'s keys in step).
+/// and the C2J keys of [`crate::schema::KNOWN`] in step).
 pub(super) fn is_trait_key(key: &str) -> bool {
     matches!(
         key,
@@ -129,7 +129,7 @@ impl<'a> C2jTraits<'a> {
         builder: &mut SchemaSetBuilder,
     ) -> Result<(), Invalid> {
         if let Some(flag) = flag(key) {
-            self.known.flags.set(flag, truthy(value));
+            self.known.flags.set(flag, pytext::truth::json(value));
             return Ok(());
         }
         let known = &mut self.known;
@@ -142,8 +142,7 @@ impl<'a> C2jTraits<'a> {
             "document" => self.document = Some(value),
             "union" => self.union = Some(value),
             "locationName" => {
-                let name = text("locationName")?;
-                (known.location_name, known.json_name, known.xml_name) = (name, name, name);
+                known.location_name = text("locationName")?;
             }
             "queryName" => known.ec2_query_name = text("queryName")?,
             "location" => known.location = text("location")?,
@@ -171,7 +170,7 @@ impl<'a> C2jTraits<'a> {
     /// `structure` with a truthy `document` is a document, else with a
     /// truthy `union` a union.
     pub(super) fn shape_type(&self, type_name: &str) -> ShapeType {
-        let truthy = |value: &Option<&Json>| value.is_some_and(truthy);
+        let truthy = |value: &Option<&Json>| value.is_some_and(pytext::truth::json);
         match type_name {
             "structure" if truthy(&self.document) => ShapeType::Document,
             "structure" if truthy(&self.union) => ShapeType::Union,
@@ -203,7 +202,7 @@ impl<'a> C2jTraits<'a> {
         ];
         for (id, value, expressed) in unsaid {
             if let Some(value) = value
-                && truthy(value) != (shape_type == expressed)
+                && pytext::truth::json(value) != (shape_type == expressed)
             {
                 cold.insert(id.as_str(), value.clone())?;
             }
@@ -215,7 +214,7 @@ impl<'a> C2jTraits<'a> {
     /// `target`'s: a reference that changes them changes what botocore
     /// reads of a structure, which a member's type cannot say.
     pub(super) fn changed_kind(&self, target: &Self) -> impl Iterator<Item = &'static str> {
-        let truthy = |value: &Option<&Json>| value.is_some_and(truthy);
+        let truthy = |value: &Option<&Json>| value.is_some_and(pytext::truth::json);
         [
             (
                 "document",
@@ -238,18 +237,6 @@ enum Invalid {
 impl From<BuildError> for Invalid {
     fn from(error: BuildError) -> Self {
         Self::Build(error)
-    }
-}
-
-/// Python truthiness of a JSON value.
-pub(super) fn truthy(value: &Json) -> bool {
-    match value {
-        Json::Null => false,
-        Json::Bool(value) => *value,
-        Json::Number(number) => number.as_f64().is_some_and(|value| value != 0.0),
-        Json::String(text) => !text.is_empty(),
-        Json::Array(items) => !items.is_empty(),
-        Json::Object(map) => !map.is_empty(),
     }
 }
 
@@ -311,49 +298,12 @@ fn error(object: &Object, builder: &mut SchemaSetBuilder) -> Result<ErrorInfo, I
     Ok(ErrorInfo {
         code: optional_text(object.get("code"), builder)?,
         http_status: status.and_then(|code| u16::try_from(code).ok()),
-        sender_fault: object.get("senderFault").is_some_and(truthy),
+        sender_fault: object.get("senderFault").is_some_and(pytext::truth::json),
     })
 }
 
 fn retryable(object: &Object) -> Retryable {
     Retryable {
-        throttling: object.get("throttling").is_some_and(truthy),
+        throttling: object.get("throttling").is_some_and(pytext::truth::json),
     }
 }
-
-/// Every key [`C2jTraits::apply`] reads.
-#[cfg(test)]
-pub(super) const TRAIT_KEYS: [&str; 32] = [
-    "flattened",
-    "streaming",
-    "xmlAttribute",
-    "eventstream",
-    "event",
-    "eventheader",
-    "eventpayload",
-    "jsonvalue",
-    "hostLabel",
-    "sensitive",
-    "idempotencyToken",
-    "exception",
-    "endpointdiscoveryid",
-    "document",
-    "union",
-    "requiresLength",
-    "deprecated",
-    "locationName",
-    "queryName",
-    "location",
-    "payload",
-    "timestampFormat",
-    "resultWrapper",
-    "pattern",
-    "required",
-    "enum",
-    "min",
-    "max",
-    "xmlNamespace",
-    "error",
-    "retryable",
-    "contextParam",
-];

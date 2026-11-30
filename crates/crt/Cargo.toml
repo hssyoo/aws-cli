@@ -13,10 +13,13 @@ loopback = ["crt-sys/testing"]
 
 [dependencies]
 crt-sys = { path = "../crt-sys" }
+botocore-runtime = { path = "../botocore-runtime" }
+# The expat-compatible XML reader error bodies and listing pages read with.
+expat-xml = { path = "../expat-xml" }
 cli-core = { path = "../cli-core" }
 http-wire = { path = "../http-wire" }
 numa = { path = "../numa" }
-sigv4 = { path = "../sigv4" }
+pytext = { path = "../pytext" }
 libc.workspace = true
 arbitrary = { workspace = true, optional = true }
 

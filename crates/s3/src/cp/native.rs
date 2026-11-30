@@ -1,4 +1,5 @@
 use super::recursive;
+use crate::command::CommandContext;
 use crate::cp_args::{Args, CopyPlan, Operation};
 use crate::download::platform::{NativePlatform, Platform};
 use crate::object_settings::ChecksumAlgorithm;
@@ -6,7 +7,6 @@ use crate::scheduler::EntryLocal;
 use crate::transfer::Direction;
 use crate::{command, config, cp_args, transfer, uri};
 use cli_core::cli_error::{Category, CommandFailure};
-use cli_core::command::CommandContext;
 use cli_core::{EnvMap, interrupt};
 use crt::runtime::RuntimeOptions;
 use std::ffi::{OsStr, OsString};

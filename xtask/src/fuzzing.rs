@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TARGETS: [&str; 19] = [
+const TARGETS: [&str; 20] = [
     "pool_reservations",
     "pool_ownership",
     "pool_operations",
@@ -26,6 +26,7 @@ const TARGETS: [&str; 19] = [
     "scheduler_phases",
     "path_containment",
     "error_body",
+    "expat_xml",
     "client_xml",
     "protocol_responses",
     "paginator_token",

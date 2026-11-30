@@ -13,7 +13,7 @@
 //! read here.
 use super::METHOD;
 use crate::LoadError;
-use crate::expiry::{self, days_from_civil, days_in_month};
+use crate::expiry::{self, epoch_days};
 use std::ops::Range;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -88,16 +88,12 @@ fn strptime(text: &str) -> Option<SystemTime> {
     };
     let (year, month, day) = (number(0..4), number(5..7), number(8..10));
     let (hour, minute, second) = (number(11..13), number(14..16), number(17..19));
-    let valid = year > 0
-        && (1..=12).contains(&month)
-        && (1..=days_in_month(year, month)).contains(&day)
-        && hour < 24
-        && minute < 60
-        && second < 60;
+    let days = epoch_days(year, month, day)?;
+    let valid = year > 0 && hour < 24 && minute < 60 && second < 60;
     if !valid {
         return None;
     }
-    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
     let whole = Duration::from_secs(seconds.unsigned_abs());
     if seconds < 0 {
         UNIX_EPOCH.checked_sub(whole)

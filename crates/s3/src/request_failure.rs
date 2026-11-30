@@ -6,12 +6,12 @@
 //! anything else. The ls command hands the classification to the
 //! error-handler chain; the cp result lines print the sentence after the
 //! transfer location.
-use cli_core::botocore_error;
+use botocore_runtime::exceptions;
 use crt::s3::TransferResult;
 use std::fmt;
 
 /// The message of the NoCredentialsError.
-pub const NO_CREDENTIALS_MESSAGE: &str = cli_core::botocore_error::NO_CREDENTIALS;
+pub const NO_CREDENTIALS_MESSAGE: &str = exceptions::NO_CREDENTIALS;
 pub use crt::s3::NO_CREDENTIALS_ERROR_CODE;
 /// `str(PaginationError)` for a listing page that named the continuation
 /// token it was requested with. Both listing operations call their input
@@ -225,7 +225,7 @@ pub fn sentence_bytes(reason: Reason<'_>) -> Vec<u8> {
             message,
             operation,
             retries_exhausted,
-        } => out.extend_from_slice(&botocore_error::client_error(
+        } => out.extend_from_slice(&exceptions::client_error(
             code,
             operation_name(operation),
             retries_exhausted,
@@ -240,7 +240,7 @@ pub fn sentence_bytes(reason: Reason<'_>) -> Vec<u8> {
                 Some(key) => format!("Key \"{key}\" does not exist"),
                 None => http_reason_phrase(status).to_owned(),
             };
-            out.extend_from_slice(&botocore_error::client_error(
+            out.extend_from_slice(&exceptions::client_error(
                 status.to_string().as_bytes(),
                 operation_name(operation),
                 retries_exhausted,
@@ -249,10 +249,10 @@ pub fn sentence_bytes(reason: Reason<'_>) -> Vec<u8> {
         }
         Kind::NoCredentials => out.extend_from_slice(NO_CREDENTIALS_MESSAGE.as_bytes()),
         Kind::EndpointConnection => out.extend_from_slice(
-            botocore_error::endpoint_connection(&reason.request_url().to_string()).as_bytes(),
+            exceptions::endpoint_connection(&reason.request_url().to_string()).as_bytes(),
         ),
         Kind::ProxyConnection(proxy) => {
-            out.extend_from_slice(&botocore_error::proxy_connection(proxy));
+            out.extend_from_slice(&exceptions::proxy_connection(proxy));
         }
         Kind::ChecksumMismatch { name, message } => {
             out.extend_from_slice(name);
@@ -300,78 +300,11 @@ pub fn operation_name(operation: &[u8]) -> &[u8] {
         operation
     }
 }
-/// `http.client.responses`, which botocore's parser reads for a bodiless
-/// error response; empty for a status it does not list.
+/// `http.client.responses` (`pytext::http`), which botocore's parser reads
+/// for a bodiless error response, for the CRT's status; empty for a status
+/// it does not list.
 pub fn http_reason_phrase(status: i32) -> &'static str {
-    HTTP_REASON_PHRASES
-        .iter()
-        .find(|(code, _)| *code == status)
-        .map_or("", |(_, text)| text)
+    u16::try_from(status).map_or("", pytext::http::reason_phrase)
 }
-/// CPython's `http.HTTPStatus` table, in its order.
-const HTTP_REASON_PHRASES: &[(i32, &str)] = &[
-    (100, "Continue"),
-    (101, "Switching Protocols"),
-    (102, "Processing"),
-    (103, "Early Hints"),
-    (200, "OK"),
-    (201, "Created"),
-    (202, "Accepted"),
-    (203, "Non-Authoritative Information"),
-    (204, "No Content"),
-    (205, "Reset Content"),
-    (206, "Partial Content"),
-    (207, "Multi-Status"),
-    (208, "Already Reported"),
-    (226, "IM Used"),
-    (300, "Multiple Choices"),
-    (301, "Moved Permanently"),
-    (302, "Found"),
-    (303, "See Other"),
-    (304, "Not Modified"),
-    (305, "Use Proxy"),
-    (307, "Temporary Redirect"),
-    (308, "Permanent Redirect"),
-    (400, "Bad Request"),
-    (401, "Unauthorized"),
-    (402, "Payment Required"),
-    (403, "Forbidden"),
-    (404, "Not Found"),
-    (405, "Method Not Allowed"),
-    (406, "Not Acceptable"),
-    (407, "Proxy Authentication Required"),
-    (408, "Request Timeout"),
-    (409, "Conflict"),
-    (410, "Gone"),
-    (411, "Length Required"),
-    (412, "Precondition Failed"),
-    (413, "Content Too Large"),
-    (414, "URI Too Long"),
-    (415, "Unsupported Media Type"),
-    (416, "Range Not Satisfiable"),
-    (417, "Expectation Failed"),
-    (418, "I'm a Teapot"),
-    (421, "Misdirected Request"),
-    (422, "Unprocessable Content"),
-    (423, "Locked"),
-    (424, "Failed Dependency"),
-    (425, "Too Early"),
-    (426, "Upgrade Required"),
-    (428, "Precondition Required"),
-    (429, "Too Many Requests"),
-    (431, "Request Header Fields Too Large"),
-    (451, "Unavailable For Legal Reasons"),
-    (500, "Internal Server Error"),
-    (501, "Not Implemented"),
-    (502, "Bad Gateway"),
-    (503, "Service Unavailable"),
-    (504, "Gateway Timeout"),
-    (505, "HTTP Version Not Supported"),
-    (506, "Variant Also Negotiates"),
-    (507, "Insufficient Storage"),
-    (508, "Loop Detected"),
-    (510, "Not Extended"),
-    (511, "Network Authentication Required"),
-];
 #[cfg(test)]
 mod tests;

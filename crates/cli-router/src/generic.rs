@@ -1,12 +1,15 @@
-//! The route of a command the registry resolves: an operation of a model
-//! source. It meets the stages the pinned `s3`
-//! commands meet, in their order: globals, completion, the session's start,
-//! binding, settings admission, the output format, and the endpoint checks.
+//! The route of every command the registry resolves: an operation of a
+//! model source or an entry's command, judged by what its
+//! [`::command::Spec`] declares and nothing else of what it is, through
+//! one list of stages: globals, completion, binding, settings admission,
+//! the output format, the endpoint checks, the client's settings
+//! ([`::command::Invocation::client`]), the session's start, and what the
+//! command takes once it started ([`::command::Invocation::session_started`]).
 //! The prologue (session fallback, alias rule) ran in the caller.
 use super::*;
-use ::command::{Operation, Resolution};
+use ::command::Resolution;
 
-/// [`route_parsed`] for a lineage the pinned enum path does not bind.
+/// [`route_parsed`], past the alias rule.
 pub(super) fn route<E: EnvMap>(
     result: &mut ParseResult<'_>,
     unpack: &unpack::Environment<'_>,
@@ -18,18 +21,17 @@ pub(super) fn route<E: EnvMap>(
         .map(|node| node.name.to_string())
         .collect();
     let names: Vec<&str> = owned.iter().map(String::as_str).collect();
-    let Resolution::Operation(operation) = config.registry.resolve(&names) else {
+    let Resolution::Command(command) = config.registry.resolve(&names) else {
         return Verdict::Python(PythonReason::UnsupportedSubcommand);
     };
-    let target = globals::Target::Operation;
-    if let Some(reason) = globals::route_parsed_unsupported_global(result, target) {
+    if let Some(reason) = globals::route_parsed_unsupported_global(result, &command.spec) {
         return Verdict::Python(reason);
     }
-    // Which of a model operation's options bind natively is the source's
-    // to say: a supplied option it defers is named as an option, any other
+    // Which of a command's options bind natively is its binder's to say:
+    // a supplied option it defers is named as an option, any other
     // deferred value as a value.
     if awscli_argparse::complete(result, unpack) {
-        return Verdict::Python(deferred_reason(result));
+        return Verdict::Python(deferred_reason(result, &command));
     }
     if let Outcome::Failure(failure) = &result.outcome {
         if let Some(reason) = globals::query_precedes_failure(result) {
@@ -42,33 +44,30 @@ pub(super) fn route<E: EnvMap>(
             return Verdict::Python(PythonReason::UnsupportedSubcommand);
         }
         if result.stage == awscli_argparse::chain::Stage::Unpack
-            && operation.precedes_unpack_failure(result)
+            && command.precedes_unpack_failure(result)
         {
             return Verdict::Python(PythonReason::PagingHandler);
         }
         return session_start(result, config).unwrap_or(Verdict::Failure(failure.clone()));
     }
-    let verdict = admit(result, config, operation, unpack.directory);
-    if matches!(verdict, Verdict::Run(_))
-        && let Some(started) = session_start(result, config)
-    {
-        return started;
+    let mut verdict = admit(result, config, command, unpack.directory);
+    if let Verdict::Run(run) = &mut verdict {
+        if let Some(started) = session_start(result, config) {
+            return started;
+        }
+        if let Err(reason) = run.invocation.session_started() {
+            return Verdict::Python(reason);
+        }
     }
     verdict
 }
 
-/// Why the unpack loop stopped: at an option whose every value only Python
-/// binds ([`awscli_argparse::CliType::Deferred`]), or at a value native
-/// cannot read.
-fn deferred_reason(result: &ParseResult<'_>) -> PythonReason {
-    let deferred = result.stopped_dest.as_deref().is_some_and(|dest| {
-        result.lineage.last().is_some_and(|command| {
-            command.arguments.iter().any(|argument| {
-                argument.cli_type == Some(awscli_argparse::CliType::Deferred)
-                    && argument.matches_dest(dest)
-            })
-        })
-    });
+/// Why the unpack loop stopped: at an option the command's binder leaves to
+/// Python whatever its value ([`::command::Binder::defers_option`]), or at
+/// a value native cannot read.
+fn deferred_reason(result: &ParseResult<'_>, command: &::command::Command<'_>) -> PythonReason {
+    let deferred =
+        (result.stopped_dest.as_deref()).is_some_and(|dest| command.defers_option(result, dest));
     if deferred {
         PythonReason::UnsupportedOption
     } else {
@@ -80,22 +79,20 @@ fn deferred_reason(result: &ParseResult<'_>) -> PythonReason {
 fn admit<E: EnvMap>(
     result: &ParseResult<'_>,
     config: &Configuration<'_, E>,
-    operation: Operation<'_>,
+    command: ::command::Command<'_>,
     directory: &std::path::Path,
 ) -> Verdict {
-    let ::command::Bound { invocation, needs } = match operation.bind(result) {
+    let ::command::Bound {
+        mut invocation,
+        needs,
+    } = match command.bind(result) {
         Ok(bound) => bound,
         Err(::command::Admission::Python(reason)) => return Verdict::Python(reason),
     };
-    let streams = operation.streams();
-    // The `s3` block's settings are honored only on the s3 commands' path;
-    // the rows of `Scope::Service` assume a client that reads none.
-    if needs.reads_s3_settings {
-        return Verdict::Python(PythonReason::EndpointSetting);
-    }
+    let streams = command.streams();
     let ns = &result.globals.namespace;
     let globals = bind_globals(ns);
-    let output = match settings(config, &globals, ns) {
+    let output = match settings(config, &globals, ns, &command.spec) {
         Ok(output) => output,
         Err(reason) => return Verdict::Python(reason),
     };
@@ -103,15 +100,15 @@ fn admit<E: EnvMap>(
     if let Some(reason) = endpoint_refusal(config, &globals, ns, service) {
         return Verdict::Python(reason);
     }
-    let command = lineage_names(result).join(".");
-    let resolved = client_config::resolve_settings(&client_config::SettingsInputs {
+    let lineage = lineage_names(result).join(".");
+    let resolved = invocation.client(&::command::ClientStage {
         env: config.env,
         files: config.shared_files,
         globals: &globals,
         directory,
         embedded_trust: config.embedded_trust,
         service,
-        command: &command,
+        command: &lineage,
     });
     match resolved {
         Ok(settings) => Verdict::Run(Box::new(Run {
@@ -126,25 +123,29 @@ fn admit<E: EnvMap>(
     }
 }
 
-/// The settings stage: the decision table's rows for a model operation's
-/// client (`Scope::Service`), then how its response prints, resolved once
+/// The settings stage: the decision table's rows for the command's
+/// scope, then, for a formatted response, how it prints, resolved once
 /// ([`::command::OutputSettings`]). The client's own settings resolve after
-/// the endpoint checks, in the s3 commands' order.
+/// the endpoint checks ([`::command::Invocation::client`]).
 fn settings<E: EnvMap>(
     config: &Configuration<'_, E>,
     globals: &Globals,
     ns: &Namespace,
-) -> Result<::command::OutputSettings, PythonReason> {
+    spec: &::command::Spec,
+) -> Result<Option<::command::OutputSettings>, PythonReason> {
     let refused = effective_config::admit(&effective_config::Inputs {
         env: config.env,
         shared_files: config.shared_files,
         cli_profile: globals.profile.as_deref(),
         cli_error_format: ns.string("cli_error_format"),
-        scope: effective_config::Scope::Service,
+        scope: spec.scope,
         boto_config_credentials: config.boto_config_credentials,
     });
     if let Some(reason) = refused {
         return Err(reason);
+    }
+    if spec.output == ::command::Output::Raw {
+        return Ok(None);
     }
     let output = ns
         .value("output")
@@ -162,4 +163,5 @@ fn settings<E: EnvMap>(
         },
         local_offset,
     )
+    .map(Some)
 }

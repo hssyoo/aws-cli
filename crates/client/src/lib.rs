@@ -25,6 +25,9 @@ pub mod auth;
 pub mod call;
 pub mod checksum;
 pub mod codec;
+pub mod config;
+#[doc(inline)]
+pub use config::ClientConfig;
 pub mod config_bag;
 pub mod credentials;
 pub mod endpoint;
@@ -43,7 +46,9 @@ pub mod runtime_components;
 pub mod runtime_plugin;
 pub mod transport;
 pub mod useragent;
-pub mod xml;
+pub mod waiter;
+/// The expat-compatible XML reader, at its old path.
+pub use expat_xml as xml;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

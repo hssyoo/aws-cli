@@ -85,6 +85,21 @@ impl<V: Clone> Expression<V> {
     pub fn check(&self, subset: &Subset) -> Result<(), Outside> {
         subset::check(&self.root, subset)
     }
+
+    /// The members of the searched value the expression reads, when it
+    /// reads that value only through them: searching a dict then sees
+    /// nothing of the dict's other keys. `None` for an expression that may
+    /// see the dict itself (`@`, `*`, a function of it), so another key
+    /// could change its result.
+    pub fn root_fields(&self) -> Option<Vec<&[u8]>> {
+        let mut fields = Vec::new();
+        subset::root_fields(&self.root, &mut fields).then_some(fields)
+    }
+}
+
+/// Python's `x == y`, as JMESPath's runtime reads both values.
+pub fn py_eq<R: Runtime>(runtime: &R, x: &R::Value, y: &R::Value) -> bool {
+    eval::Interpreter { runtime }.py_eq(x, y)
 }
 
 /// `jmespath.search(expression, value)`.

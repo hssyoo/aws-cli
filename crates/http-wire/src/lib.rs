@@ -74,7 +74,18 @@ impl TransportError {
     /// raises is a `ConnectionError` or an `HTTPClientError`, which it
     /// retries; an interrupt is not.
     pub fn is_retryable(&self) -> bool {
-        !matches!(self, Self::Interrupted)
+        match self {
+            Self::Connect
+            | Self::ConnectTimeout
+            | Self::ReadTimeout
+            | Self::ConnectionClosed
+            | Self::Tls { .. }
+            | Self::Proxy { .. }
+            | Self::Client { .. }
+            | Self::InvalidUrl
+            | Self::NoRoute => true,
+            Self::Interrupted => false,
+        }
     }
 }
 

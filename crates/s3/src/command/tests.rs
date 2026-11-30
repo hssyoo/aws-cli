@@ -1,5 +1,7 @@
 use super::*;
-use cli_core::client_config::{ClientConfig, Command, Resolved, Source};
+use crate::client_config::{ClientConfig, Command};
+use cli_core::SnapshotEnv;
+use cli_core::client_config::{Resolved, Source};
 
 #[test]
 #[cfg_attr(
@@ -8,11 +10,11 @@ use cli_core::client_config::{ClientConfig, Command, Resolved, Source};
 )]
 fn listing_memory_is_explicit_while_transfers_delegate_the_environment() {
     let listing = ClientConfig::new(Command::Ls);
-    let options = client_options(&listing, false);
+    let options = client_options(&listing, false, None);
     assert_eq!(options.throughput_target_gbps, 10.0);
     assert_eq!(options.memory_limit_in_bytes, 2 << 30);
     assert_eq!(
-        client_options(&ClientConfig::new(Command::Cp), true).memory_limit_in_bytes,
+        client_options(&ClientConfig::new(Command::Cp), true, None).memory_limit_in_bytes,
         0
     );
 }
@@ -42,7 +44,7 @@ fn client_record_preserves_transfer_socket_credentials_and_checksum_options() {
         direct_io: Some(Resolved::new(true, Source::S3("direct_io"))),
         ..ClientConfig::new(Command::Cp)
     };
-    let options = client_options(&client, true);
+    let options = client_options(&client, true, None);
     assert_client_identity_and_socket_options(&options);
     assert_client_transfer_options(&options);
 }
@@ -65,7 +67,7 @@ fn client_record_preserves_non_unicode_trust_path_bytes() {
         ..ClientConfig::new(Command::Ls)
     };
     assert_eq!(
-        client_options(&client, false).trust,
+        client_options(&client, false, None).trust,
         crt::runtime::Trust::File {
             path: path.into(),
             setting: "AWS_CA_BUNDLE"
@@ -99,6 +101,7 @@ fn proxy_inputs_reach_options_for_the_selected_endpoint_scheme()
             ..Default::default()
         };
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -147,6 +150,7 @@ fn listing_endpoint_rule_errors_reach_the_general_handler_without_a_request()
             ..Default::default()
         };
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -174,6 +178,7 @@ fn refused_copy(
         ..Default::default()
     };
     let context = CommandContext {
+        services: crate::credentials::test_services,
         env,
         shared_files: &files,
         globals: &globals,
@@ -275,6 +280,7 @@ fn bypass_resolution_distinguishes_configured_regions_from_the_sdk_default()
                 env.insert("NO_PROXY".to_owned(), "s3.amazonaws.com".to_owned());
             }
             let context = CommandContext {
+                services: crate::credentials::test_services,
                 env: &env,
                 shared_files: &files,
                 globals: &globals,
@@ -393,6 +399,7 @@ fn client_proxy_bypass_uses_the_configured_client_host_for_each_scheme()
             ..Default::default()
         };
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -422,6 +429,7 @@ fn proxy_no_verify_peer_variable_changes_no_runtime_option()
     let options = |pairs: &[(&str, &str)]| {
         let env = cli_core::SnapshotEnv::from_pairs(pairs.iter().copied());
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -458,7 +466,7 @@ fn refused_endpoints_name_no_bypassed_client() -> Result<(), Box<dyn std::error:
 
 #[test]
 fn user_agent_reports_the_compiling_rustc_release() {
-    let version = cli_core::client_config::user_agent::Versions::NATIVE.rust;
+    let version = cli_core::client_config::user_agent::NATIVE_VERSIONS.rust;
     let release = version
         .split_once('-')
         .map_or(version, |(release, _)| release);
@@ -478,7 +486,7 @@ fn user_agent_reports_the_compiling_rustc_release() {
     ignore = "opens a file without blocking, which Miri does not support"
 )]
 fn a_moves_source_delete_names_no_crt_transfer_feature() {
-    use cli_core::client_config::Persona;
+    use crate::client_config::Persona;
     let split = |agent: &str| {
         let (features, rest): (Vec<_>, Vec<_>) =
             agent.split(' ').partition(|part| part.starts_with("m/"));
@@ -494,7 +502,7 @@ fn a_moves_source_delete_names_no_crt_transfer_feature() {
             persona: Some(Resolved::new(persona, Source::Default)),
             ..ClientConfig::new(Command::Mv)
         };
-        let (record, record_rest) = split(&client_options(&client, false).user_agent);
+        let (record, record_rest) = split(&client_options(&client, false, None).user_agent);
         let (delete, delete_rest) = split(&source_delete_user_agent(&client));
         assert!(record.iter().any(|code| code == crt), "{record:?}");
         let expected: Vec<String> = record.into_iter().filter(|code| code != crt).collect();
@@ -533,6 +541,7 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
     ]);
     let prepare = |env, client| {
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env,
             shared_files: &files,
             globals: &globals,
@@ -555,7 +564,18 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
         prepared.options.credentials,
         crt::credentials::Source::default()
     );
+    // The listing's User-Agent names the provider the walk found, and an
+    // unsigned client's none.
+    let features = |agent: &str| -> Vec<String> {
+        let codes = agent.split(' ').find_map(|part| part.strip_prefix("m/"));
+        codes.map_or_else(Vec::new, |codes| {
+            codes.split(',').map(str::to_owned).collect()
+        })
+    };
+    assert!(!features(&prepared.options.user_agent).contains(&"g".to_owned()));
     let prepared = prepare(&keys, &signed)?;
+    let walked = features(&prepared.options.user_agent);
+    assert!(walked.contains(&"g".to_owned()), "{walked:?}");
     let crt::credentials::Source::Delegate(delegate) = prepared.options.credentials else {
         return Err("a signing client signs through its chain".into());
     };
@@ -567,5 +587,197 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
         answers.recv_timeout(std::time::Duration::from_secs(10))?,
         Some("AKIDENV".into())
     );
+    Ok(())
+}
+#[test]
+fn credential_diagnostics_follow_selection_without_secrets() {
+    let files = awscli_config::ParsedFiles::parse(awscli_config::Inputs {
+        config: Some(awscli_config::Contents {
+            source: "config",
+            bytes: concat!(
+                "[profile work]\naws_access_key_id = secret\n",
+                "[profile process]\ncredential_process = cmd"
+            )
+            .as_bytes(),
+        }),
+        ..Default::default()
+    });
+    let env = SnapshotEnv::from_pairs([
+        ("AWS_ACCESS_KEY_ID", "key"),
+        ("AWS_SECRET_ACCESS_KEY", "secret"),
+    ]);
+    for (profile, source) in [
+        (None, "environment"),
+        (Some("work"), "shared profile"),
+        (Some("process"), "credential_process"),
+        (Some("missing"), "default provider chain"),
+    ] {
+        let globals = Globals {
+            profile: profile.map(str::to_owned),
+            ..Default::default()
+        };
+        let ctx = CommandContext {
+            services: crate::credentials::test_services,
+            env: &env,
+            shared_files: &files,
+            globals: &globals,
+            directory: Path::new("."),
+            payload: &[],
+            client: &ClientConfig::default(),
+        };
+        assert_eq!(credential_source(&ctx), source);
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
+fn payload_cli_bundle_is_raw_complete_and_borrowed() -> Result<(), Box<dyn std::error::Error>> {
+    let prefix = std::env::var_os("AWS_NATIVE_FALLBACK_PREFIX")
+        .ok_or("AWS_NATIVE_FALLBACK_PREFIX must name the declared payload")?;
+    let payload = std::fs::read(std::path::PathBuf::from(prefix).join("awscli-v2.blob"))?;
+    let view = pyload::View::new(&payload)?;
+    let packs_cli = view.find(b"awscli/data/cli.json")?.is_some();
+    let Some(pem) = cli_core::client_config::embedded_ca_bundle(&payload) else {
+        assert!(!packs_cli);
+        return Ok(());
+    };
+    assert!(packs_cli);
+    let marker = b"-----BEGIN CERTIFICATE-----";
+    assert!(
+        pem.windows(marker.len())
+            .filter(|part| *part == marker)
+            .count()
+            > 100
+    );
+    assert!(pem.ends_with(b"\n"));
+    assert!(pem.trim_ascii_end().ends_with(b"-----END CERTIFICATE-----"));
+    assert_eq!(
+        Some(pem.as_ptr()),
+        cli_core::client_config::embedded_ca_bundle(&payload).map(<[u8]>::as_ptr)
+    );
+    let runtime = crt::Runtime::new(crt::RuntimeOptions {
+        endpoint_url: "https://localhost".into(),
+        no_sign_request: true,
+        event_loop_count: 1,
+        trust: crt::runtime::Trust::Pem(pem.to_vec()),
+        ..Default::default()
+    })?;
+    drop(runtime);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "opens a file without blocking, which Miri does not support"
+)]
+fn only_an_embedded_trust_takes_the_payload_bundle() {
+    use crate::client_config::{ClientConfig, Command};
+    use cli_core::client_config::{CACERT_ENTRY_NAME, Resolved, Source, Trust, embedded_ca_bundle};
+    use pyload::format::{flags, testing};
+    let pem = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    let bundle = testing::entry(CACERT_ENTRY_NAME.as_bytes(), pem, flags::RESOURCE);
+    let with = testing::blob(&[bundle], false, 2);
+    let without = testing::blob(&[testing::entry(b"a", b"{}", flags::RESOURCE)], false, 2);
+    assert!(embedded_ca_bundle(&with).is_some());
+    assert!(embedded_ca_bundle(&without).is_none());
+    let file = crt::runtime::Trust::File {
+        path: "ca.pem".into(),
+        setting: "AWS_CA_BUNDLE",
+    };
+    let env = std::collections::BTreeMap::<String, String>::new();
+    let files = awscli_config::ParsedFiles::parse(Default::default());
+    let globals = cli_core::command::Globals::default();
+    for (trust, source, payload, expected) in [
+        (
+            Trust::Platform,
+            Source::Default,
+            &with,
+            crt::runtime::Trust::Platform,
+        ),
+        (
+            Trust::Embedded,
+            Source::Default,
+            &with,
+            crt::runtime::Trust::Pem(pem.to_vec()),
+        ),
+        (
+            Trust::Embedded,
+            Source::Default,
+            &without,
+            crt::runtime::Trust::Platform,
+        ),
+        (
+            Trust::File("ca.pem".into()),
+            Source::Env("AWS_CA_BUNDLE"),
+            &with,
+            file,
+        ),
+    ] {
+        let client = ClientConfig {
+            settings: cli_core::client_config::ClientSettings {
+                trust: Resolved::new(trust, source),
+                ..ClientConfig::new(Command::Ls).settings
+            },
+            ..ClientConfig::new(Command::Ls)
+        };
+        let context = crate::command::CommandContext {
+            services: crate::credentials::test_services,
+            env: &env,
+            shared_files: &files,
+            globals: &globals,
+            client: &client,
+            directory: std::path::Path::new("/"),
+            payload,
+        };
+        let mut options = client_options(&client, false, None);
+        embedded_ca(&context, &mut options);
+        assert_eq!(options.trust, expected, "{:?}", client.settings.trust);
+    }
+}
+
+thread_local! {
+    /// The `--debug` of each walk [`recording`] built the services of.
+    static WALKS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn recording(
+    _: crt::runtime::Trust,
+    _: &std::collections::BTreeMap<String, String>,
+    debug: bool,
+) -> ::credentials::Services {
+    WALKS.with(|walks| walks.borrow_mut().push(debug));
+    ::credentials::Services::offline()
+}
+
+/// A command that signs walks its chain with the services the context's
+/// factory builds, the binary's, given the command's `--debug`; an
+/// unsigned command builds none.
+#[test]
+fn the_chain_walks_with_the_services_the_context_injects() -> Result<(), CommandFailure> {
+    let env = std::collections::BTreeMap::from([
+        ("AWS_ACCESS_KEY_ID".to_owned(), "AKID".to_owned()),
+        ("AWS_SECRET_ACCESS_KEY".to_owned(), "SECRET".to_owned()),
+    ]);
+    let files = awscli_config::ParsedFiles::parse(Default::default());
+    let globals = cli_core::command::Globals {
+        debug: true,
+        ..Default::default()
+    };
+    let mut client = ClientConfig::new(Command::Ls);
+    for signing in [true, false] {
+        client.settings.signing.value = signing;
+        let context = CommandContext {
+            services: recording,
+            env: &env,
+            shared_files: &files,
+            globals: &globals,
+            client: &client,
+            directory: std::path::Path::new("/"),
+            payload: &[],
+        };
+        signing_credentials(&context)?;
+    }
+    assert_eq!(WALKS.with(|walks| walks.take()), [true]);
     Ok(())
 }

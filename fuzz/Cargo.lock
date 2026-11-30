@@ -20,6 +20,13 @@ name = "awscli-config"
 version = "0.1.0"
 
 [[package]]
+name = "botocore-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "build-support"
 version = "0.1.0"
 dependencies = [
@@ -50,17 +57,21 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "libc",
+ "pyload",
+ "pytext",
 ]
 
 [[package]]
 name = "client"
 version = "0.1.0"
 dependencies = [
- "cli-core",
+ "botocore-runtime",
  "credentials",
  "crt",
  "endpoint-rules",
+ "expat-xml",
  "http-wire",
  "jmespath",
  "model",
@@ -71,13 +82,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "command"
+version = "0.1.0"
+dependencies = [
+ "awscli-argparse",
+ "awscli-config",
+ "cli-core",
+ "format",
+ "model",
+ "pyload",
+ "serde_json",
+]
+
+[[package]]
 name = "credentials"
 version = "0.1.0"
 dependencies = [
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "http-wire",
+ "pytext",
  "serde_json",
+ "timestamp",
 ]
 
 [[package]]
@@ -85,12 +112,14 @@ name = "crt"
 version = "0.1.0"
 dependencies = [
  "arbitrary",
+ "botocore-runtime",
  "cli-core",
  "crt-sys",
+ "expat-xml",
  "http-wire",
  "libc",
  "numa",
- "sigv4",
+ "pytext",
 ]
 
 [[package]]
@@ -114,6 +143,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 
 [[package]]
+name = "expat-xml"
+version = "0.1.0"
+
+[[package]]
 name = "fearless_simd"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -124,6 +157,16 @@ name = "find-msvc-tools"
 version = "0.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
+
+[[package]]
+name = "format"
+version = "0.1.0"
+dependencies = [
+ "cli-core",
+ "model",
+ "pytext",
+ "timestamp",
+]
 
 [[package]]
 name = "getrandom"
@@ -237,6 +280,9 @@ dependencies = [
 [[package]]
 name = "pytext"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "quote"
@@ -269,7 +315,9 @@ dependencies = [
  "arbitrary",
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
+ "command",
  "credentials",
  "crt",
  "endpoint-rules",
@@ -279,7 +327,7 @@ dependencies = [
  "pyload",
  "pytext",
  "serde_json",
- "sigv4",
+ "timestamp",
 ]
 
 [[package]]
@@ -339,6 +387,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "sigv4"
 version = "0.1.0"
 dependencies = [
+ "pytext",
  "sha256",
  "timestamp",
 ]
@@ -351,6 +400,7 @@ dependencies = [
  "client",
  "crt",
  "endpoint-rules",
+ "expat-xml",
  "libfuzzer-sys",
  "model",
  "s3",

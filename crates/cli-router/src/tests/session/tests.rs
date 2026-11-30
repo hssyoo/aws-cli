@@ -4,11 +4,11 @@ fn evaluate_on(
     args: &[&str],
     env: &BTreeMap<String, String>,
     files: &ParsedFiles,
-    platform: cli_core::client_config::Platform,
+    platform: s3::client_config::Platform,
 ) -> Verdict {
     let argv = args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let mut result = awscli_argparse::parse(&argv, &Options::default(), &tables::TABLES_DEFAULT);
-    route_with_platform(
+    route(
         &mut result,
         &unpack::Environment {
             directory: Path::new("."),
@@ -21,17 +21,16 @@ fn evaluate_on(
             shared_files: files,
             boto_config_credentials: false,
             embedded_trust: true,
-            registry: &PINNED_REGISTRY,
+            registry: &s3_registry_on(host_on(platform, || true)),
         },
-        platform,
     )
 }
 
 fn assert_native(verdict: &Verdict, cp: bool) {
-    let Verdict::Native(native) = verdict else {
+    let Some(native) = native_of(verdict) else {
         panic!("{verdict:?}")
     };
-    assert_eq!(matches!(native.command, Command::S3Cp(_)), cp);
+    assert_eq!(matches!(native.command, Args::Cp(_)), cp);
 }
 
 #[test]
@@ -77,13 +76,13 @@ fn a_streaming_transfer_runs_cp_natively_on_every_host() {
         "[profile buffered]\ns3 =\n  should_stream = false\n",
     ));
     let env = BTreeMap::new();
-    let tuned = cli_core::client_config::Platform {
+    let tuned = s3::client_config::Platform {
         optimized: true,
         recommended_gbps: Some(100.0),
     };
-    for platform in [cli_core::client_config::Platform::default(), tuned] {
+    for platform in [s3::client_config::Platform::default(), tuned] {
         let streaming = evaluate_on(&["s3", "cp", "a", "s3://b/k"], &env, &config, platform);
-        let Verdict::Native(native) = &streaming else {
+        let Some(native) = native_of(&streaming) else {
             panic!("{streaming:?}")
         };
         assert!(

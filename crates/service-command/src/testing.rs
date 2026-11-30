@@ -47,7 +47,7 @@ pub fn with_models<T>(check: impl FnOnce(ModelSource<'_>) -> T) -> Result<T> {
 /// router completes a model operation's parse.
 pub fn parsed<'s>(source: &'s crate::ServiceSource<'s>, argv: &[&str]) -> ParseResult<'s> {
     let registry: &'s Registry<'s> = Box::leak(Box::new(
-        Registry::new(&[], Some(source.models())).with_binder(source),
+        Registry::new(Some(source.models())).with_binder(source),
     ));
     let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
     let mut result = awscli_argparse::parse(&argv, &Options::default(), &registry.tables());
@@ -106,7 +106,7 @@ pub fn source<'a>(
     models: ModelSource<'a>,
     customizations: &'static [&'static Customization],
 ) -> crate::ServiceSource<'a> {
-    let versions = cli_core::client_config::user_agent::Versions {
+    let versions = botocore_runtime::user_agent::Versions {
         cli: "2.0.0",
         crt: "0.0.0",
         rust: "1.96.0",
@@ -138,8 +138,8 @@ pub fn environment(env: &[(&str, &str)]) -> cli_core::SnapshotEnv {
     ]))
 }
 
-/// The router's verdict for `argv` over the fake models and the client's
-/// real customizations, with `env` (and a region, and a refused loopback
+/// The router's verdict for `argv` over the fake models, their `wait`
+/// commands and the client's real customizations, with `env` (and a region, and a refused loopback
 /// endpoint) and `files`. Nothing is sent.
 pub fn route(
     argv: &[&str],
@@ -148,7 +148,11 @@ pub fn route(
 ) -> Result<cli_router::Verdict> {
     with_models(|models| {
         let service = source(models, &customizations::TABLE);
-        let registry = Registry::new(&[], Some(service.models())).with_binder(&service);
+        let wait = crate::WaitCommands::new(&service);
+        let entries: [&dyn command::Entry; 1] = [&wait];
+        let registry = Registry::new(Some(service.models()))
+            .with_binder(&service)
+            .with_entries(&entries);
         let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
         let mut parsed = awscli_argparse::parse(&argv, &Options::default(), &registry.tables());
         let env = environment(env);

@@ -235,3 +235,20 @@ fn a_blob_payload_streams_only_where_a_protocol_binds_it() -> Result<(), Box<dyn
     }
     Ok(())
 }
+
+/// Admission checks exactly the traits the model declares refused, each
+/// once: declaring a trait refused without a check here, or checking one
+/// declared implemented, fails.
+#[test]
+fn admission_checks_every_trait_declared_refused() {
+    use model::schema::{Support, TraitId};
+    let mut checked: Vec<TraitId> = REFUSED.iter().flat_map(|(ids, _)| *ids).copied().collect();
+    let count = checked.len();
+    checked.sort_unstable();
+    checked.dedup();
+    assert_eq!(checked.len(), count, "a trait is checked twice");
+    let declared: Vec<TraitId> = TraitId::all()
+        .filter(|id| matches!(id.support(), Support::Refused(_)))
+        .collect();
+    assert_eq!(checked, declared);
+}

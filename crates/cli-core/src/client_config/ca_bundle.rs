@@ -38,7 +38,7 @@ const OBJECT_IDENTIFIER_TEXT_BYTES_MAX: usize = 586;
 /// (`ASN1_MAX_CONSTRUCTED_NEST`), past the four levels of
 /// RSA-PSS parameters.
 const DER_DEPTH_MAX: usize = 30;
-pub(super) const LINE_BUFFER_BYTES: usize = 4096;
+pub const LINE_BUFFER_BYTES: usize = 4096;
 const LINE_COUNT_MAX: usize = 1 << 20;
 const _: () = {
     assert!(DER_BYTES_MAX < 1 << (8 * DER_LENGTH_BYTES_MAX));
@@ -526,8 +526,8 @@ impl<'a> Element<'a> {
     }
 }
 
-#[cfg(test)]
-pub(super) const TEST_CERTIFICATE_PEM: &str = "-----BEGIN CERTIFICATE-----
+#[cfg(any(test, feature = "testing"))]
+pub const TEST_CERTIFICATE_PEM: &str = "-----BEGIN CERTIFICATE-----
 MIIBrTCCAVOgAwIBAgIUGyS+45aMdcm5k6I4oD56yXXBcRgwCgYIKoZIzj0EAwIw
 KzEpMCcGA1UEAwwgYXdzLWNsaS1uYXRpdmUgdGVzdCB0cnVzdCBhbmNob3IwIBcN
 MjYwOTI2MjAwOTMxWhgPMjEyNjA5MDIyMDA5MzFaMCsxKTAnBgNVBAMMIGF3cy1j
@@ -540,8 +540,8 @@ PjSCNrEQ27gApNYCu08CIQDDkSjlRY+Fi8/FF0OnsZ3D+8eF3oMpGoRRsPeYrsGm
 GA==
 -----END CERTIFICATE-----
 ";
-#[cfg(test)]
-pub(super) const TEST_KEY_PEM: &str =
+#[cfg(any(test, feature = "testing"))]
+pub const TEST_KEY_PEM: &str =
     "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----\n";
 
 #[cfg(test)]

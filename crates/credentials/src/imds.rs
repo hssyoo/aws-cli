@@ -18,15 +18,12 @@ use std::time::SystemTime;
 
 mod expiration;
 mod fetch;
-mod repr;
 mod settings;
 
 #[doc(inline)]
 pub use fetch::Fetcher;
 pub(crate) use fetch::Request;
 pub(crate) use fetch::raised;
-#[doc(inline)]
-pub(crate) use repr::text as repr_text;
 #[doc(inline)]
 pub use settings::{InstanceMetadataSettings, Timeout};
 pub(crate) use settings::{PROFILE_KEYS, VARIABLES, masked};

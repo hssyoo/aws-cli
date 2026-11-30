@@ -9,7 +9,6 @@
 //! [`interrupted`]: botocore's `KeyboardInterrupt` handler writes only to
 //! stdout.
 #![forbid(unsafe_code)]
-use cli_core::botocore_error;
 use cli_core::cli_error::{Category, CommandFailure, Details};
 use client::error::{CallError, ServiceError};
 use model::shapes::Model;
@@ -61,13 +60,13 @@ pub fn call_failure(error: &CallError, model: &Model) -> CommandFailure {
             code: "NoRegion".into(),
             message: format!(
                 "{} You can also configure your region by running \"aws configure\".",
-                botocore_error::NO_REGION
+                CallError::NoRegion
             )
             .into_bytes(),
             ..CommandFailure::new(Category::Configuration)
         },
         CallError::NoCredentials => CommandFailure {
-            message: botocore_error::NO_CREDENTIALS.as_bytes().to_vec(),
+            message: CallError::NoCredentials.to_string().into_bytes(),
             ..CommandFailure::new(Category::NoCredentials)
         },
         CallError::Service(service) => client_error(service, model),

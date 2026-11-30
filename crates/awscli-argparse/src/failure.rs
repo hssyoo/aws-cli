@@ -310,10 +310,10 @@ impl FailureKind {
                  form http://<hostname>/ or https://<hostname>/",
                 stderr_text(url)
             ),
-            Self::InvalidInteger(value) => format!(
-                "invalid literal for int() with base 10: {}",
-                pyrepr::limited(value, INTEGER_REPR_CODEPOINTS_MAX)
-            ),
+            Self::InvalidInteger(value) => pytext::number::invalid_int_literal(&pyrepr::limited(
+                value,
+                INTEGER_REPR_CODEPOINTS_MAX,
+            )),
             Self::IntegerDigitLimit(digits) => pytext::number::digit_limit_message(*digits),
             Self::IntegerOutOfRange(value) => format!(
                 "integer outside the 64-bit range of the native command: {}",

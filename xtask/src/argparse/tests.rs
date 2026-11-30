@@ -147,3 +147,58 @@ fn model_tools_build_for_the_shipped_target_and_are_found_under_it() {
             .with_extension(std::env::consts::EXE_EXTENSION)
     );
 }
+
+#[test]
+fn the_default_derived_set_names_each_root_once_and_every_command_adder() {
+    let mut names: Vec<&str> = derived::DEFAULT_COMMANDS.concat();
+    let count = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), count);
+    // The corpus generator's list of the command adders' roots.
+    let generator = include_str!("../../../tests/diff/gen_corpus.py");
+    let listed = generator
+        .split_once("ADDERS: Final = [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map_or("", |(listed, _)| listed);
+    let adders: Vec<&str> = listed
+        .split(',')
+        .map(|name| name.trim().trim_matches('"'))
+        .filter(|name| !name.is_empty())
+        .collect();
+    assert_eq!(adders.len(), 24);
+    assert!(
+        adders
+            .iter()
+            .all(|adder| names.binary_search(adder).is_ok())
+    );
+}
+
+/// `--all` checks the roots a dump lists, and refuses a dump that lists
+/// none, is no JSON, or holds a root that is no string, rather than
+/// checking nothing.
+#[test]
+fn every_root_is_the_dump_s_roots_and_an_empty_list_fails() {
+    let found = derived::roots(br#"{"roots": ["sts", "zjson"], "services": {}}"#);
+    assert_eq!(found.ok(), Some(vec!["sts".to_owned(), "zjson".to_owned()]));
+    for broken in [
+        &br#"{"roots": [], "services": {}}"#[..],
+        br#"{"services": {}}"#,
+        br#"{"roots": ["sts", 1]}"#,
+        b"not json",
+    ] {
+        assert!(derived::roots(broken).is_err(), "{broken:?}");
+    }
+}
+
+/// `--all` stands alone: a list naming it among others is refused before
+/// anything is built.
+#[test]
+fn all_names_no_other_command() {
+    let mixed = ["sts".to_owned(), derived::ALL.to_owned()];
+    let refused = derived::check(Path::new("/nonexistent"), &mixed);
+    assert!(
+        matches!(&refused, Err(TaskError::Message(text)) if text.contains("names no other")),
+        "{refused:?}"
+    );
+}

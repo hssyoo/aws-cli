@@ -1,4 +1,5 @@
 use super::*;
+use pytext::urllib::quote_bytes;
 use timestamp::Timestamp;
 
 const SUITE_KEY: &str = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";

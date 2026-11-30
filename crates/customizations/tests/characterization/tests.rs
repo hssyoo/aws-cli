@@ -1,9 +1,10 @@
 //! One test per behaviour; each names what it pins and what would break it.
+use cli_core::client_config::ClientSettings;
 use client::testing::facade::hooks::{self, Seen, Table};
 use client::testing::facade::{
-    self, CallError, Client, ClientCase, ClientSettings, Credentials, EndpointCase, FixedRuntime,
-    Headers, Host, HttpResponse, InMemoryTransport, Keys, Model, PaginationCase, UserAgentCase,
-    Validated, Versions,
+    self, CallError, Client, ClientCase, Credentials, EndpointCase, FixedRuntime, Headers, Host,
+    HttpResponse, InMemoryTransport, Keys, Model, PaginationCase, UserAgentCase, Validated,
+    Versions,
 };
 use model::source::{Kind, LoadError, Source};
 use model::value::Value;

@@ -32,9 +32,12 @@ pub enum CliType {
     /// it is.
     UnboundedInteger,
     /// A model operation's argument whose value only Python unpacks or
-    /// binds (a list, map, structure, blob, timestamp, float or JSON value
-    /// member, or a customization's option): a supplied value stops the
-    /// unpack loop at its destination, before its parameter file is read.
+    /// binds (a blob that does not stream, a member of a type with no
+    /// native unpacking such as a byte, short or big number, or a
+    /// customization's option): a supplied value stops the unpack loop at
+    /// its destination, before its parameter file is read. Lists, maps,
+    /// structures, floats, timestamps and JSON value headers unpack
+    /// natively (`command::models::unpack`).
     Deferred,
 }
 /// Constant values representable in pinned and derived tables.

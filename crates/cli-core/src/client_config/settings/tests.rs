@@ -176,7 +176,7 @@ fn every_client_validates_the_s3_block_s_addressing_style() -> Result<(), Python
 
 #[test]
 fn client_wide_refusals_apply_to_a_model_operation_s_client() {
-    let long = "a".repeat(user_agent::SUPPLIED_BYTES_MAX + 1);
+    let long = "a".repeat(botocore_runtime::user_agent::SUPPLIED_BYTES_MAX + 1);
     for (config, entries, reason) in [
         (
             "",

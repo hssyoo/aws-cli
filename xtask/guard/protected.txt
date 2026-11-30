@@ -15,6 +15,37 @@ tests/models/**
 tests/diff/**
 aws-cli/tests/**
 crates/jmespath/testdata/**
+# The model's frozen readings: the projection digests and the per-operation
+# verdicts, and the harnesses that compare against them.
+crates/model-tools/tests/verdicts/**
+crates/model-tools/tests/projection/**
+crates/model-tools/tests/verdicts.rs
+crates/model-tools/tests/projection.rs
+# The fake-model matrix and its gaps, the protocol, endpoint and parity
+# suites with their recorded differences, the census, the frozen
+# characterization and facade tests, and the Python route's error oracle.
+crates/model/tests/fake_matrix.rs
+crates/model/tests/fake_matrix/**
+crates/customizations/tests/protocol_suite.rs
+crates/customizations/tests/protocol_suite/**
+crates/customizations/tests/facade_api.rs
+crates/customizations/tests/facade_api/**
+crates/customizations/tests/parity.rs
+crates/customizations/tests/parity/**
+crates/customizations/tests/census.rs
+crates/customizations/tests/census/**
+crates/customizations/tests/characterization.rs
+crates/customizations/tests/characterization/**
+crates/customizations/tests/endpoint_suite/differences.tsv
+crates/service-errors/tests/python_route.rs
+crates/service-errors/tests/python_route/**
+# The completeness nets' exception lists, which live in their tests:
+# NOT_APPLICABLE (the settings rows), NEVER_EMITTED (the handler events),
+# and the C2J keys read by structure (OPERATION_STRUCTURE,
+# METADATA_OVERLAY).
+crates/cli-router/src/effective_config/tests.rs
+crates/command/src/patterns/tests.rs
+crates/model/src/frontend/c2j/keys/tests.rs
 
 # Harness code and the configuration pytest reads (it searches upward
 # from each test, so a new file anywhere below tests/ can change a run).
@@ -47,6 +78,10 @@ mise.toml
 Cargo.lock
 **/Cargo.toml
 deps/pins.toml
+
+# The instructions agents read.
+**/AGENTS.md
+**/CLAUDE.md
 
 # Git attributes decide what a diff shows; CI runs the gates.
 **/.gitattributes

@@ -333,7 +333,7 @@ fn paging_params_set(paging: &Paging, raw: &Namespace) -> Option<CommandFailure>
     let used: Vec<String> = ["starting_token", "page_size", "max_items"]
         .into_iter()
         .filter(|param| !shadowed.iter().any(|name| name == param))
-        .filter(|param| raw.value(param).is_some_and(truthy))
+        .filter(|param| raw.value(param).is_some_and(Parsed::truthy))
         .map(|param| format!("--{}", param.replace('_', "-")))
         .collect();
     (!used.is_empty()).then(|| CommandFailure {
@@ -344,20 +344,6 @@ fn paging_params_set(paging: &Paging, raw: &Namespace) -> Option<CommandFailure>
         .into_bytes(),
         ..CommandFailure::new(Category::ParamValidation)
     })
-}
-
-/// Python's truth value of a parsed value.
-fn truthy(value: &Parsed) -> bool {
-    match value {
-        Parsed::Null => false,
-        Parsed::Bool(flag) => *flag,
-        Parsed::Number(digits) => digits != "0",
-        Parsed::String(text) => !text.is_empty(),
-        Parsed::OsString(text) => !text.is_empty(),
-        Parsed::Bytes(bytes) => !bytes.is_empty(),
-        Parsed::Array(items) => !items.is_empty(),
-        Parsed::Object(pairs) => !pairs.is_empty(),
-    }
 }
 
 /// `PageArgument.add_to_params`: the value under the option's key of the
@@ -527,10 +513,7 @@ fn names_paramfile(value: &Parsed) -> bool {
         Parsed::Array(items) if items.len() == 1 => items[0].as_os_str(),
         other => other.as_os_str(),
     };
-    text.is_some_and(|text| {
-        let bytes = text.as_encoded_bytes();
-        bytes.starts_with(b"file://") || bytes.starts_with(b"fileb://")
-    })
+    text.is_some_and(|text| awscli_argparse::unpack::names_paramfile(text.as_encoded_bytes()))
 }
 
 /// Whether the argument named `name` comes before the one whose dest is

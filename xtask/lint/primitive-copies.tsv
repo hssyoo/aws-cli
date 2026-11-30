@@ -1,0 +1,7 @@
+# Copies of a shared primitive outside its owner (xtask/src/lint/concepts.rs),
+# one per (concept, file, item), each with why the owner is not used yet.
+# The list only shrinks: a row whose copy is gone fails, and its length is
+# ratcheted (ratchets.txt).
+# concept	file	item	reason
+python-truthiness	crates/client/src/paginate/object.rs	truthy	bool() of the paginator's own JMESPath object, whose lists and dicts are its own; a value is Value::truthy
+python-truthiness	crates/endpoint-rules/src/ir.rs	truthy	the rules engine's own truthiness, which Smithy's rules language defines

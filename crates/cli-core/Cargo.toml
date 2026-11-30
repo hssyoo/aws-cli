@@ -9,9 +9,19 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The CA bundle fixtures, for the tests of crates built on these settings.
+testing = []
+
 [dependencies]
 awscli-config = { path = "../awscli-config" }
+botocore-runtime = { path = "../botocore-runtime" }
 awscli-argparse = { path = "../awscli-argparse" }
+pyload = { path = "../pyload" }
+pytext = { path = "../pytext" }
+
+[dev-dependencies]
+pyload = { path = "../pyload", features = ["testing"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

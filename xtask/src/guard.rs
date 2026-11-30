@@ -20,9 +20,13 @@
 //!   under a `tests` directory) deleted or renamed to a non-test path,
 //!   unless the commit that removes it names its path in its message or in
 //!   a `Retires:` trailer.
-//! - `test-module`: a removed `mod tests` or `mod testing` declaration,
-//!   unless it reappears in the file or a `Retires:` trailer of the commit
-//!   names the file or the module's file.
+//! - `test-module`: a removed `mod` declaration of a module that holds
+//!   tests, unless it reappears in the file, a `Retires:` trailer of the
+//!   commit names the file or the module's file, or the module moved: git
+//!   pairs its file and each test file below it with a new path at a
+//!   similarity of at least 90% (the text kept, so its tests are), and a
+//!   `mod` at head without `#[path]` loads it there, in a crate root or a
+//!   file the base had. A changed move still needs its trailers.
 //! - `assert`: an assert statement (an identifier containing `assert` and
 //!   its bracketed arguments, however many lines they span) in a test file
 //!   that survives at head, with a removed line in it and no identical
@@ -40,7 +44,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::TaskError;
+use crate::{TaskError, process};
 
 mod attrs;
 mod diff;
@@ -59,6 +63,8 @@ const PROTECTED_LIST: &str = "xtask/guard/protected.txt";
 pub struct Inputs {
     pub protected: Vec<String>,
     pub changes: Vec<Change>,
+    /// The renames git scores at least [`diff::MOVED`], `(old, new)`.
+    pub moves: Vec<(String, String)>,
     pub lines: Vec<FileLines>,
     /// The text at base and at head of each changed `.rs` or test file.
     pub base_sources: BTreeMap<String, String>,
@@ -157,7 +163,7 @@ impl Git<'_> {
     }
 
     fn read(&self, args: &[&str]) -> Result<String, TaskError> {
-        let output = self.command().args(args).output()?;
+        let output = process::output_unchecked(self.command().args(args))?;
         if output.status.success() {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
@@ -241,7 +247,9 @@ impl Git<'_> {
         let mut status = vec!["diff", "-z", "--name-status"];
         status.extend(DIFF_FLAGS);
         status.extend([base, head]);
-        let changes = diff::name_status(&self.read(&status)?);
+        let status = self.read(&status)?;
+        let changes = diff::name_status(&status);
+        let moves = diff::moves(&status);
         let mut unified = vec!["diff", "-U0"];
         unified.extend(DIFF_FLAGS);
         unified.extend([base, head]);
@@ -277,6 +285,7 @@ impl Git<'_> {
             head_files,
             commits: diff::commits(&self.read(&log)?),
             changes,
+            moves,
             lines,
         })
     }

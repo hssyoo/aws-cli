@@ -13,8 +13,8 @@ use crate::runtime_components::ClassifyRetry;
 use crate::runtime_plugin::Customization;
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use crate::transport::TransportError;
+use botocore_runtime::user_agent::{Feature, Host, Versions};
 use cli_core::client_config::ClientSettings;
-use cli_core::client_config::user_agent::{Feature, Host, Versions};
 use cli_core::client_config::{Resolved, Source};
 use model::schema::OperationSchema;
 use model::shapes::Model;
@@ -235,7 +235,7 @@ fn fixture_of(
                 signing,
                 ..EndpointInputs::default()
             }),
-            settings,
+            config: settings.into(),
             credentials,
             transport: transport.clone(),
             runtime: runtime.clone(),
@@ -1210,6 +1210,49 @@ fn the_answering_provider_s_features_join_the_user_agent() -> TestResult {
     Ok(())
 }
 
+/// Credentials from the provider whose `METHOD` is the field.
+#[derive(Debug)]
+struct FromProvider(&'static str);
+
+impl CredentialSource for FromProvider {
+    fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError> {
+        FromProcess.credentials()
+    }
+    fn method(&self) -> Option<&'static str> {
+        Some(self.0)
+    }
+}
+
+/// Each native provider's feature ids, as the credentials table declares
+/// them, join the `User-Agent` of a call signed with its credentials:
+/// `0` for instance metadata, `z` for the container.
+#[test]
+fn each_native_provider_s_table_features_join_the_user_agent() -> TestResult {
+    let natives = ::credentials::chain::PROVIDERS
+        .iter()
+        .filter(|info| info.native);
+    for info in natives {
+        let f = fixture(settings(), Arc::new(FromProvider(info.method)), &[])?;
+        f.transport.respond(ok("{}"));
+        f.client.call("Op", input("a"))?;
+        let sent = f.transport.sent();
+        let agent = sent[0].0.headers.get("User-Agent").unwrap_or_default();
+        let codes: Vec<_> = agent
+            .split(' ')
+            .find_map(|part| part.strip_prefix("m/"))
+            .unwrap_or("")
+            .split(',')
+            .collect();
+        assert!(!info.features.is_empty(), "{}", info.method);
+        for feature in info.features {
+            assert!(codes.contains(&feature.code()), "{}: {agent}", info.method);
+        }
+    }
+    let imds = ::credentials::chain::features("iam-role");
+    assert_eq!(imds.iter().map(|f| f.code()).collect::<Vec<_>>(), ["0"]);
+    Ok(())
+}
+
 /// Marks its operation long-polling.
 static LONG_POLL: Customization = Customization {
     id: "long-poll",
@@ -1279,5 +1322,37 @@ fn an_s3_signed_call_honours_the_configured_payload_signing() -> TestResult {
             "{authorization}"
         );
     }
+    Ok(())
+}
+
+/// The client is never built with a retry mode it does not implement: the
+/// one decision (`RetryMode::is_implemented`) that settings resolution
+/// also refuses on, so a caller that skips the CLI's routing still never
+/// gets standard retries in place of the mode it asked for.
+#[test]
+fn a_retry_mode_the_client_does_not_implement_refuses_the_client() -> TestResult {
+    use crate::admission::Unsupported;
+    use botocore_runtime::retry::RetryMode;
+    for mode in [RetryMode::Standard, RetryMode::Adaptive] {
+        let mut settings = settings();
+        settings.retry_mode = Some(Resolved::new(mode, Source::Env("AWS_RETRY_MODE")));
+        let built = fixture(settings, keys(), &[]);
+        let refused = built
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<CallError>());
+        if mode.is_implemented() {
+            assert!(built.is_ok(), "{mode:?}");
+        } else {
+            assert!(
+                matches!(
+                    refused,
+                    Some(CallError::Unsupported(Unsupported::RetryMode(m))) if *m == mode
+                ),
+                "{mode:?}: {refused:?}"
+            );
+        }
+    }
+    assert!(!RetryMode::Adaptive.is_implemented());
     Ok(())
 }

@@ -1,13 +1,39 @@
 //! Shared endpoint and credential inputs for admitted native S3 commands.
-mod cacert;
 
+use crate::client_config::ClientConfig;
 use crate::credentials::Chain;
+use awscli_config::ParsedFiles;
 use cli_core::cli_error::{Category, CommandFailure};
-use cli_core::command::CommandContext;
+use cli_core::command::{CredentialSource, Globals};
 use cli_core::{EnvMap, aws_profile, region};
 use crt::redirect::Resolver;
 use crt::runtime::RuntimeOptions;
+use std::path::Path;
 use std::sync::Arc;
+
+/// Inputs captured once by the executable and borrowed by native commands.
+#[derive(Debug)]
+pub struct CommandContext<'a, E: EnvMap> {
+    pub env: &'a E,
+    pub shared_files: &'a ParsedFiles,
+    pub globals: &'a Globals,
+    pub directory: &'a Path,
+    pub payload: &'a [u8],
+    pub client: &'a ClientConfig,
+    /// What builds the services the command's credential chain walks with,
+    /// which the binary injects into both command stacks.
+    pub services: ::credentials::Factory<crt::runtime::Trust, E>,
+}
+
+/// Describe selected credential inputs without including their secret values.
+pub fn credential_source<'a, E: EnvMap>(context: &CommandContext<'a, E>) -> &'static str {
+    CredentialSource::select(
+        context.env,
+        context.shared_files,
+        context.globals.profile.as_deref(),
+    )
+    .describe()
+}
 
 /// Captures runtime options before starting any CRT worker threads.
 pub fn runtime_options(
@@ -54,12 +80,14 @@ pub fn copy_runtime_options(
         globals.profile.as_deref(),
     )
     .map_err(|_| failure("error: --region must not be empty"))?;
-    let credentials = signing_credentials(context)?;
+    let chain = signing_credentials(context)?;
+    let method = chain.as_ref().and_then(Chain::method);
+    let credentials = chain.as_ref().map(Chain::source).unwrap_or_default();
     let proxies = cli_core::proxy::Environment::from_map(context.env);
     let endpoint = match resolve_endpoint(context, proxies, region, bucket)? {
         crate::endpoint::Resolved::Endpoint(endpoint) => endpoint,
         crate::endpoint::Resolved::RuleError(refusal) => {
-            let mut refused = refused_runtime(context, region, uploads, refusal);
+            let mut refused = refused_runtime(context, region, (uploads, method), refusal);
             refused.options.credentials = credentials;
             return Ok(refused);
         }
@@ -68,7 +96,7 @@ pub fn copy_runtime_options(
         .recipe
         .map(|recipe| Arc::new(recipe) as Arc<dyn Resolver>);
     let endpoint_url = String::from_utf8(endpoint.url).map_err(|e| failure(e.to_string()))?;
-    let mut options = client_options(context.client, uploads);
+    let mut options = client_options(context.client, uploads, method);
     let netloc = endpoint
         .client_netloc
         .as_deref()
@@ -93,16 +121,16 @@ pub fn copy_runtime_options(
 }
 
 /// What the client signs with: the command's credential chain, walked as
-/// botocore's `Session.create_client` walks its own, and nothing for an
+/// botocore's `Session.create_client` walks its own, and none for an
 /// unsigned client, which asks no provider.
 ///
 /// A provider that fails here is the command's failure, raised before any
 /// request, which the general handler reports with status 255.
 fn signing_credentials(
     context: &CommandContext<'_, impl EnvMap>,
-) -> Result<crt::credentials::Source, CommandFailure> {
+) -> Result<Option<Chain>, CommandFailure> {
     if !context.client.settings.signing.value {
-        return Ok(crt::credentials::Source::default());
+        return Ok(None);
     }
     let selected = context.globals.profile.as_deref();
     // The router admits a selected profile only when it has a section, so
@@ -115,17 +143,16 @@ fn signing_credentials(
     } else {
         ::credentials::Profile::Ambient(name)
     };
-    let services =
-        crate::credentials::services(command_trust(context), context.env, context.globals.debug);
+    let services = (context.services)(command_trust(context), context.env, context.globals.debug);
     Chain::walk(context.env, context.shared_files, profile, &services)
-        .map(|chain| chain.source())
+        .map(Some)
         .map_err(|error| failure(error.to_string()))
 }
 
 /// The trust the command's client has, which the metadata services'
 /// sessions verify an `https` endpoint with.
 fn command_trust(context: &CommandContext<'_, impl EnvMap>) -> crt::runtime::Trust {
-    let mut options = client_options(context.client, false);
+    let mut options = client_options(context.client, false, None);
     embedded_ca(context, &mut options);
     options.trust
 }
@@ -166,13 +193,16 @@ fn resolve_endpoint(
     .map_err(|error| endpoint_failure(error, &diagnostic))
 }
 
+/// The runtime of a refused request, whose client's User-Agent names
+/// whether the command uploads and the provider its chain found
+/// ([`client_options`]).
 fn refused_runtime(
     context: &CommandContext<'_, impl EnvMap>,
     region: &str,
-    uploads: bool,
+    (uploads, method): (bool, Option<&str>),
     refusal: crate::endpoint::RuleError,
 ) -> PreparedRuntime {
-    let mut options = client_options(context.client, uploads);
+    let mut options = client_options(context.client, uploads, method);
     options.region = region.to_owned();
     embedded_ca(context, &mut options);
     PreparedRuntime {
@@ -182,25 +212,15 @@ fn refused_runtime(
     }
 }
 
-/// Whether the payload embeds botocore's CA bundle, which a native client
-/// trusts when nothing configures another. The entrypoint, which holds the
-/// payload, tells the router (`cli_router::Configuration::embedded_trust`).
-pub fn embeds_trust_bundle(payload: &[u8]) -> bool {
-    cacert::find(payload).is_some()
-}
-
-/// botocore's CA bundle as the payload embeds it, which a model operation's
-/// client trusts as the s3 commands do when nothing configures another.
-pub fn embedded_trust_bundle(payload: &[u8]) -> Option<&[u8]> {
-    cacert::find(payload)
-}
-
 fn embedded_ca(context: &CommandContext<'_, impl EnvMap>, options: &mut RuntimeOptions) {
     let embedded = matches!(
         context.client.settings.trust.value,
         cli_core::client_config::Trust::Embedded
     );
-    if let Some(pem) = embedded.then(|| cacert::find(context.payload)).flatten() {
+    if let Some(pem) = embedded
+        .then(|| cli_core::client_config::embedded_ca_bundle(context.payload))
+        .flatten()
+    {
         options.trust = crt::runtime::Trust::Pem(pem.to_vec());
     }
 }
@@ -266,11 +286,16 @@ pub fn failure(message: impl Into<Vec<u8>>) -> CommandFailure {
 }
 
 /// Translate the resolved invocation exactly once into CRT constructor inputs.
+/// `credentials` is botocore's `METHOD` of the provider the command's chain
+/// found, which its User-Agent names: `None` for an unsigned client, or a
+/// chain that found none.
 pub fn client_options(
-    client: &cli_core::client_config::ClientConfig,
+    client: &ClientConfig,
     uploads: bool,
+    credentials: Option<&str>,
 ) -> RuntimeOptions {
-    use cli_core::client_config::{ChecksumMode, Trust, user_agent};
+    use botocore_runtime::user_agent;
+    use cli_core::client_config::{ChecksumMode, Trust};
     let checksum = |mode| match mode {
         ChecksumMode::WhenSupported => crt::runtime::ChecksumMode::WhenSupported,
         ChecksumMode::WhenRequired => crt::runtime::ChecksumMode::WhenRequired,
@@ -295,7 +320,7 @@ pub fn client_options(
         single_request_threshold: client.multipart_threshold.as_ref().map(|v| v.value),
         max_active_connections_override: client.max_connections.as_ref().map_or(0, |v| v.value),
         throughput_target_gbps: client.target_gbps.value,
-        memory_limit_in_bytes: if client.command == cli_core::client_config::Command::Ls {
+        memory_limit_in_bytes: if client.command == crate::client_config::Command::Ls {
             client.memory_bytes()
         } else {
             0
@@ -313,12 +338,13 @@ pub fn client_options(
         }),
         request_checksum_calculation: checksum(client.settings.request_checksum.value),
         response_checksum_validation: checksum(client.settings.response_checksum.value),
-        user_agent: user_agent::assemble(
+        user_agent: crate::client_config::user_agent::assemble(
             client,
             &user_agent::host(),
             user_agent::distribution().as_ref(),
-            cli_core::client_config::user_agent::Versions::NATIVE,
+            cli_core::client_config::user_agent::NATIVE_VERSIONS,
             uploads,
+            credentials,
         ),
         ..Default::default()
     }
@@ -330,15 +356,15 @@ pub fn client_options(
 /// through its source client's paginator, which registers the id for the
 /// pages it requests (botocore/paginate.py), and transfers through a client
 /// that never registers it.
-pub fn listing_user_agent(client: &cli_core::client_config::ClientConfig) -> String {
-    use cli_core::client_config::user_agent;
-    let mut inputs = client.user_agent_inputs(false);
+pub fn listing_user_agent(client: &ClientConfig) -> String {
+    use botocore_runtime::user_agent;
+    let mut inputs = client.user_agent_inputs(false, None);
     inputs.features.insert(user_agent::Feature::Paginator);
     user_agent::render(
         &inputs,
         &user_agent::host(),
         user_agent::distribution().as_ref(),
-        cli_core::client_config::user_agent::Versions::NATIVE,
+        cli_core::client_config::user_agent::NATIVE_VERSIONS,
     )
 }
 
@@ -350,9 +376,9 @@ pub fn listing_user_agent(client: &cli_core::client_config::ClientConfig) -> Str
 /// registered its own (`Session.create_client`), and sends each delete from the
 /// CRT's done callback, outside the command's context
 /// (`DeleteSourceSubscriber`).
-pub fn source_delete_user_agent(client: &cli_core::client_config::ClientConfig) -> String {
-    use cli_core::client_config::user_agent;
-    let mut inputs = client.user_agent_inputs(false);
+pub fn source_delete_user_agent(client: &ClientConfig) -> String {
+    use botocore_runtime::user_agent;
+    let mut inputs = client.user_agent_inputs(false, None);
     inputs
         .features
         .remove(user_agent::Feature::S3TransferCrtAuto);
@@ -363,7 +389,7 @@ pub fn source_delete_user_agent(client: &cli_core::client_config::ClientConfig) 
         &inputs,
         &user_agent::host(),
         user_agent::distribution().as_ref(),
-        cli_core::client_config::user_agent::Versions::NATIVE,
+        cli_core::client_config::user_agent::NATIVE_VERSIONS,
     )
 }
 

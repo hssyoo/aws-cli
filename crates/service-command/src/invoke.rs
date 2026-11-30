@@ -27,6 +27,7 @@ use client::http::{HttpRequest, HttpResponse};
 use client::paginate::PageIterator;
 use client::runtime_plugin::Customization;
 use client::transport::{Timeouts, Transport, TransportError};
+use client::waiter::WaitError;
 use command::{Context, Invocation, Preflight};
 use format::{Delivered, Destination, Outcome, OutputFormat, TimestampParser};
 use model::shapes::Model;
@@ -47,9 +48,15 @@ pub struct ServiceInvocation {
     pub output_epochs: bool,
     /// The payload's CA bundle, trusted when nothing configures another.
     pub embedded_trust: Option<&'static [u8]>,
-    pub versions: cli_core::client_config::user_agent::Versions<'static>,
+    pub versions: botocore_runtime::user_agent::Versions<'static>,
+    /// What builds the services the client's credential chain walks with.
+    pub services: ServicesFactory,
     /// `--query`, which the formatter searches the response with.
     pub query: Option<crate::query::Query>,
+    /// The waiter the call polls with, by the name its file gives it, for
+    /// `wait` (`WaiterCaller.invoke`): the call is then a wait, which
+    /// prints nothing.
+    pub waiter: Option<(String, Arc<model::waiters::Waiter>)>,
     ready: OnceCell<Ready>,
 }
 
@@ -78,6 +85,12 @@ enum Call {
     Single { client: Client, prepared: Prepared },
     /// The paginator, its first request prepared, which owns the client.
     Paged(PageIterator<Client>),
+    /// A waiter's polls, the first prepared, each with `input`.
+    Wait {
+        client: Client,
+        first: Prepared,
+        input: Value,
+    },
 }
 
 impl ServiceInvocation {
@@ -87,7 +100,8 @@ impl ServiceInvocation {
         customizations: &'static [&'static Customization],
         service_id: String,
         embedded_trust: Option<&'static [u8]>,
-        versions: cli_core::client_config::user_agent::Versions<'static>,
+        versions: botocore_runtime::user_agent::Versions<'static>,
+        services: ServicesFactory,
     ) -> Self {
         let output_epochs = (model.schema().service())
             .operation(&admitted.operation)
@@ -101,8 +115,19 @@ impl ServiceInvocation {
             output_epochs,
             embedded_trust,
             versions,
+            services,
             query: None,
+            waiter: None,
             ready: OnceCell::new(),
+        }
+    }
+
+    /// This invocation, its call the waiter `name`'s wait.
+    #[must_use]
+    pub fn waiting(self, name: String, waiter: Arc<model::waiters::Waiter>) -> Self {
+        Self {
+            waiter: Some((name, waiter)),
+            ..self
         }
     }
 
@@ -120,12 +145,15 @@ impl ServiceInvocation {
 
 impl Invocation for ServiceInvocation {
     fn preflight(&self, cx: &Preflight<'_>) -> Result<(), PythonReason> {
-        let format = cx.output.format;
-        let parser = cx.output.timestamps;
+        // A model operation's response is formatted, so the router resolved
+        // how it prints.
+        let output = cx.output.ok_or(PythonReason::UnsupportedSubcommand)?;
+        let format = output.format;
+        let parser = output.timestamps;
         if parser.needs_local_zone() && self.output_epochs {
             return Err(PythonReason::LocalZone);
         }
-        let destination = format::pager::destination(&cx.output.pager.chain(), cx.stdout_is_tty)
+        let destination = format::pager::destination(&output.pager.chain(), cx.stdout_is_tty)
             .map_err(|_| PythonReason::Pager)?;
         if !awscli_argparse::unpack::text_encoding_is_utf8(cx.variables)
             || (utf8_mode(cx.env)
@@ -139,7 +167,7 @@ impl Invocation for ServiceInvocation {
             other => Ok(service_errors::call_failure(&other, &self.model)),
         };
         let input = self.input(cx)?;
-        let credentials = credentials(cx, self.embedded_trust);
+        let credentials = credentials(cx, self.embedded_trust, self.services);
         let call = match self.client(cx, Arc::clone(&credentials))? {
             Ok(client) => match self.prepare(client, input) {
                 Ok(call) => Ok(call),
@@ -183,6 +211,11 @@ impl Invocation for ServiceInvocation {
         let (client, prepared) = match taken {
             Some(Ok(Call::Single { client, prepared })) => (client, prepared),
             Some(Ok(Call::Paged(pages))) => return paged::run(self, cx, ready, pages),
+            Some(Ok(Call::Wait {
+                client,
+                first,
+                input,
+            })) => return self.wait(cx, &client, &input, first),
             Some(Err(failure)) => return Err(self.after_the_chain(&*ready.credentials, &failure)),
             None => return Err(general(b"the prepared call was already sent".to_vec())),
         };
@@ -315,17 +348,13 @@ fn write_outfile(
         .map_err(|error| general(os_error(&error).into_bytes()))
 }
 
-/// `[Errno N] strerror` of an `OSError`, the text the C library gives the
-/// error number, which `std::io::Error` writes before ` (os error N)`.
+/// `[Errno N] strerror` of an `OSError`, the system's message for the
+/// error number; the whole text of an error with none.
 fn os_error(error: &std::io::Error) -> String {
-    let Some(errno) = error.raw_os_error() else {
-        return error.to_string();
-    };
-    let shown = error.to_string();
-    let text = shown
-        .strip_suffix(&format!(" (os error {errno})"))
-        .unwrap_or(&shown);
-    format!("[Errno {errno}] {text}")
+    match error.raw_os_error() {
+        Some(errno) => pytext::oserror::errno_text(errno, &pytext::oserror::message(error)),
+        None => error.to_string(),
+    }
 }
 
 impl ServiceInvocation {
@@ -340,6 +369,14 @@ impl ServiceInvocation {
     /// token, only the Python route takes.
     fn prepare(&self, client: Client, input: Value) -> Result<Call, CallError> {
         let admitted = &self.admitted;
+        if let Some((_, waiter)) = &self.waiter {
+            let first = client::waiter::prepare(&client, waiter, input.clone())?;
+            return Ok(Call::Wait {
+                client,
+                first,
+                input,
+            });
+        }
         let Some(paginated) = &admitted.paginated else {
             let prepared = client.prepare(&admitted.operation, input)?;
             return Ok(Call::Single { client, prepared });
@@ -418,6 +455,36 @@ impl ServiceInvocation {
         Err(general(partial.error.message.into_bytes()))
     }
 
+    /// `Waiter.wait`: nothing printed once it succeeds; a `WaiterError`,
+    /// or what an acceptor's search raised, reaches the general handler
+    /// (`GeneralExceptionHandler`); any other failure is the call's. The
+    /// polls and their sleeps are active work, so a Ctrl-C ends the wait
+    /// as it ends a call.
+    fn wait(
+        &self,
+        cx: &mut Context<'_>,
+        client: &Client,
+        input: &Value,
+        first: Prepared,
+    ) -> Result<u8, CommandFailure> {
+        let Some((name, waiter)) = &self.waiter else {
+            return Err(general(b"the wait has no waiter".to_vec()));
+        };
+        let interrupt = cli_core::interrupt::process_state();
+        let mut scope = cli_core::interrupt::Scope::enter(interrupt);
+        let waited = client::waiter::wait(client, name, waiter, input, first);
+        let interrupted = interrupt.is_requested();
+        scope.leave();
+        match waited {
+            _ if interrupted => Ok(self::interrupted(cx)),
+            Ok(()) => Ok(0),
+            Err(WaitError::Failed(text) | WaitError::Raised(text)) => {
+                Err(general(text.into_bytes()))
+            }
+            Err(WaitError::Call(error)) => self.call_failed(cx, error),
+        }
+    }
+
     /// What a failed call ends with: `KeyboardInterrupt`'s status, or the
     /// failure botocore's exception is.
     fn call_failed(&self, cx: &mut Context<'_>, error: CallError) -> Result<u8, CommandFailure> {
@@ -485,6 +552,8 @@ impl ServiceInvocation {
         cx: &Preflight<'_>,
         credentials: Arc<dyn CredentialSource>,
     ) -> Result<Result<Client, CallError>, PythonReason> {
+        let timestamps = (cx.output.map(|output| output.timestamps))
+            .ok_or(PythonReason::UnsupportedSubcommand)?;
         let globals = cx.globals;
         let profile = globals.profile.as_deref();
         let region = cli_core::region::configured_region(
@@ -527,17 +596,17 @@ impl ServiceInvocation {
             model: Arc::clone(&self.model),
             endpoints: self.admitted.endpoints.clone(),
             endpoint,
-            settings: settings.clone(),
+            config: client::ClientConfig::from(settings),
             credentials,
             transport,
-            runtime: Arc::new(client::runtime::SystemRuntime::new(
+            runtime: Arc::new(crate::runtime::SystemRuntime::new(
                 cli_core::interrupt::process_state(),
             )),
             customizations: self.customizations,
-            parse: cli_parse_hooks(cx.output.timestamps),
+            parse: cli_parse_hooks(timestamps),
             user_agent: UserAgentContext {
-                host: cli_core::client_config::user_agent::host(),
-                distribution: cli_core::client_config::user_agent::distribution(),
+                host: botocore_runtime::user_agent::host(),
+                distribution: botocore_runtime::user_agent::distribution(),
                 versions: self.versions,
                 extras: session_extras(settings),
             },
@@ -565,13 +634,19 @@ fn cli_parse_hooks(timestamps: TimestampParser) -> client::protocol::ParseHooks 
 fn session_extras(
     settings: &cli_core::client_config::ClientSettings,
 ) -> client::useragent::SessionExtras {
-    use cli_core::client_config::user_agent::{INSTALLER, PROMPT};
+    use botocore_runtime::user_agent::{INSTALLER, PROMPT};
     client::useragent::SessionExtras {
         installer: INSTALLER,
         prompt: PROMPT,
         command: settings.command.clone(),
     }
 }
+
+/// What builds a command's credential services from its client's trust,
+/// its environment and `--debug`: the binary's, shared with the `s3`
+/// commands.
+pub type ServicesFactory =
+    ::credentials::Factory<client::transport::crt::Trust, cli_core::SnapshotEnv>;
 
 /// The client's credential source: botocore's chain for the selected
 /// profile, walked when the client first signs (`crate::credentials`), or
@@ -580,6 +655,7 @@ fn session_extras(
 fn credentials(
     cx: &Preflight<'_>,
     embedded_trust: Option<&'static [u8]>,
+    services: ServicesFactory,
 ) -> Arc<dyn CredentialSource> {
     if !cx.settings.signing.value {
         return Arc::new(ChainCredentials::new(None));
@@ -592,12 +668,7 @@ fn credentials(
             .to_owned(),
         explicit: aws_profile::is_explicit(selected),
     };
-    let connector = client::transport::crt::MetadataConnector::new(
-        trust(cx.settings, embedded_trust),
-        cx.env,
-        cx.globals.debug,
-    );
-    let services = ::credentials::Services::new(Arc::new(connector));
+    let services = services(trust(cx.settings, embedded_trust), cx.env, cx.globals.debug);
     Arc::new(crate::credentials::LazyChain::new(
         cx.env,
         cx.shared_files,
@@ -681,7 +752,9 @@ impl Transport for LazyTransport {
             client::transport::crt::CrtTransport::new(
                 trust,
                 keep_alive,
-                env,
+                client::transport::crt::Proxies::new(move |url| {
+                    cli_core::proxy::Environment::from_map(&env).forward(url)
+                }),
                 client::transport::crt::Logger::new(debug),
             )
         });

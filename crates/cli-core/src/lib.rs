@@ -1,7 +1,6 @@
 //! Shared command-line settings, formatting, and injected process inputs.
 
 pub mod aws_profile;
-pub mod botocore_error;
 pub mod cli_error;
 pub mod client_config;
 pub mod command;
@@ -15,7 +14,6 @@ mod passwd;
 pub mod proxy;
 pub mod random;
 pub mod region;
-pub mod retry;
 pub mod shared_config;
 #[cfg(any(windows, test))]
 mod snapshot_env;
@@ -98,6 +96,19 @@ impl EnvMap for std::collections::BTreeMap<String, String> {
     }
     fn names(&self) -> Vec<&str> {
         self.keys().map(String::as_str).collect()
+    }
+}
+/// A borrowed map reads as the map it borrows, so a reader generic over
+/// its map takes a `&dyn EnvMap` too.
+impl<T: EnvMap + ?Sized> EnvMap for &T {
+    fn var(&self, name: &str) -> Option<&str> {
+        (**self).var(name)
+    }
+    fn var_os(&self, name: &str) -> Option<&std::ffi::OsStr> {
+        (**self).var_os(name)
+    }
+    fn names(&self) -> Vec<&str> {
+        (**self).names()
     }
 }
 

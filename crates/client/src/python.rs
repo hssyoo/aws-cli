@@ -1,23 +1,6 @@
 //! Python's own operations on a [`Value`] that more than one part of the
-//! client applies: truth, and `int()` of a `float`.
+//! client applies: `int()` of a `float` (truth is `Value::truthy`).
 use model::value::Value;
-
-/// `bool(value)`, as `if value:` reads it.
-pub(crate) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Integer(number) => *number != 0,
-        Value::BigInteger(_) | Value::Timestamp(_) => true,
-        Value::Float(number) => *number != 0.0,
-        Value::String(text) => !text.is_empty(),
-        // A `str` with a lone surrogate holds at least that one.
-        Value::PyString(_) => true,
-        Value::Blob(bytes) => !bytes.is_empty(),
-        Value::List(items) => !items.is_empty(),
-        Value::Map(map) => !map.is_empty(),
-    }
-}
 
 /// Why `int()` of a `float` fails: a `ValueError` for NaN, an
 /// `OverflowError` for an infinity. Each displays CPython's text.

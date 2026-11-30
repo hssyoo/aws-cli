@@ -12,7 +12,7 @@ use crate::patterns::{
     self, Match, Patterns, Subject, TableEdit, TableOp, pattern_matches, root_table_event,
 };
 use crate::registry::OperationSource;
-use awscli_argparse::tables::RequiredOverride;
+use awscli_argparse::tables::{CommandKind, Node, RequiredOverride};
 use awscli_argparse::{Argument, CliType, DefaultValue, OsBytes};
 use model::paginators::Entry;
 use model::schema::OperationSchema;
@@ -45,7 +45,8 @@ pub struct Service {
     /// Shared: each invocation's client holds it without a copy.
     pub model: std::sync::Arc<Model>,
     /// The CLI names of the model operations the command table holds, in
-    /// model order: those its table editors neither delete nor set.
+    /// table order: those its table editors neither delete nor set, and
+    /// those they set to a model operation, by its new name.
     pub operations: Vec<String>,
     /// The command table's names: the model operations' names after the
     /// table editors' edits, then `wait` when the service has waiters
@@ -61,6 +62,9 @@ pub struct Service {
     indices: Vec<usize>,
     tables: Vec<OnceCell<Table>>,
 }
+
+/// The name `add_waiters` gives the command it adds.
+pub const WAIT: &str = "wait";
 
 impl Service {
     /// The model operation the CLI name `operation` stands for, with its
@@ -85,7 +89,7 @@ impl Service {
 /// An append-only list whose values never move, so a borrow of one lives
 /// as long as the list.
 #[derive(Debug)]
-struct Cache<T> {
+pub struct Cache<T> {
     value: OnceCell<T>,
     next: OnceCell<Box<Cache<T>>>,
 }
@@ -98,7 +102,14 @@ impl<T> Default for Cache<T> {
     }
 }
 impl<T> Cache<T> {
-    fn find_or_insert(&self, wanted: impl Fn(&T) -> bool, make: impl FnOnce() -> T) -> &T {
+    pub const fn new() -> Self {
+        Self {
+            value: OnceCell::new(),
+            next: OnceCell::new(),
+        }
+    }
+    /// The first value `wanted` picks, else `make`'s, kept.
+    pub fn find_or_insert(&self, wanted: impl Fn(&T) -> bool, make: impl FnOnce() -> T) -> &T {
         let mut node = self;
         loop {
             match node.value.get() {
@@ -183,6 +194,11 @@ impl<'a> ModelSource<'a> {
         }
     }
 
+    /// `xform_name(name, '-')`: the CLI name of the model name `name`.
+    pub fn cli_name(&self, name: &str) -> String {
+        xform_name(name, "-", &self.special)
+    }
+
     /// The search path the models come from.
     pub const fn search(&self) -> &SearchSource<'a> {
         &self.models
@@ -235,21 +251,23 @@ impl<'a> ModelSource<'a> {
         // leaves the service to Python, which fails as it reads it.
         let model = Model::load(&self.models, service).ok()?;
         let packed = self.models.packed(service).ok()?;
-        let mut table: Vec<(String, Option<usize>)> = (model.schema().service())
+        let modeled: Vec<String> = (model.schema().service())
             .operations()
-            .enumerate()
-            .map(|(index, operation)| {
-                (
-                    xform_name(operation.name(), "-", &self.special),
-                    Some(index),
-                )
-            })
+            .map(|operation| xform_name(operation.name(), "-", &self.special))
             .collect();
+        let mut table: Vec<(String, Option<usize>)> = modeled
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.clone(), Some(index)))
+            .collect();
+        // An edit naming an operation this model lacks was recorded over
+        // another model, so the table is not the one Python builds.
+        let mut reproduced = true;
         for edit in self.patterns.table_edits(command) {
-            edit_table(&mut table, edit);
+            reproduced &= edit_table(&mut table, &modeled, edit);
         }
         if model.overlay().has_waiters(&self.models) {
-            edit_table(&mut table, &TableEdit::Set("wait".into()));
+            edit_table(&mut table, &modeled, &TableEdit::Set(WAIT.into()));
         }
         let choices = table.iter().map(|(name, _)| name.clone()).collect();
         let (operations, indices): (Vec<String>, Vec<usize>) = table
@@ -258,7 +276,7 @@ impl<'a> ModelSource<'a> {
             .unzip();
         let tables = operations.iter().map(|_| OnceCell::new()).collect();
         Some(Service {
-            customized: self.edits(&[format!("building-command-table.{command}")]),
+            customized: !reproduced || self.edits(&[format!("building-command-table.{command}")]),
             packed,
             command: command.to_owned(),
             name: service.to_owned(),
@@ -298,19 +316,81 @@ impl<'a> ModelSource<'a> {
     pub fn table(&self, command: &str, operation: &str) -> Option<&Table> {
         let service = self.service(command)?;
         let (index, model_operation) = service.position(operation)?;
-        Some(service.tables.get(index)?.get_or_init(|| {
-            let entry = service.paginator(model_operation.name());
-            let mut table = table::derive_edited(model_operation, entry, &self.special, |table| {
-                argedits::apply(table, model_operation, &self.patterns, command, operation);
-            });
-            let events = [
-                format!("building-command-table.{command}_{operation}"),
-                format!("before-building-argument-table-parser.{command}.{operation}"),
-                format!("building-argument-table.{command}.{operation}"),
-            ];
-            table.customized |= self.edits(&events);
-            table
-        }))
+        Some(
+            service
+                .tables
+                .get(index)?
+                .get_or_init(|| self.derive(service, model_operation, &[command, operation])),
+        )
+    }
+
+    /// The argument table of the `ServiceOperation` `lineage` names, built
+    /// on `operation`: its members and the cross-cutting arguments, with
+    /// the reproduced edits its table events meet, customized when an
+    /// edit there is not reproduced.
+    fn derive(&self, service: &Service, operation: OperationSchema<'_>, lineage: &[&str]) -> Table {
+        let entry = service.paginator(operation.name());
+        let events = crate::patterns::table_events(lineage);
+        let mut table = table::derive_edited(operation, entry, &self.special, |table| {
+            argedits::apply(table, operation, &self.patterns, &events);
+        });
+        table.customized |= self.edits(&events);
+        table
+    }
+
+    /// The argument table of the `ServiceOperation` that `lineage` names
+    /// below the root `lineage[0]`, over the root's model operation
+    /// `operation` (by its model name), with the edits its table events
+    /// meet. A hand-written command whose subcommands run model operations
+    /// builds their tables with it; each call derives the table again, so
+    /// the caller keeps it.
+    pub fn subcommand_table(&self, lineage: &[&str], operation: &str) -> Option<Table> {
+        let service = self.service(lineage.first()?)?;
+        let model_operation = (service.model.schema().service())
+            .operations()
+            .find(|found| found.name() == operation)?;
+        Some(self.derive(service, model_operation, lineage))
+    }
+
+    /// Whether a handler the derivation does not reproduce meets one of
+    /// `events`, so edits the command that emits them.
+    pub fn customizes(&self, events: &[String]) -> bool {
+        self.edits(events)
+    }
+
+    /// Every pattern that matches the events of invoking `lineage`, whose
+    /// last command runs the root's model operation `operation` over
+    /// `table` ([`Subject::lineage_events`]), with what it names.
+    pub fn lineage_matches(
+        &self,
+        lineage: &[&str],
+        operation: &str,
+        table: &Table,
+    ) -> Option<Vec<Match>> {
+        let command = *lineage.first()?;
+        let service = self.service(command)?;
+        let cli_operation = self.cli_name(operation);
+        let arguments: Vec<&str> = table
+            .arguments
+            .iter()
+            .map(|argument| &*argument.name)
+            .collect();
+        let facts = service.model.facts();
+        let service_id = facts.hyphenized_service_id().unwrap_or_default();
+        let subject = Subject {
+            service: &service.name,
+            endpoint_prefix: facts.endpoint_prefix().unwrap_or_default(),
+            service_id: &service_id,
+            command,
+            operation,
+            cli_operation: &cli_operation,
+            arguments: &arguments,
+            packed: service.packed,
+        };
+        Some(
+            self.patterns
+                .matches_events(&subject, subject.lineage_events(lineage)),
+        )
     }
 
     /// Every pattern that matches `[command, operation]`'s events, with
@@ -367,17 +447,58 @@ impl<'a> ModelSource<'a> {
 /// last, and is no model operation from then on; a deleted name leaves
 /// (`OrderedDict.__setitem__`, `__delitem__`). Deleting a name the table
 /// lacks only logs (`_remove_commands`).
-fn edit_table(table: &mut Vec<(String, Option<usize>)>, edit: &TableEdit) {
-    match edit {
-        TableEdit::Set(name) => match table.iter_mut().find(|(held, _)| **held == **name) {
-            Some((_, index)) => *index = None,
-            None => table.push((name.to_string(), None)),
-        },
-        TableEdit::Delete(name) => table.retain(|(held, _)| **held != **name),
+/// `edit` applied to `table`, whose model operations' CLI names are
+/// `modeled`, as a dict assignment or deletion: a name set again keeps its
+/// place. False when it names an operation `modeled` lacks.
+fn edit_table(
+    table: &mut Vec<(String, Option<usize>)>,
+    modeled: &[String],
+    edit: &TableEdit,
+) -> bool {
+    let (name, value) = match edit {
+        TableEdit::Delete(name) => {
+            table.retain(|(held, _)| **held != **name);
+            return true;
+        }
+        TableEdit::Set(name) => (name, None),
+        TableEdit::Operation { name, operation } => {
+            match modeled.iter().position(|held| **held == **operation) {
+                Some(index) => (name, Some(index)),
+                None => return false,
+            }
+        }
+    };
+    match table.iter_mut().find(|(held, _)| **held == **name) {
+        Some((_, index)) => *index = value,
+        None => table.push((name.to_string(), value)),
     }
+    true
 }
 
 /// The argparse form of a derived argument.
+/// The node of an operation `name` over `table`, as argparse builds a
+/// `ServiceOperation`'s: `None` for a table the derivation does not
+/// reproduce.
+pub fn operation_node<'t>(name: &str, table: &'t Table) -> Option<Node<'t>> {
+    if table.customized {
+        return None;
+    }
+    let lifts = table
+        .overrides
+        .iter()
+        .map(|&(option, unless_next)| RequiredOverride {
+            option,
+            unless_next,
+        });
+    Some(Node {
+        name: Cow::Owned(name.to_owned()),
+        kind: CommandKind::Operation,
+        arguments: Cow::Owned(table.arguments.iter().map(argparse).collect()),
+        subcommands: None,
+        overrides: Cow::Owned(lifts.collect()),
+    })
+}
+
 fn argparse(argument: &DerivedArgument) -> Argument<'_> {
     Argument {
         name: &argument.name,

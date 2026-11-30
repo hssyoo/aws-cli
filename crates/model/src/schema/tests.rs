@@ -31,9 +31,9 @@ fn shapes(builder: &mut SchemaSetBuilder) -> Result<[DraftId; 2]> {
     let input = builder.declare("Input", ShapeType::Structure, None)?;
     builder.add_member(input, "Zeta", string, INHERIT)?;
     let mut alpha = text.clone();
-    alpha.json_name = Some(builder.intern("alpha")?);
     alpha.location = Some(builder.intern("header")?);
     alpha.location_name = Some(builder.intern("X-Alpha")?);
+    alpha.ec2_query_name = Some(builder.intern("alpha")?);
     builder.add_member(
         input,
         "Alpha",
@@ -85,7 +85,7 @@ fn fixture() -> Result<SchemaSet> {
     known.flags.set(Flag::Error, false);
     builder.set_traits(plain, known, ColdTraits::default())?;
     let root = KnownTraits {
-        xml_name: Some(builder.intern("InputRoot")?),
+        location_name: Some(builder.intern("InputRoot")?),
         ..KnownTraits::default()
     };
     let input = builder.root_overlay(input, MemberTraits::resolved(root, ColdTraits::default()))?;
@@ -244,7 +244,7 @@ fn member_traits_are_the_target_overlaid() -> Result<()> {
     let alpha = member(&set, "Input", "Alpha")?;
     assert!(alpha.has_own_traits());
     assert_eq!(
-        (alpha.json_name(), alpha.pattern()),
+        (alpha.ec2_query_name(), alpha.pattern()),
         (Some("alpha"), Some("^a"))
     );
     assert_eq!(alpha.http_binding(), HttpBinding::Header(Some("X-Alpha")));
@@ -257,7 +257,7 @@ fn has_trait_reads_the_slot_or_the_cold_map() -> Result<()> {
     let alpha = member(&set, "Input", "Alpha")?;
     let zeta = member(&set, "Input", "Zeta")?;
     let ids = [
-        traits::JSON_NAME,
+        traits::LOCATION_NAME,
         traits::LENGTH,
         traits::RANGE,
         traits::HTTP,
@@ -342,7 +342,7 @@ fn root_overlays_share_the_target_members() -> Result<()> {
     assert_eq!(input.id(), target.id());
     assert!(input.has_own_traits() && !input.is_member());
     assert_eq!(
-        (input.xml_name(), target.xml_name()),
+        (input.location_name(), target.location_name()),
         (Some("InputRoot"), None)
     );
     assert!(input.members().eq(target.members()));

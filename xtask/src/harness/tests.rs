@@ -217,15 +217,19 @@ fn junit_distinguishes_expected_failures_from_unexecuted_skips() {
 #[test]
 fn junit_reports_native_parity_separately_from_shared_harness_failures() -> Result<(), TaskError> {
     let xml = concat!(
-        "<testsuite tests=\"3\" failures=\"0\" errors=\"0\" skipped=\"2\">",
-        "<testcase><skipped type=\"pytest.xfail\" message=\"parity-gap: output\"/>",
+        "<testsuite tests=\"6\" failures=\"0\" errors=\"0\" skipped=\"5\">",
+        "<testcase><skipped type=\"pytest.xfail\" message=\"unported: output\"/>",
+        "</testcase><testcase><skipped type=\"pytest.xfail\" message=\"defect: a\"/>",
         "</testcase><testcase><skipped type=\"pytest.xfail\" ",
+        "message=\"accepted-divergence: b; accepted: c\"/></testcase>",
+        "<testcase><skipped type=\"pytest.xfail\" message=\"parity-gap: old\"/></testcase>",
+        "<testcase><skipped type=\"pytest.xfail\" ",
         "message=\"shared-harness-failure: local mock\"/></testcase><testcase/>",
         "</testsuite>"
     );
     let actual = counts(xml)?;
-    assert_eq!(actual.native_parity_failures, 1);
-    assert_eq!(actual.xfailed, 2);
+    assert_eq!(actual.native_parity_failures, 3);
+    assert_eq!(actual.xfailed, 5);
     Ok(())
 }
 

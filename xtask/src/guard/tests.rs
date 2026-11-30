@@ -70,6 +70,17 @@ fn the_committed_list_covers_what_redirects_or_silences_an_oracle() {
         "tests/diff/capture.py",
         "crates/a/Cargo.toml",
         "xtask/src/guard.rs",
+        "crates/model-tools/tests/verdicts/verdicts.tsv",
+        "crates/model-tools/tests/projection/digests.tsv",
+        "crates/model-tools/tests/verdicts.rs",
+        "crates/model-tools/tests/projection.rs",
+        "crates/cli-router/src/effective_config/tests.rs",
+        "crates/command/src/patterns/tests.rs",
+        "crates/model/src/frontend/c2j/keys/tests.rs",
+        "crates/customizations/tests/parity/calls.rs",
+        "crates/model/tests/fake_matrix/gaps.txt",
+        "AGENTS.md",
+        "aws-cli/AGENTS.md",
     ] {
         assert!(
             list.iter().any(|pattern| diff::matches(pattern, path)),
@@ -81,6 +92,8 @@ fn the_committed_list_covers_what_redirects_or_silences_an_oracle() {
             .iter()
             .any(|pattern| diff::matches(pattern, "crates/a/src/lib.rs"))
     );
+    let open = "crates/model-tools/src/verdicts.rs";
+    assert!(!list.iter().any(|pattern| diff::matches(pattern, open)));
 }
 
 #[test]
@@ -98,6 +111,23 @@ fn name_status_reads_renames_copies_and_deletions() {
     );
     let renamed = change('R', Some("old.rs"), Some("new.rs"));
     assert_eq!(renamed.paths().collect::<Vec<_>>(), ["old.rs", "new.rs"]);
+}
+
+#[test]
+fn a_move_is_a_rename_git_scores_ninety_or_more() {
+    let text = concat!(
+        "R100\0a/tests.rs\0b/tests.rs\0R090\0a/x.rs\0b/x.rs\0R089\0a/y.rs\0b/y.rs\0",
+        "C100\0a/z.rs\0b/z.rs\0M\0R100\0D\0a/w.rs\0R\0a/v.rs\0b/v.rs\0"
+    );
+    // An 89% rename is a change, a copy keeps its source, a path named
+    // like a status is a path, and a rename with no score is no move.
+    assert_eq!(
+        diff::moves(text),
+        [
+            ("a/tests.rs".to_owned(), "b/tests.rs".to_owned()),
+            ("a/x.rs".to_owned(), "b/x.rs".to_owned()),
+        ]
+    );
 }
 
 #[test]

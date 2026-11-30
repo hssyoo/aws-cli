@@ -27,7 +27,9 @@
     "fingerprint": "request[*].header:user-agent:md/awscrt",
     "cases": "*",
     "mode": "oracle",
-    "reason": "temporary: the embedded Python route's awscrt reports a dev version; remove when that is fixed"
+    "reason": "temporary: the embedded Python route's awscrt reports a dev version; remove when that is fixed",
+    "owner": "the payload build (awscrt version stamp)",
+    "expires": "2027-02-28"
   },
   {
     "fingerprint": "request[*].header:user-agent:m",
@@ -37,6 +39,17 @@
       "fakes-zquery2-idle"
     ],
     "mode": "oracle",
-    "reason": "temporary: for unsigned operations botocore records the environment-credentials feature id g, which native omits; user-agent work is deferred"
+    "reason": "temporary: for unsigned operations botocore records the environment-credentials feature id g, which native omits; user-agent work is deferred",
+    "owner": "user-agent features (client)",
+    "expires": "2027-02-28"
+  },
+  {
+    "fingerprint": "metadata[*].header:user-agent:extra",
+    "cases": [
+      "metadata-container-sts-get-caller-identity",
+      "metadata-container-token-sts-get-caller-identity"
+    ],
+    "mode": "oracle",
+    "reason": "the container-credentials GET: native sends no User-Agent, botocore's urllib3 its default python-urllib3/<version>; the endpoint does not read it, so no workflow sees it"
   }
 ]

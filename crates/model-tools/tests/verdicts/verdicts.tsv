@@ -150,12 +150,9 @@ agent-registry-control	untag-resource	-	-	scalar_arguments	-	2025-12-01
 agent-registry-control	update-registry	-	-	scalar_arguments	-	2025-12-01
 agent-registry-control	update-registry-record	-	-	scalar_arguments	-	2025-12-01
 agent-registry-control	update-registry-record-status	-	-	scalar_arguments	-	2025-12-01
-agent-toolkit	get-latest-skill-version	-	-	refused:unported_customization	-	2026-04-22
-agent-toolkit	get-skill	-	-	refused:unported_customization	-	2026-04-22
-agent-toolkit	get-skill-file	-	-	refused:unported_customization	-	2026-04-22
-agent-toolkit	get-skill-file-checksum	-	-	refused:unported_customization	-	2026-04-22
-agent-toolkit	list-skills	-	-	refused:unported_customization	native in=nextToken out=nextToken more=- result=skills keep=- limit=maxResults	2026-04-22
 agent-toolkit	search-skills	-	-	refused:unported_customization	native in=nextToken out=nextToken more=- result=skills keep=- limit=maxResults	2026-04-22
+agent-toolkit	get-skill-metadata	-	-	refused:unported_customization	-	2026-04-22
+agent-toolkit	list-available-skills	-	-	refused:unported_customization	native in=nextToken out=nextToken more=- result=skills keep=- limit=maxResults	2026-04-22
 aiops	create-investigation-group	-	-	scalar_arguments	-	2018-05-10
 aiops	delete-investigation-group	-	-	scalar_arguments	-	2018-05-10
 aiops	delete-investigation-group-policy	-	-	scalar_arguments	-	2018-05-10
@@ -3166,61 +3163,64 @@ cloudtrail	update-dashboard	-	-	scalar_arguments	-	2013-11-01
 cloudtrail	update-event-data-store	-	-	scalar_arguments	-	2013-11-01
 cloudtrail	update-trail	-	-	scalar_arguments	-	2013-11-01
 cloudtrail-data	put-audit-events	-	-	scalar_arguments	-	2021-08-11
-cloudwatch	associate-dataset-kms-key	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	create-resource-metrics-configuration	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	delete-alarm-mute-rule	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	delete-alarms	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	delete-anomaly-detector	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	delete-dashboards	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	delete-insight-rules	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	delete-metric-stream	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	delete-resource-metrics-configuration	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	describe-alarm-contributors	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	describe-alarm-history	-	-	refused:unported_customization	native in=NextToken out=NextToken more=- result=AlarmHistoryItems keep=- limit=MaxRecords	2010-08-01
-cloudwatch	describe-alarms	-	-	refused:unported_customization	native in=NextToken out=NextToken more=- result=MetricAlarms,CompositeAlarms,LogAlarms keep=- limit=MaxRecords	2010-08-01
-cloudwatch	describe-alarms-for-metric	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	describe-anomaly-detectors	-	-	refused:unported_customization	native in=NextToken out=NextToken more=- result=AnomalyDetectors keep=- limit=MaxResults	2010-08-01
-cloudwatch	describe-insight-rules	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	disable-alarm-actions	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	disable-insight-rules	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	disassociate-dataset-kms-key	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	enable-alarm-actions	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	enable-insight-rules	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-alarm-mute-rule	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-dashboard	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-dataset	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-insight-rule-report	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-metric-data	-	-	refused:unported_customization	native in=NextToken out=NextToken more=- result=MetricDataResults,Messages keep=- limit=MaxDatapoints	2010-08-01
-cloudwatch	get-metric-statistics	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-metric-stream	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-metric-widget-image	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-o-tel-enrichment	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	get-resource-metrics-configuration	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	list-alarm-mute-rules	-	-	refused:unported_customization	native in=NextToken out=NextToken more=- result=AlarmMuteRuleSummaries keep=- limit=MaxRecords	2010-08-01
-cloudwatch	list-dashboards	-	-	refused:unported_customization	native in=NextToken out=NextToken more=- result=DashboardEntries keep=- limit=-	2010-08-01
-cloudwatch	list-managed-insight-rules	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	list-metric-streams	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	list-metrics	-	-	refused:unported_customization	native in=NextToken out=NextToken more=- result=Metrics,OwningAccounts keep=- limit=-	2010-08-01
-cloudwatch	list-tags-for-resource	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	put-alarm-mute-rule	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	put-anomaly-detector	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	put-composite-alarm	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	put-dashboard	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	put-insight-rule	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	put-log-alarm	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	put-managed-insight-rules	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	put-metric-alarm	-	-	refused:unported_customization	-	2010-08-01
+cloudwatch	associate-dataset-kms-key	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	create-resource-metrics-configuration	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	delete-alarm-mute-rule	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	delete-alarms	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	delete-anomaly-detector	-	-	no_arguments	-	2010-08-01
+cloudwatch	delete-dashboards	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	delete-insight-rules	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	delete-metric-stream	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	delete-resource-metrics-configuration	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	describe-alarm-contributors	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	describe-alarm-history	-	-	no_arguments	native in=NextToken out=NextToken more=- result=AlarmHistoryItems keep=- limit=MaxRecords	2010-08-01
+cloudwatch	describe-alarms	-	-	no_arguments	native in=NextToken out=NextToken more=- result=MetricAlarms,CompositeAlarms,LogAlarms keep=- limit=MaxRecords	2010-08-01
+cloudwatch	describe-alarms-for-metric	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	describe-anomaly-detectors	-	-	no_arguments	native in=NextToken out=NextToken more=- result=AnomalyDetectors keep=- limit=MaxResults	2010-08-01
+cloudwatch	describe-insight-rules	-	-	no_arguments	-	2010-08-01
+cloudwatch	disable-alarm-actions	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	disable-insight-rules	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	disassociate-dataset-kms-key	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	enable-alarm-actions	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	enable-insight-rules	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-alarm-mute-rule	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-dashboard	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-dataset	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-insight-rule-report	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-metric-data	-	-	scalar_arguments	native in=NextToken out=NextToken more=- result=MetricDataResults,Messages keep=- limit=MaxDatapoints	2010-08-01
+cloudwatch	get-metric-statistics	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-metric-stream	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-metric-widget-image	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-o-tel-enrichment	-	-	no_arguments	-	2010-08-01
+cloudwatch	get-resource-metrics-configuration	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	list-alarm-mute-rules	-	-	no_arguments	native in=NextToken out=NextToken more=- result=AlarmMuteRuleSummaries keep=- limit=MaxRecords	2010-08-01
+cloudwatch	list-dashboards	-	-	no_arguments	native in=NextToken out=NextToken more=- result=DashboardEntries keep=- limit=-	2010-08-01
+cloudwatch	list-managed-insight-rules	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	list-metric-streams	-	-	no_arguments	-	2010-08-01
+cloudwatch	list-metrics	-	-	no_arguments	native in=NextToken out=NextToken more=- result=Metrics,OwningAccounts keep=- limit=-	2010-08-01
+cloudwatch	list-tags-for-resource	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	put-alarm-mute-rule	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	put-anomaly-detector	-	-	no_arguments	-	2010-08-01
+cloudwatch	put-composite-alarm	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	put-dashboard	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	put-insight-rule	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	put-log-alarm	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	put-managed-insight-rules	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	put-metric-alarm	-	-	scalar_arguments	-	2010-08-01
 cloudwatch	put-metric-data	unsupported_trait	requestcompression	refused:unsupported_trait	-	2010-08-01
-cloudwatch	put-metric-stream	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	set-alarm-state	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	start-metric-streams	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	start-o-tel-enrichment	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	stop-metric-streams	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	stop-o-tel-enrichment	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	tag-resource	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	untag-resource	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	update-otel-enrichment	-	-	refused:unported_customization	-	2010-08-01
-cloudwatch	update-resource-metrics-configuration	-	-	refused:unported_customization	-	2010-08-01
+cloudwatch	put-metric-stream	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	set-alarm-state	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	start-metric-streams	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	start-o-tel-enrichment	-	-	no_arguments	-	2010-08-01
+cloudwatch	stop-metric-streams	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	stop-o-tel-enrichment	-	-	no_arguments	-	2010-08-01
+cloudwatch	tag-resource	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	untag-resource	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	update-otel-enrichment	-	-	no_arguments	-	2010-08-01
+cloudwatch	update-resource-metrics-configuration	-	-	scalar_arguments	-	2010-08-01
+cloudwatch	get-otel-enrichment	-	-	no_arguments	-	2010-08-01
+cloudwatch	start-otel-enrichment	-	-	no_arguments	-	2010-08-01
+cloudwatch	stop-otel-enrichment	-	-	no_arguments	-	2010-08-01
 cloudwatchomni	create-access-grant	-	-	scalar_arguments	-	2025-01-01
 cloudwatchomni	create-access-profile	-	-	scalar_arguments	-	2025-01-01
 cloudwatchomni	create-alert	-	-	scalar_arguments	-	2025-01-01
@@ -17560,19 +17560,20 @@ signer	start-signing-job	-	-	scalar_arguments	-	2017-08-25
 signer	tag-resource	-	-	scalar_arguments	-	2017-08-25
 signer	untag-resource	-	-	scalar_arguments	-	2017-08-25
 signer-data	get-revocation-status	-	-	scalar_arguments	-	2017-08-25
-signin	create-bearer-token	-	-	refused:unported_customization	-	2023-01-01
-signin	create-o-auth2-token	-	-	refused:unported_customization	-	2023-01-01
-signin	create-o-auth2-token-with-iam	-	-	refused:unported_customization	-	2023-01-01
-signin	create-o-auth2-token-with-token-exchange	-	-	refused:unported_customization	-	2023-01-01
-signin	delete-console-authorization-configuration	-	-	refused:unported_customization	-	2023-01-01
-signin	delete-resource-permission-statement	-	-	refused:unported_customization	-	2023-01-01
-signin	get-console-authorization-configuration	-	-	refused:unported_customization	-	2023-01-01
-signin	get-resource-policy	-	-	refused:unported_customization	-	2023-01-01
-signin	introspect-o-auth2-token-with-iam	-	-	refused:unported_customization	-	2023-01-01
-signin	list-resource-permission-statements	-	-	refused:unported_customization	native in=nextToken out=nextToken more=- result=permissionStatements keep=- limit=maxResults	2023-01-01
-signin	put-console-authorization-configuration	-	-	refused:unported_customization	-	2023-01-01
-signin	put-resource-permission-statement	-	-	refused:unported_customization	-	2023-01-01
-signin	revoke-o-auth2-token-with-iam	-	-	refused:unported_customization	-	2023-01-01
+signin	create-bearer-token	-	-	scalar_arguments	-	2023-01-01
+signin	create-o-auth2-token	-	-	scalar_arguments	-	2023-01-01
+signin	delete-console-authorization-configuration	-	-	no_arguments	-	2023-01-01
+signin	delete-resource-permission-statement	-	-	scalar_arguments	-	2023-01-01
+signin	get-console-authorization-configuration	-	-	no_arguments	-	2023-01-01
+signin	get-resource-policy	-	-	no_arguments	-	2023-01-01
+signin	list-resource-permission-statements	-	-	no_arguments	native in=nextToken out=nextToken more=- result=permissionStatements keep=- limit=maxResults	2023-01-01
+signin	put-console-authorization-configuration	-	-	no_arguments	-	2023-01-01
+signin	put-resource-permission-statement	-	-	no_arguments	-	2023-01-01
+signin	create-oauth2-token	-	-	scalar_arguments	-	2023-01-01
+signin	create-oauth2-token-with-iam	-	-	scalar_arguments	-	2023-01-01
+signin	introspect-oauth2-token-with-iam	-	-	scalar_arguments	-	2023-01-01
+signin	revoke-oauth2-token-with-iam	-	-	scalar_arguments	-	2023-01-01
+signin	create-oauth2-token-with-token-exchange	-	-	scalar_arguments	-	2023-01-01
 simpledbv2	get-export	-	-	scalar_arguments	-	2025-09-26
 simpledbv2	list-exports	-	-	no_arguments	native in=nextToken out=nextToken more=- result=exportSummaries keep=- limit=maxResults	2025-09-26
 simpledbv2	start-domain-export	-	-	scalar_arguments	-	2025-09-26

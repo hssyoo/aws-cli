@@ -38,46 +38,28 @@ impl TransferResult {
         Self::from_crt_error(INVALID_ARGUMENT_ERROR_CODE)
     }
 }
-/// Reads `<Error><Code>` and `<Message>` out of an S3 error response body
-/// as botocore reads them ([`error_body`]), which reports the HTTP status
-/// instead when the body is not UTF-8 or not well-formed XML, so such a body
-/// leaves both empty. The message is copied whole, as botocore keeps it.
-/// The region and whether it can be trusted still come from the CRT's
-/// parser, whose reading redirects have always used: a body whose fields
-/// it cannot decode leaves the region untrusted.
+/// Reads `<Error><Code>`, `<Message>` and `<Region>` out of an S3 error
+/// response body as botocore reads them ([`error_body`]). A body that is not
+/// UTF-8 or not well-formed XML, which botocore reports by its HTTP status
+/// instead, leaves the fields empty and the region untrusted. The message
+/// is copied whole, as botocore keeps it.
 pub fn parse_service_error_body(body: &[u8], error: &mut ServiceError) {
     if body.is_empty() {
         return;
     }
-    let mut region = BoundedText::default();
-    error.region_body_invalid = crt_error_scan(body, &mut region).is_err();
-    error.region_body = region;
     let Some(fields) = error_body::read(body) else {
+        error.region_body_invalid = true;
         return;
     };
     if let Some(code) = fields.code {
-        error.code.set(&code.text());
+        error.code.set(code.as_bytes());
     }
     if let Some(message) = fields.message {
-        error.message = message.text();
+        error.message = message.into_bytes();
     }
-}
-fn crt_error_scan(body: &[u8], region: &mut BoundedText<REGION_MAX>) -> Result<(), i32> {
-    listing::parse_document(body, &mut |root| {
-        if root.name() != b"Error" {
-            return Ok(());
-        }
-        root.children(&mut |child| {
-            match child.name().as_slice() {
-                b"Code" | b"Message" => {
-                    listing::xml_text(&child.body()?)?;
-                }
-                b"Region" => region.set(&listing::xml_text(&child.body()?)?),
-                _ => {}
-            }
-            Ok(())
-        })
-    })
+    if let Some(region) = fields.region {
+        error.region_body.set(region.as_bytes());
+    }
 }
 /// # Safety
 /// `raw` must be the view the shim passed to the running finish callback.

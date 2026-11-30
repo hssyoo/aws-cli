@@ -181,7 +181,7 @@ fn parser_rejects_bad_roots_sizes_escapes_and_preserves_sink_failure() {
         ),
         (
             b"<ListBucketResult><Contents><Key>&undefined;</Key></Contents></ListBucketResult>",
-            crate::s3::ListLocalError::InvalidXmlText,
+            crate::s3::ListLocalError::MalformedXml,
         ),
     ] {
         let mut parsed = parse::State::default();
@@ -256,7 +256,7 @@ fn query_values_are_quoted_with_nothing_safe() {
     expect_path(b"", query, None, "/?prefix=Az09-._~%2F%20%25%2B%FF%C3%A9");
     assert_eq!(
         query.build_path(b"", None),
-        format!("/?prefix={}", sigv4::quote_bytes(query.prefix, "")).as_bytes()
+        format!("/?prefix={}", pytext::urllib::quote_bytes(query.prefix, "")).as_bytes()
     );
 }
 fn expect_path(base: &[u8], query: Query<'_>, token: Option<&[u8]>, expected: &str) {

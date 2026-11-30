@@ -3,8 +3,8 @@
 //! invocation.
 use crate::admit::Outcome;
 use awscli_argparse::ParseResult;
+use botocore_runtime::user_agent::Versions;
 use cli_core::cli_error::PythonReason;
-use cli_core::client_config::user_agent::Versions;
 use client::endpoint::EndpointData;
 use client::runtime_plugin::Customization;
 use command::models::ModelSource;
@@ -12,13 +12,17 @@ use command::{Admission, Binder, Bound, Needs};
 
 /// Every model operation the search path's models define, admitted with
 /// the client's customization table, its clients trusting the payload's CA
-/// bundle when nothing configures another.
+/// bundle when nothing configures another, their credential chains walking
+/// with the services [`ServiceSource::with_services`] builds.
 #[derive(Debug)]
 pub struct ServiceSource<'a> {
     models: ModelSource<'a>,
     customizations: &'static [&'static Customization],
     embedded_trust: Option<&'static [u8]>,
     versions: Versions<'static>,
+    services: crate::invoke::ServicesFactory,
+    /// Each service's `wait` command, loaded once ([`Self::waiters`]).
+    pub(crate) waiters: command::models::Cache<(String, Option<crate::wait::ServiceWaiters>)>,
 }
 
 impl<'a> ServiceSource<'a> {
@@ -33,7 +37,17 @@ impl<'a> ServiceSource<'a> {
             customizations,
             embedded_trust,
             versions,
+            services: offline,
+            waiters: command::models::Cache::new(),
         }
+    }
+    /// This source, its invocations' credential chains walking with the
+    /// services `services` builds: the binary's, which the `s3` commands'
+    /// chains walk with too. A source without them (the table tools')
+    /// reaches no metadata service.
+    #[must_use]
+    pub fn with_services(self, services: crate::invoke::ServicesFactory) -> Self {
+        Self { services, ..self }
     }
     pub const fn models(&self) -> &ModelSource<'a> {
         &self.models
@@ -80,34 +94,67 @@ impl Binder for ServiceSource<'_> {
             .map_err(Admission::Python)?;
         let outcome = crate::admit::admit(&self.models, self.customizations, parsed)
             .map_err(Admission::Python)?;
-        let command = match &outcome {
-            Outcome::Call(admitted) => &admitted.command,
-            Outcome::Raised { command, .. } => command,
-        };
-        let service = self
-            .models
-            .service(command)
-            .ok_or(Admission::Python(PythonReason::UnsupportedSubcommand))?;
-        let service_id = service
-            .model
-            .facts()
-            .hyphenized_service_id()
-            .unwrap_or_else(|| command.clone());
         let admitted = match outcome {
             Outcome::Call(admitted) => *admitted,
-            Outcome::Raised { failure, .. } => {
-                return Ok(Bound {
-                    invocation: Box::new(crate::invoke::Raised(failure)),
-                    needs: Needs {
-                        service: service_id.into(),
-                        reads_s3_settings: false,
-                    },
-                });
-            }
+            Outcome::Raised { command, failure } => return Ok(self.raised(&command, failure)),
         };
+        let (invocation, needs) = self.invocation(admitted, query)?;
+        Ok(Bound {
+            invocation: Box::new(invocation),
+            needs,
+        })
+    }
+}
+
+impl ServiceSource<'_> {
+    /// The client's customization table.
+    pub const fn customizations(&self) -> &'static [&'static Customization] {
+        self.customizations
+    }
+
+    /// The hyphenized service id of the root `command`, which the
+    /// configured-endpoint lookup keys on.
+    fn service_id(&self, command: &str) -> Option<String> {
+        let service = self.models.service(command)?;
+        let id = service.model.facts().hyphenized_service_id();
+        Some(id.unwrap_or_else(|| command.to_owned()))
+    }
+
+    /// The invocation of a parse whose `operation-args-parsed` handler
+    /// raised `failure`, for the root `command`.
+    pub(crate) fn raised(
+        &self,
+        command: &str,
+        failure: cli_core::cli_error::CommandFailure,
+    ) -> Bound {
+        let service = self
+            .service_id(command)
+            .unwrap_or_else(|| command.to_owned());
+        Bound {
+            invocation: Box::new(crate::invoke::Raised(failure)),
+            needs: Needs {
+                service: service.into(),
+            },
+        }
+    }
+
+    /// The invocation of `admitted`, its response searched with `query`,
+    /// and what it needs.
+    pub(crate) fn invocation(
+        &self,
+        admitted: crate::admit::Admitted,
+        query: Option<crate::query::Query>,
+    ) -> Result<(crate::invoke::ServiceInvocation, Needs), Admission> {
+        let unsupported = Admission::Python(PythonReason::UnsupportedSubcommand);
+        let service = self.models.service(&admitted.command).ok_or(unsupported)?;
+        let service_id = self.service_id(&admitted.command).ok_or(unsupported)?;
+        // A model client's settings scope (`Scope::Service`) assumes a
+        // client that reads none of the `s3` block's settings.
+        if reads_s3_settings(&admitted.endpoints) {
+            return Err(Admission::Python(PythonReason::EndpointSetting));
+        }
         let needs = Needs {
             service: service_id.into(),
-            reads_s3_settings: reads_s3_settings(&admitted.endpoints),
         };
         let invocation = crate::invoke::ServiceInvocation::new(
             admitted,
@@ -116,13 +163,20 @@ impl Binder for ServiceSource<'_> {
             needs.service.clone().into_owned(),
             self.embedded_trust,
             self.versions,
+            self.services,
         )
         .with_query(query);
-        Ok(Bound {
-            invocation: Box::new(invocation),
-            needs,
-        })
+        Ok((invocation, needs))
     }
+}
+
+/// The services of a source the binary gave none: no metadata service.
+fn offline(
+    _: client::transport::crt::Trust,
+    _: &cli_core::SnapshotEnv,
+    _: bool,
+) -> ::credentials::Services {
+    ::credentials::Services::offline()
 }
 
 /// Whether a client with `endpoints` reads the `s3` block's settings: its

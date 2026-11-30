@@ -172,6 +172,7 @@ fn named(unsupported: &Unsupported) -> String {
         | Unsupported::Hook(name) => name.clone(),
         Unsupported::StartingToken(why) => (*why).to_owned(),
         Unsupported::Paginator(refused) => refused.to_string(),
+        Unsupported::RetryMode(mode) => format!("{mode:?}"),
         Unsupported::OperationContextParams
         | Unsupported::UnsignedPayload
         | Unsupported::EndpointHeaders

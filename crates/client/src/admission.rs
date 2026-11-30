@@ -7,7 +7,9 @@
 use crate::endpoint::EndpointData;
 use crate::runtime_plugin::Customization;
 use model::paginators::{Config, Refused};
-use model::schema::{Flag, OperationSchema, Schema, ShapeType, traits};
+#[cfg(doc)]
+use model::schema::Support;
+use model::schema::{Flag, OperationSchema, Schema, ShapeType, TraitId, traits};
 use model::shapes::Model;
 use model::validate::Undecided;
 
@@ -56,6 +58,9 @@ pub enum Unsupported {
     /// The operation's paginator entry, one the native paginator does not
     /// run.
     Paginator(Refused),
+    /// A retry mode the client does not implement
+    /// ([`botocore_runtime::retry::RetryMode::is_implemented`]).
+    RetryMode(botocore_runtime::retry::RetryMode),
 }
 
 impl std::fmt::Display for Unsupported {
@@ -75,6 +80,7 @@ impl std::fmt::Display for Unsupported {
             Self::Hook(reason) => write!(f, "a customization: {reason}"),
             Self::StartingToken(why) => write!(f, "a starting token with {why}"),
             Self::Paginator(refused) => refused.fmt(f),
+            Self::RetryMode(mode) => write!(f, "the {mode:?} retry mode"),
         }
     }
 }
@@ -105,15 +111,10 @@ pub fn static_refusal(
     if let Some(uninterpreted) = model.schema().uninterpreted_reached(operation).first() {
         return Some(Unsupported::Trait(uninterpreted.key.to_string()));
     }
-    if let Some(unsupported) = unimplemented_trait(operation).or_else(|| streams(model, operation))
-    {
-        return Some(unsupported);
-    }
-    if operation.operation_context_params().next().is_some() {
-        return Some(Unsupported::OperationContextParams);
-    }
-    if let Some(unsupported) = crate::auth::static_refusal(model, service, operation) {
-        return Some(unsupported);
+    for (_, refuses) in REFUSED {
+        if let Some(unsupported) = refuses(model, service, operation) {
+            return Some(unsupported);
+        }
     }
     if let Some(name) = crate::endpoint::missing_builtin(endpoints, service, customizations) {
         return Some(Unsupported::Builtin(name));
@@ -127,6 +128,37 @@ pub fn static_refusal(
         .cloned()
         .map(Unsupported::Paginator)
 }
+
+/// What refuses an operation that reaches a trait.
+type Refuses = fn(&Model, &str, OperationSchema<'_>) -> Option<Unsupported>;
+
+/// The check of every trait the model declares [`Support::Refused`], in the
+/// order a caller meets them; the tests hold its traits to the
+/// declarations, so a trait declared refused cannot go unchecked.
+pub(crate) const REFUSED: [(&[TraitId], Refuses); 4] = [
+    (
+        &[
+            traits::CLIENT_DISCOVERED_ENDPOINT,
+            traits::ENDPOINT_OPERATION,
+            traits::REQUEST_COMPRESSION,
+        ],
+        |_, _, operation| unimplemented_trait(operation),
+    ),
+    (
+        &[traits::EVENT_STREAM, traits::STREAMING],
+        |model, _, operation| streams(model, operation),
+    ),
+    (&[traits::OPERATION_CONTEXT_PARAMS], |_, _, operation| {
+        let any = operation.operation_context_params().next().is_some();
+        any.then_some(Unsupported::OperationContextParams)
+    }),
+    // The signer the auth type picks decides these, and S3's refuses a
+    // streaming input it would sign.
+    (
+        &[traits::AUTH, traits::AUTH_TYPE, traits::UNSIGNED_PAYLOAD],
+        crate::auth::static_refusal,
+    ),
+];
 
 /// An event stream at either end of the operation, which botocore reads
 /// from the top-level members (`OperationModel.has_event_stream_input`,

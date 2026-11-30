@@ -103,13 +103,7 @@ fn every_other_value_is_unconverted() {
 }
 
 #[test]
-fn civil_days_round_trip() {
-    let first = days_from_civil(2000, 1, 1).unwrap();
-    assert_eq!(first, 10_957);
-    for days in first..first + 146_097 {
-        let (year, month, day) = civil_from_days(days);
-        let year = u32::try_from(year).unwrap();
-        assert_eq!(days_from_civil(year, month, day), Some(days), "{days}");
-    }
-    assert_eq!(days_from_civil(9999, 12, 31), Some(LAST_DAY));
+fn the_last_day_is_9999_12_31() {
+    assert_eq!(date_seconds(9999, 12, 31), Some(LAST_DAY * SECONDS_PER_DAY));
+    assert_eq!(date_seconds(999, 12, 31), None);
 }

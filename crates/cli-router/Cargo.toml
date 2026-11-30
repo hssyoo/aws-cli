@@ -12,7 +12,13 @@ workspace = true
 [dependencies]
 awscli-argparse = { path = "../awscli-argparse" }
 awscli-config = { path = "../awscli-config" }
+botocore-runtime = { path = "../botocore-runtime" }
 cli-core = { path = "../cli-core" }
 command = { path = "../command" }
 credentials = { path = "../credentials" }
+
+[dev-dependencies]
+# The router's tests route the `s3` commands, whose entry the binary
+# registers.
 s3 = { path = "../s3" }
+

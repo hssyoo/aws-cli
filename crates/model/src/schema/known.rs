@@ -1,6 +1,17 @@
 //! Trait storage: Smithy trait ids, the typed slots code reads, and the
 //! views over the raw texts.
 //!
+//! The slots are botocore's reading of a description, addressed by Smithy
+//! ids: what a slot holds is what botocore reads from `service-2.json`
+//! (one `locationName`, a raw `location`, truthy C2J flags), and a codec
+//! reads that, never a Smithy trait's own semantics. A Smithy front-end
+//! lowers its traits into these slots (`jsonName` or `xmlName` by the
+//! protocol, `httpHeader` into `location` and `locationName`), and so
+//! cannot represent a model whose `jsonName` and `xmlName` differ or that
+//! serves two protocols with different names. The alternative, kept open:
+//! store Smithy's own traits and derive one botocore view per protocol in
+//! this crate, which the codecs would read instead of these slots.
+//!
 //! Every C2J key or Smithy trait lands in exactly one place: a slot, if any
 //! code reads it, else the cold map. [`KNOWN`] says which for each known id;
 //! an id it does not list is unknown, kept in the cold map and recorded as
@@ -26,18 +37,56 @@ pub enum Storage {
     Ignored,
 }
 
-/// One list generates [`KNOWN`] and the [`traits`] constants, so adding a
-/// trait cannot shift a hand-written index. Entries are only appended.
+/// Whether the native client does what botocore does with a trait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Support {
+    /// It does, for every value: the trait is implemented, or it has no
+    /// effect the native route could miss.
+    Implemented,
+    /// It leaves an operation that reaches the trait, for the values the
+    /// reason names, to Python: the client's admission refuses it, before
+    /// any credential, with one check per refused trait (its tests hold the
+    /// two in step).
+    Refused(&'static str),
+}
+
+/// One known trait: its id, storage, the C2J keys a C2J front-end reads it
+/// from (also its name in the projection), its flag bit, and its support.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Known {
+    pub id: &'static str,
+    pub storage: Storage,
+    /// The `service-2.json` keys of a shape, reference, operation or
+    /// `metadata` that the C2J front-end translates into this trait.
+    pub c2j: &'static [&'static str],
+    pub flag: Option<Flag>,
+    pub support: Support,
+}
+
+/// The single declaration of every known trait. It generates [`KNOWN`],
+/// the [`traits`] constants and [`FLAGS`], so adding a trait cannot shift
+/// a hand-written index; the C2J key `match`es and the projection's tables
+/// are tested against it. Entries are only appended. Each row:
+/// `NAME = "id" => Storage [c2j keys] (flag Variant)?: Support`.
 macro_rules! known_traits {
-    ($($name:ident = $id:literal => $storage:ident,)*) => {
-        /// Every known trait id with its storage, in [`TraitId`] order.
-        pub const KNOWN: &[(&str, Storage)] = &[$(($id, Storage::$storage),)*];
+    ($($name:ident = $id:literal => $storage:ident [$($c2j:literal),*] $(flag $flag:ident)?:
+        $support:ident $(($reason:literal))?,)*) => {
+        /// Every known trait, in [`TraitId`] order.
+        pub const KNOWN: &[Known] = &[$(Known {
+            id: $id,
+            storage: Storage::$storage,
+            c2j: &[$($c2j),*],
+            flag: known_traits!(@flag $($flag)?),
+            support: Support::$support $(($reason))?,
+        },)*];
         /// One constant per [`KNOWN`] entry.
         pub mod traits {
             use super::TraitId;
             known_traits!(@ids 0; $($name)*);
         }
     };
+    (@flag $flag:ident) => { Some(Flag::$flag) };
+    (@flag) => { None };
     (@ids $index:expr; $name:ident $($rest:ident)*) => {
         pub const $name: TraitId = TraitId($index);
         known_traits!(@ids $index + 1; $($rest)*);
@@ -46,103 +95,149 @@ macro_rules! known_traits {
 }
 
 known_traits! {
-    SENSITIVE = "smithy.api#sensitive" => Slot,
-    XML_ATTRIBUTE = "smithy.api#xmlAttribute" => Slot,
-    XML_FLATTENED = "smithy.api#xmlFlattened" => Slot,
-    STREAMING = "smithy.api#streaming" => Slot,
-    EVENT_STREAM = "c2j#eventstream" => Slot,
-    EVENT_HEADER = "smithy.api#eventHeader" => Slot,
-    EVENT_PAYLOAD = "smithy.api#eventPayload" => Slot,
-    HOST_LABEL = "smithy.api#hostLabel" => Slot,
-    IDEMPOTENCY_TOKEN = "smithy.api#idempotencyToken" => Slot,
-    ERROR = "smithy.api#error" => Slot,
-    REQUIRES_LENGTH = "smithy.api#requiresLength" => Slot,
-    DEPRECATED = "smithy.api#deprecated" => Slot,
-    ENDPOINT_DISCOVERY_ID = "aws.api#clientEndpointDiscoveryId" => Slot,
-    JSON_VALUE = "c2j#jsonvalue" => Slot,
-    LOCATION = "c2j#location" => Slot,
-    LOCATION_NAME = "c2j#locationName" => Slot,
-    JSON_NAME = "smithy.api#jsonName" => Slot,
-    XML_NAME = "smithy.api#xmlName" => Slot,
-    EC2_QUERY_NAME = "aws.protocols#ec2QueryName" => Slot,
-    HTTP_PAYLOAD = "smithy.api#httpPayload" => Slot,
-    TIMESTAMP_FORMAT = "smithy.api#timestampFormat" => Slot,
-    XML_NAMESPACE = "smithy.api#xmlNamespace" => Slot,
-    REQUIRED = "smithy.api#required" => Slot,
-    ENUM = "smithy.api#enum" => Slot,
-    LENGTH = "smithy.api#length" => Slot,
-    RANGE = "smithy.api#range" => Slot,
-    PATTERN = "smithy.api#pattern" => Slot,
-    HTTP_ERROR = "smithy.api#httpError" => Slot,
-    AWS_QUERY_ERROR = "aws.protocols#awsQueryError" => Slot,
-    RETRYABLE = "smithy.api#retryable" => Slot,
-    CONTEXT_PARAM = "smithy.rules#contextParam" => Slot,
-    RESULT_WRAPPER = "c2j#resultWrapper" => Slot,
-    HTTP = "smithy.api#http" => Slot,
-    ENDPOINT = "smithy.api#endpoint" => Slot,
-    AUTH = "smithy.api#auth" => Slot,
-    AUTH_TYPE = "c2j#authtype" => Slot,
-    UNSIGNED_PAYLOAD = "aws.auth#unsignedPayload" => Slot,
-    HTTP_CHECKSUM_REQUIRED = "smithy.api#httpChecksumRequired" => Slot,
-    HTTP_CHECKSUM = "aws.protocols#httpChecksum" => Slot,
-    REQUEST_COMPRESSION = "smithy.api#requestCompression" => Slot,
-    CLIENT_DISCOVERED_ENDPOINT = "aws.api#clientDiscoveredEndpoint" => Slot,
-    ENDPOINT_OPERATION = "c2j#endpointoperation" => Slot,
-    STATIC_CONTEXT_PARAMS = "smithy.rules#staticContextParams" => Slot,
-    OPERATION_CONTEXT_PARAMS = "smithy.rules#operationContextParams" => Slot,
-    AWS_SERVICE = "aws.api#service" => Slot,
-    SIGV4 = "aws.auth#sigv4" => Slot,
-    AWS_QUERY_COMPATIBLE = "aws.protocols#awsQueryCompatible" => Slot,
-    CLIENT_CONTEXT_PARAMS = "smithy.rules#clientContextParams" => Slot,
-    AWS_JSON_1_0 = "aws.protocols#awsJson1_0" => Slot,
-    AWS_JSON_1_1 = "aws.protocols#awsJson1_1" => Slot,
-    REST_JSON_1 = "aws.protocols#restJson1" => Slot,
-    REST_XML = "aws.protocols#restXml" => Slot,
-    AWS_QUERY = "aws.protocols#awsQuery" => Slot,
-    EC2_QUERY = "aws.protocols#ec2Query" => Slot,
-    RPC_V2_CBOR = "smithy.protocols#rpcv2Cbor" => Slot,
-    EVENT = "c2j#event" => Cold,
-    DOCUMENT = "c2j#document" => Cold,
-    UNION = "c2j#union" => Cold,
-    MEDIA_TYPE = "smithy.api#mediaType" => Cold,
-    DOCUMENTATION = "smithy.api#documentation" => Ignored,
-    EXAMPLES = "smithy.api#examples" => Ignored,
-    TITLE = "smithy.api#title" => Ignored,
-    IDEMPOTENT = "smithy.api#idempotent" => Ignored,
-    READONLY = "smithy.api#readonly" => Ignored,
-    SPARSE = "smithy.api#sparse" => Ignored,
-    TAGS = "smithy.api#tags" => Ignored,
+    SENSITIVE = "smithy.api#sensitive" => Slot ["sensitive"] flag Sensitive: Implemented,
+    XML_ATTRIBUTE = "smithy.api#xmlAttribute" => Slot ["xmlAttribute"] flag XmlAttribute:
+        Implemented,
+    XML_FLATTENED = "smithy.api#xmlFlattened" => Slot ["flattened"] flag XmlFlattened: Implemented,
+    STREAMING = "smithy.api#streaming" => Slot ["streaming"] flag Streaming:
+        Refused("a streaming member that is not its end's blob payload, or one S3 would sign"),
+    EVENT_STREAM = "c2j#eventstream" => Slot ["eventstream"] flag EventStream:
+        Refused("an event stream at either end"),
+    // Read only inside an event stream, which is refused.
+    EVENT_HEADER = "smithy.api#eventHeader" => Slot ["eventheader"] flag EventHeader: Implemented,
+    EVENT_PAYLOAD = "smithy.api#eventPayload" => Slot ["eventpayload"] flag EventPayload:
+        Implemented,
+    HOST_LABEL = "smithy.api#hostLabel" => Slot ["hostLabel"] flag HostLabel: Implemented,
+    IDEMPOTENCY_TOKEN = "smithy.api#idempotencyToken" => Slot ["idempotencyToken"]
+        flag IdempotencyToken: Implemented,
+    ERROR = "smithy.api#error" => Slot ["exception"] flag Error: Implemented,
+    REQUIRES_LENGTH = "smithy.api#requiresLength" => Slot ["requiresLength"] flag RequiresLength:
+        Implemented,
+    DEPRECATED = "smithy.api#deprecated" => Slot ["deprecated"] flag Deprecated: Implemented,
+    // Read only by endpoint discovery, which runs only where it is required.
+    ENDPOINT_DISCOVERY_ID = "aws.api#clientEndpointDiscoveryId" => Slot ["endpointdiscoveryid"]
+        flag EndpointDiscoveryId: Implemented,
+    JSON_VALUE = "c2j#jsonvalue" => Slot ["jsonvalue"] flag JsonValue: Implemented,
+    LOCATION = "c2j#location" => Slot ["location"]: Implemented,
+    LOCATION_NAME = "c2j#locationName" => Slot ["locationName"]: Implemented,
+    // The body names: botocore has one `locationName` per member, so a
+    // Smithy front-end translates the protocol's family into the
+    // `c2j#locationName` slot, as it does the HTTP bindings below.
+    JSON_NAME = "smithy.api#jsonName" => Ignored []: Implemented,
+    XML_NAME = "smithy.api#xmlName" => Ignored []: Implemented,
+    EC2_QUERY_NAME = "aws.protocols#ec2QueryName" => Slot ["queryName"]: Implemented,
+    HTTP_PAYLOAD = "smithy.api#httpPayload" => Slot ["payload"]: Implemented,
+    TIMESTAMP_FORMAT = "smithy.api#timestampFormat" => Slot ["timestampFormat"]: Implemented,
+    XML_NAMESPACE = "smithy.api#xmlNamespace" => Slot ["xmlNamespace"]: Implemented,
+    REQUIRED = "smithy.api#required" => Slot ["required"]: Implemented,
+    ENUM = "smithy.api#enum" => Slot ["enum"]: Implemented,
+    LENGTH = "smithy.api#length" => Slot ["min", "max"]: Implemented,
+    RANGE = "smithy.api#range" => Slot ["min", "max"]: Implemented,
+    PATTERN = "smithy.api#pattern" => Slot ["pattern"]: Implemented,
+    HTTP_ERROR = "smithy.api#httpError" => Slot ["error"]: Implemented,
+    AWS_QUERY_ERROR = "aws.protocols#awsQueryError" => Slot ["error"]: Implemented,
+    RETRYABLE = "smithy.api#retryable" => Slot ["retryable"]: Implemented,
+    CONTEXT_PARAM = "smithy.rules#contextParam" => Slot ["contextParam"]: Implemented,
+    RESULT_WRAPPER = "c2j#resultWrapper" => Slot ["resultWrapper"]: Implemented,
+    HTTP = "smithy.api#http" => Slot ["http"]: Implemented,
+    ENDPOINT = "smithy.api#endpoint" => Slot ["endpoint"]: Implemented,
+    AUTH = "smithy.api#auth" => Slot ["auth"]:
+        Refused("an auth type the client cannot sign with"),
+    AUTH_TYPE = "c2j#authtype" => Slot ["authtype"]:
+        Refused("an auth type the client cannot sign with"),
+    UNSIGNED_PAYLOAD = "aws.auth#unsignedPayload" => Slot ["unsignedPayload"]:
+        Refused("an unsigned payload under SigV4"),
+    // `crate::checksum` in the client refuses, in prepare, what it leaves
+    // to Python: a decision that needs the configuration.
+    HTTP_CHECKSUM_REQUIRED = "smithy.api#httpChecksumRequired" => Slot ["httpChecksumRequired"]:
+        Implemented,
+    HTTP_CHECKSUM = "aws.protocols#httpChecksum" => Slot ["httpChecksum"]: Implemented,
+    REQUEST_COMPRESSION = "smithy.api#requestCompression" => Slot ["requestcompression"]:
+        Refused("request compression"),
+    CLIENT_DISCOVERED_ENDPOINT = "aws.api#clientDiscoveredEndpoint" => Slot ["endpointdiscovery"]:
+        Refused("required endpoint discovery (botocore's default mode discovers only then)"),
+    ENDPOINT_OPERATION = "c2j#endpointoperation" => Slot ["endpointoperation"]:
+        Refused("the discovery operation, which botocore sends with x-amz-api-version"),
+    STATIC_CONTEXT_PARAMS = "smithy.rules#staticContextParams" => Slot ["staticContextParams"]:
+        Implemented,
+    OPERATION_CONTEXT_PARAMS = "smithy.rules#operationContextParams" => Slot
+        ["operationContextParams"]:
+        Refused("operation context parameters, which botocore evaluates with JMESPath"),
+    AWS_SERVICE = "aws.api#service" => Slot ["apiVersion", "endpointPrefix", "serviceId"]:
+        Implemented,
+    SIGV4 = "aws.auth#sigv4" => Slot ["signingName"]: Implemented,
+    AWS_QUERY_COMPATIBLE = "aws.protocols#awsQueryCompatible" => Slot ["awsQueryCompatible"]:
+        Implemented,
+    CLIENT_CONTEXT_PARAMS = "smithy.rules#clientContextParams" => Slot ["clientContextParams"]:
+        Implemented,
+    // A protocol the client does not implement is refused by its protocol
+    // registry, before any trait.
+    AWS_JSON_1_0 = "aws.protocols#awsJson1_0" => Slot ["protocol", "protocols", "jsonVersion"]:
+        Implemented,
+    AWS_JSON_1_1 = "aws.protocols#awsJson1_1" => Slot ["protocol", "protocols", "jsonVersion"]:
+        Implemented,
+    REST_JSON_1 = "aws.protocols#restJson1" => Slot ["protocol", "protocols"]: Implemented,
+    REST_XML = "aws.protocols#restXml" => Slot ["protocol", "protocols"]: Implemented,
+    AWS_QUERY = "aws.protocols#awsQuery" => Slot ["protocol", "protocols"]: Implemented,
+    EC2_QUERY = "aws.protocols#ec2Query" => Slot ["protocol", "protocols"]: Implemented,
+    RPC_V2_CBOR = "smithy.protocols#rpcv2Cbor" => Slot ["protocol", "protocols"]: Implemented,
+    // Read only inside an event stream, which is refused.
+    EVENT = "c2j#event" => Cold ["event"]: Implemented,
+    DOCUMENT = "c2j#document" => Cold ["document"]: Implemented,
+    UNION = "c2j#union" => Cold ["union"]: Implemented,
+    MEDIA_TYPE = "smithy.api#mediaType" => Cold []: Implemented,
+    DOCUMENTATION = "smithy.api#documentation" => Ignored []: Implemented,
+    EXAMPLES = "smithy.api#examples" => Ignored []: Implemented,
+    TITLE = "smithy.api#title" => Ignored []: Implemented,
+    IDEMPOTENT = "smithy.api#idempotent" => Ignored []: Implemented,
+    READONLY = "smithy.api#readonly" => Ignored []: Implemented,
+    SPARSE = "smithy.api#sparse" => Ignored []: Implemented,
+    TAGS = "smithy.api#tags" => Ignored []: Implemented,
     // Structure markers and defaults botocore never reads: it applies no
     // default (a non-goal here too).
-    INPUT = "smithy.api#input" => Ignored,
-    OUTPUT = "smithy.api#output" => Ignored,
-    DEFAULT = "smithy.api#default" => Ignored,
+    INPUT = "smithy.api#input" => Ignored []: Implemented,
+    OUTPUT = "smithy.api#output" => Ignored []: Implemented,
+    DEFAULT = "smithy.api#default" => Ignored []: Implemented,
     // The HTTP bindings: a Smithy front-end translates each into the raw
     // `c2j#location` and `c2j#locationName` slots and stores the id itself
     // nowhere, so no model refuses on them and `has_trait` answers false
     // for them (translated, not queryable: `Schema::http_binding` is the
     // read).
-    HTTP_HEADER = "smithy.api#httpHeader" => Ignored,
-    HTTP_LABEL = "smithy.api#httpLabel" => Ignored,
-    HTTP_QUERY = "smithy.api#httpQuery" => Ignored,
-    HTTP_QUERY_PARAMS = "smithy.api#httpQueryParams" => Ignored,
-    HTTP_PREFIX_HEADERS = "smithy.api#httpPrefixHeaders" => Ignored,
-    HTTP_RESPONSE_CODE = "smithy.api#httpResponseCode" => Ignored,
+    HTTP_HEADER = "smithy.api#httpHeader" => Ignored []: Implemented,
+    HTTP_LABEL = "smithy.api#httpLabel" => Ignored []: Implemented,
+    HTTP_QUERY = "smithy.api#httpQuery" => Ignored []: Implemented,
+    HTTP_QUERY_PARAMS = "smithy.api#httpQueryParams" => Ignored []: Implemented,
+    HTTP_PREFIX_HEADERS = "smithy.api#httpPrefixHeaders" => Ignored []: Implemented,
+    HTTP_RESPONSE_CODE = "smithy.api#httpResponseCode" => Ignored []: Implemented,
 }
 
 impl TraitId {
     /// The known id with this text; `None` for an unknown trait.
     pub fn parse(text: &str) -> Option<Self> {
-        let index = KNOWN.iter().position(|(id, _)| *id == text)?;
+        let index = KNOWN.iter().position(|known| known.id == text)?;
         u16::try_from(index).ok().map(Self)
     }
 
     pub fn as_str(self) -> &'static str {
-        KNOWN[usize::from(self.0)].0
+        self.known().id
     }
 
     pub fn storage(self) -> Storage {
-        KNOWN[usize::from(self.0)].1
+        self.known().storage
+    }
+
+    pub fn support(self) -> Support {
+        self.known().support
+    }
+
+    /// Its declaration.
+    pub fn known(self) -> &'static Known {
+        &KNOWN[usize::from(self.0)]
+    }
+
+    /// Every known id, in [`KNOWN`] order.
+    pub fn all() -> impl ExactSizeIterator<Item = Self> {
+        (0..KNOWN.len()).map(|index| Self(u16::try_from(index).unwrap_or(u16::MAX)))
     }
 }
 
@@ -166,23 +261,20 @@ pub enum Flag {
     JsonValue = 1 << 13,
 }
 
-/// Each flag with its trait id.
-pub const FLAGS: [(Flag, TraitId); 14] = [
-    (Flag::Sensitive, traits::SENSITIVE),
-    (Flag::XmlAttribute, traits::XML_ATTRIBUTE),
-    (Flag::XmlFlattened, traits::XML_FLATTENED),
-    (Flag::Streaming, traits::STREAMING),
-    (Flag::EventStream, traits::EVENT_STREAM),
-    (Flag::EventHeader, traits::EVENT_HEADER),
-    (Flag::EventPayload, traits::EVENT_PAYLOAD),
-    (Flag::HostLabel, traits::HOST_LABEL),
-    (Flag::IdempotencyToken, traits::IDEMPOTENCY_TOKEN),
-    (Flag::Error, traits::ERROR),
-    (Flag::RequiresLength, traits::REQUIRES_LENGTH),
-    (Flag::Deprecated, traits::DEPRECATED),
-    (Flag::EndpointDiscoveryId, traits::ENDPOINT_DISCOVERY_ID),
-    (Flag::JsonValue, traits::JSON_VALUE),
-];
+/// Each flag with its trait id, from the [`KNOWN`] rows that name one.
+pub const FLAGS: [(Flag, TraitId); 14] = {
+    let mut flags = [(Flag::Sensitive, TraitId(0)); 14];
+    let (mut index, mut count): (u16, usize) = (0, 0);
+    while (index as usize) < KNOWN.len() {
+        if let Some(flag) = KNOWN[index as usize].flag {
+            flags[count] = (flag, TraitId(index));
+            count += 1;
+        }
+        index += 1;
+    }
+    assert!(count == flags.len(), "one FLAGS entry per flag row");
+    flags
+};
 
 /// The boolean traits a schema carries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -249,8 +341,6 @@ pub struct KnownTraits {
     pub location: Option<StrId>,
     /// Raw C2J `locationName` (botocore's `serialization['name']`).
     pub location_name: Option<StrId>,
-    pub json_name: Option<StrId>,
-    pub xml_name: Option<StrId>,
     pub ec2_query_name: Option<StrId>,
     /// A structure's payload member name; it may name no member.
     pub payload: Option<StrId>,
@@ -285,8 +375,6 @@ impl KnownTraits {
             flags: TraitFlags(self.flags.0 | over.flags.0),
             location: pick(&over.location, &self.location),
             location_name: pick(&over.location_name, &self.location_name),
-            json_name: pick(&over.json_name, &self.json_name),
-            xml_name: pick(&over.xml_name, &self.xml_name),
             ec2_query_name: pick(&over.ec2_query_name, &self.ec2_query_name),
             payload: pick(&over.payload, &self.payload),
             timestamp_format: pick(&over.timestamp_format, &self.timestamp_format),
@@ -308,8 +396,6 @@ impl KnownTraits {
         let single = [
             self.location,
             self.location_name,
-            self.json_name,
-            self.xml_name,
             self.ec2_query_name,
             self.payload,
             self.timestamp_format,
@@ -337,8 +423,6 @@ impl KnownTraits {
         let present = match id {
             traits::LOCATION => self.location.is_some(),
             traits::LOCATION_NAME => self.location_name.is_some(),
-            traits::JSON_NAME => self.json_name.is_some(),
-            traits::XML_NAME => self.xml_name.is_some(),
             traits::EC2_QUERY_NAME => self.ec2_query_name.is_some(),
             traits::HTTP_PAYLOAD => self.payload.is_some(),
             traits::TIMESTAMP_FORMAT => self.timestamp_format.is_some(),

@@ -6,8 +6,7 @@
 //! [`TABLE`] is the table a client chooses from
 //! (`ServicePlugins::for_service`).
 #![forbid(unsafe_code)]
-use cli_core::cli_error::PythonReason;
-use client::hooks::{Basis, HookError, Refusal, Scope, SettingDefault};
+use client::hooks::{Basis, HookError, Refusal, RouterReason, Scope, SettingDefault};
 use client::interceptors::InterceptorContext;
 use client::retry::{Attempt, RetryDecision};
 use client::runtime_components::ClassifyRetry;
@@ -94,7 +93,7 @@ pub static CORE: Customization = Customization {
             "botocore.handlers._set_auth_scheme_preference_signer",
             Basis::Inert {
                 acts_when: "auth_scheme_preference is configured",
-                refused_as: Refusal::Router(PythonReason::ClientSetting),
+                refused_as: Refusal::Router(RouterReason::ClientSetting),
             },
         ),
         (
@@ -117,14 +116,14 @@ pub static CORE: Customization = Customization {
             Basis::Inert {
                 acts_when: "a hand-written command calls generate_presigned_url (s3 presign, \
                             eks get-token, ec2-instance-connect, cloudfront sign)",
-                refused_as: Refusal::Router(PythonReason::UnsupportedCommand),
+                refused_as: Refusal::Router(RouterReason::UnsupportedCommand),
             },
         ),
         (
             "botocore.signers.add_generate_db_auth_token",
             Basis::Inert {
                 acts_when: "rds generate-db-auth-token, a hand-written command, calls the method",
-                refused_as: Refusal::Router(PythonReason::UnsupportedCommand),
+                refused_as: Refusal::Router(RouterReason::UnsupportedCommand),
             },
         ),
         (
@@ -133,7 +132,7 @@ pub static CORE: Customization = Customization {
                 acts_when: "dsql's generate-db-connect-auth-token or \
                             generate-db-connect-admin-auth-token, hand-written commands, \
                             call the methods",
-                refused_as: Refusal::Router(PythonReason::UnsupportedCommand),
+                refused_as: Refusal::Router(RouterReason::UnsupportedCommand),
             },
         ),
         (
@@ -178,7 +177,7 @@ pub static EC2: Customization = Customization {
         "botocore.handlers.ParameterAlias.alias_parameter_in_call",
         Basis::Inert {
             acts_when: "--cli-input-json gives Filters for an operation whose input has Filter",
-            refused_as: Refusal::Router(PythonReason::UnsupportedOption),
+            refused_as: Refusal::Router(RouterReason::UnsupportedOption),
         },
     )],
 };

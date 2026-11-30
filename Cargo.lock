@@ -51,6 +51,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "botocore-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "build-support"
 version = "0.1.0"
 dependencies = [
@@ -69,7 +76,10 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "libc",
+ "pyload",
+ "pytext",
 ]
 
 [[package]]
@@ -78,6 +88,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "command",
  "credentials",
@@ -89,10 +100,12 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "awscli-argparse",
+ "botocore-runtime",
  "cli-core",
  "credentials",
  "crt",
  "endpoint-rules",
+ "expat-xml",
  "http-wire",
  "jmespath",
  "model",
@@ -129,9 +142,12 @@ name = "credentials"
 version = "0.1.0"
 dependencies = [
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "http-wire",
+ "pytext",
  "serde_json",
+ "timestamp",
 ]
 
 [[package]]
@@ -139,12 +155,15 @@ name = "crt"
 version = "0.1.0"
 dependencies = [
  "arbitrary",
+ "botocore-runtime",
  "cli-core",
  "crt-sys",
+ "expat-xml",
  "http-wire",
  "libc",
  "model",
  "numa",
+ "pytext",
  "sha256",
  "sigv4",
  "timestamp",
@@ -202,6 +221,14 @@ name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+
+[[package]]
+name = "expat-xml"
+version = "0.1.0"
+dependencies = [
+ "pytext",
+ "serde_json",
+]
 
 [[package]]
 name = "fearless_simd"
@@ -326,6 +353,9 @@ dependencies = [
 [[package]]
 name = "pytext"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "python-fallback"
@@ -360,7 +390,9 @@ dependencies = [
  "arbitrary",
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
+ "command",
  "credentials",
  "crt",
  "endpoint-rules",
@@ -372,6 +404,7 @@ dependencies = [
  "pytext",
  "serde_json",
  "sigv4",
+ "timestamp",
 ]
 
 [[package]]
@@ -433,6 +466,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "cli-router",
  "client",
@@ -444,7 +478,9 @@ dependencies = [
  "jmespath",
  "model",
  "pyload",
+ "pytext",
  "service-errors",
+ "timestamp",
 ]
 
 [[package]]
@@ -478,6 +514,7 @@ version = "0.1.0"
 name = "sigv4"
 version = "0.1.0"
 dependencies = [
+ "pytext",
  "sha256",
  "timestamp",
 ]
