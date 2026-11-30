@@ -167,10 +167,12 @@ fn a_cargo_config_above_the_baseline_is_refused() -> Result<(), TaskError> {
     // `$CARGO_HOME`'s configuration is read by every build alike.
     assert!(foreign_configs(&source, Some(outer.join(".cargo"))).is_empty());
     // A directory outside any project has none.
-    let apart = scratch("apart")?.join("diff-baseline/sha/src");
+    let scratch_apart = scratch("apart")?;
+    let apart = scratch_apart.join("diff-baseline/sha/src");
     fs::create_dir_all(&apart)?;
     assert_eq!(foreign_configs(&apart, None), Vec::<PathBuf>::new());
     fs::remove_dir_all(&outer)?;
+    fs::remove_dir_all(&scratch_apart)?;
     Ok(())
 }
 
