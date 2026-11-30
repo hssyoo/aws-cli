@@ -7,7 +7,7 @@ use crate::runtime::BOTOCORE_ATTEMPTS_DEFAULT;
 use crate::s3::botocore_retry::{self, Attempts, ErrorKind, Quota};
 use crate::s3::{ListLocalError, ListResult, TransferResult};
 use crate::signal::lock;
-use cli_core::interrupt::Canceled;
+use process::interrupt::Canceled;
 use std::sync::Arc;
 use std::time::Instant;
 

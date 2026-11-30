@@ -1,7 +1,7 @@
 use super::*;
+use crate::CredentialSource;
 use crate::{Profile, Services, default_resolver};
-use cli_core::SnapshotEnv;
-use cli_core::command::CredentialSource;
+use ::process::SnapshotEnv;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn native_methods() -> Vec<&'static str> {

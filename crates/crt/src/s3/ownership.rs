@@ -1,7 +1,7 @@
 //! Injected ownership protocols shared by native callbacks and deterministic tests.
 use super::{CANCELED_ERROR_CODE, INVALID_ARGUMENT_ERROR_CODE, TransferResult};
 use crate::signal::{lock, wait};
-use cli_core::interrupt::{Registration, State};
+use process::interrupt::{Registration, State};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -90,7 +90,7 @@ impl<O: MetaRequestOps> Submission<O> {
         read(&lock(&self.ops))
     }
 }
-impl<O: MetaRequestOps + Send> cli_core::InterruptHook for Submission<O>
+impl<O: MetaRequestOps + Send> process::InterruptHook for Submission<O>
 where
     O::Handle: Send,
 {

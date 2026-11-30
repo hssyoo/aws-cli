@@ -244,7 +244,7 @@ fn what_the_fetcher_raises_stops_the_chain_and_fails_a_mandatory_refresh() -> Te
 #[test]
 #[cfg_attr(miri, ignore = "tries to start a process, which Miri cannot do")]
 fn the_service_is_asked_exactly_when_no_earlier_provider_is_selected() {
-    use cli_core::command::CredentialSource;
+    use crate::CredentialSource;
     let key = "aws_access_key_id = AKIDFILE\n";
     let secret = "aws_secret_access_key = file-secret\n";
     let process = "credential_process = /nonexistent/credential-helper\n";
@@ -273,7 +273,7 @@ fn the_service_is_asked_exactly_when_no_earlier_provider_is_selected() {
             // A provider that fails stops the walk short of the service too.
             let _ = crate::tests::assemble(&environment, &parsed, profile, no_container(), fetcher)
                 .load_credentials();
-            let predicted = CredentialSource::select(&environment, &parsed, cli_profile);
+            let predicted = CredentialSource::select(&environment, &parsed, Some(profile));
             assert_eq!(
                 asked.load(Ordering::SeqCst) == 1,
                 predicted == CredentialSource::DefaultChain,

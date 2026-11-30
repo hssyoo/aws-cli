@@ -36,6 +36,21 @@ pub fn select_or_default<'a>(env: &'a impl EnvMap, cli_profile: Option<&'a str>)
 pub fn is_explicit(cli_profile: Option<&str>) -> bool {
     cli_profile.is_some_and(|profile| !profile.is_empty())
 }
+/// The profile the credential chain reads, as [`credentials::Profile`]
+/// names it: `--profile`'s, which drops the environment provider, else
+/// the [`select`]ed or `default` one, or `None` when the environment's name
+/// is not Unicode, which the shared files have no section for.
+pub fn chain_profile<'a>(
+    env: &'a impl EnvMap,
+    cli_profile: Option<&'a str>,
+) -> Option<credentials::Profile<'a>> {
+    match cli_profile.filter(|_| is_explicit(cli_profile)) {
+        Some(profile) => Some(credentials::Profile::Explicit(profile)),
+        None => select_or_default(env, cli_profile)
+            .to_str()
+            .map(credentials::Profile::Ambient),
+    }
+}
 /// Whether the named profile has a section in the shared config file or
 /// the shared credentials file, which is what botocore's scoped config
 /// requires of a selected profile, `default` included. A shared file that

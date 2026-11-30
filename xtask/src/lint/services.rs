@@ -26,6 +26,7 @@ const SCOPE: &[&str] = &[
     "crates/service-command/src",
     "crates/service-errors/src",
     "crates/cli-core/src",
+    "crates/process/src",
     "crates/cli-router/src/generic.rs",
     "crates/cli-router/src/effective_config.rs",
     "crates/cli-router/src/effective_config",

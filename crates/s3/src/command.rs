@@ -27,12 +27,8 @@ pub struct CommandContext<'a, E: EnvMap> {
 
 /// Describe selected credential inputs without including their secret values.
 pub fn credential_source<'a, E: EnvMap>(context: &CommandContext<'a, E>) -> &'static str {
-    CredentialSource::select(
-        context.env,
-        context.shared_files,
-        context.globals.profile.as_deref(),
-    )
-    .describe()
+    let profile = aws_profile::chain_profile(context.env, context.globals.profile.as_deref());
+    CredentialSource::select(context.env, context.shared_files, profile).describe()
 }
 
 /// Captures runtime options before starting any CRT worker threads.

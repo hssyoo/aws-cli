@@ -16,8 +16,8 @@ use crate::{
     },
     signal::lock,
 };
-use cli_core::interrupt::{Canceled, State};
 use crt_sys::{self as ffi, native as c};
+use process::interrupt::{Canceled, State};
 use std::{ffi::c_void, ptr::NonNull, sync::Arc};
 
 #[derive(Clone, Copy)]
@@ -34,7 +34,7 @@ impl<'a> Client<'a> {
     }
     fn interrupt(self) -> &'a State {
         match self {
-            Self::Runtime(_) => cli_core::interrupt::process_state(),
+            Self::Runtime(_) => process::interrupt::process_state(),
             Self::Bucket(_, interrupt) => interrupt,
         }
     }
@@ -128,8 +128,7 @@ impl driver::PageOps for NativeOps<'_> {
         unsafe { ffi::aws_s3_meta_request_release(handle.as_ptr()) };
     }
     fn backoff(&mut self, attempt: u64, kind: ErrorKind) -> Result<(), Canceled> {
-        let delay =
-            botocore_retry::backoff_delay(&mut cli_core::random::word, attempt, kind.base());
+        let delay = botocore_retry::backoff_delay(&mut process::random::word, attempt, kind.base());
         self.client.interrupt().sleep(delay)
     }
 }

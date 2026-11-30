@@ -135,7 +135,7 @@ fn a_pager_receives_the_output_and_is_awaited() -> Result<(), Box<dyn std::error
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     let argv = vec![script.display().to_string()];
     let env = environment(std::env::vars_os().filter(|(k, _)| k != "LESS"));
-    let state = cli_core::interrupt::State::default();
+    let state = process::interrupt::State::default();
     let outcome = run(&argv, &env, b"page me\n", &state)?;
     assert_eq!(outcome, Outcome::Exited);
     let read = |suffix: &str| std::fs::read_to_string(format!("{}.{suffix}", record.display()));
@@ -151,7 +151,7 @@ fn a_pager_receives_the_output_and_is_awaited() -> Result<(), Box<dyn std::error
 #[test]
 fn a_missing_pager_fails_with_python_s_text() {
     let env = environment(std::env::vars_os());
-    let state = cli_core::interrupt::State::default();
+    let state = process::interrupt::State::default();
     let argv = vec!["no-such-pager-for-format-tests".to_owned()];
     let error = run(&argv, &env, b"x", &state).err();
     let expected = "[Errno 2] No such file or directory: 'no-such-pager-for-format-tests'";
@@ -171,7 +171,7 @@ fn a_pager_that_cannot_run_is_no_failure() -> Result<(), Box<dyn std::error::Err
     std::fs::write(&script, "#!/bin/sh\ncat\n")?;
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
     let env = environment(std::env::vars_os());
-    let state = cli_core::interrupt::State::default();
+    let state = process::interrupt::State::default();
     let outcome = run(&[script.display().to_string()], &env, b"x", &state);
     assert_eq!(outcome, Ok(Outcome::Exited));
     let _ = std::fs::remove_dir_all(&dir);
@@ -184,7 +184,7 @@ fn a_pager_that_cannot_run_is_no_failure() -> Result<(), Box<dyn std::error::Err
 #[test]
 fn ctrl_c_while_the_pager_runs_cancels_the_wait() -> Result<(), Box<dyn std::error::Error>> {
     let env = environment(std::env::vars_os());
-    let state = std::sync::Arc::new(cli_core::interrupt::State::default());
+    let state = std::sync::Arc::new(process::interrupt::State::default());
     let signaller = {
         let state = state.clone();
         std::thread::spawn(move || {
@@ -200,7 +200,7 @@ fn ctrl_c_while_the_pager_runs_cancels_the_wait() -> Result<(), Box<dyn std::err
     let argv = vec!["sleep".to_owned(), "5".to_owned()];
     let outcome = run(&argv, &env, b"", &state);
     let signal = signaller.join().map_err(|_| "signaller panicked")?;
-    assert_eq!(signal, cli_core::interrupt::Signal::Canceled);
+    assert_eq!(signal, process::interrupt::Signal::Canceled);
     assert_eq!(outcome, Ok(Outcome::Interrupted));
     Ok(())
 }
@@ -218,7 +218,7 @@ fn a_stream_starts_its_pager_at_the_first_write() -> Result<(), Box<dyn std::err
         format!("cat > '{}'", record.display()),
     ];
     let env = environment(std::env::vars_os());
-    let state = cli_core::interrupt::State::default();
+    let state = process::interrupt::State::default();
     assert_eq!(Stream::new(&argv, &env).finish(&state), Outcome::Exited);
     assert!(!record.exists());
     let mut stream = Stream::new(&argv, &env);
@@ -235,7 +235,7 @@ fn a_stream_starts_its_pager_at_the_first_write() -> Result<(), Box<dyn std::err
 #[test]
 fn a_stream_whose_pager_quit_takes_no_more() -> Result<(), SpawnError> {
     let env = environment(std::env::vars_os());
-    let state = cli_core::interrupt::State::default();
+    let state = process::interrupt::State::default();
     let closed = vec!["true".to_owned()];
     let mut stream = Stream::new(&closed, &env);
     let big = vec![b'x'; 4 * PIPE_BUFFER];

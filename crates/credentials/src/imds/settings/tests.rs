@@ -398,7 +398,7 @@ fn a_variable_that_is_not_unicode_is_refused_by_name_or_is_not_true() -> TestRes
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     let raw = |name: &str, value: &[u8]| {
-        cli_core::SnapshotEnv::from_pairs([(name, OsStr::from_bytes(value))])
+        ::process::SnapshotEnv::from_pairs([(name, OsStr::from_bytes(value))])
     };
     let parsed = files("", "");
     for name in [TIMEOUT, NUM_ATTEMPTS, ENDPOINT_MODE, ENDPOINT] {

@@ -3,11 +3,8 @@
 #![forbid(unsafe_code)]
 use std::io::{self, Write};
 
-/// Whether the standard streams write each `\n` as CRLF. CPython opens
-/// `sys.stdout` and `sys.stderr` with `newline=None` on Windows, so every line
-/// the Python fallback prints there ends in CRLF, and the native path writes
-/// the same bytes.
-pub const STREAMS_TRANSLATE_NEWLINES: bool = cfg!(windows);
+#[doc(inline)]
+pub use process::STREAMS_TRANSLATE_NEWLINES;
 const TEXT_PAGE_BYTES: usize = 4096;
 
 /// A standard stream with the line endings of `STREAMS_TRANSLATE_NEWLINES`.

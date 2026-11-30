@@ -6,7 +6,8 @@
 //! primitive copies, the carve-outs (a comment or reason that says a
 //! structure "stays only while", "stays until", "stay empty until", "until
 //! s3 joins", is "transitional", or is so "for now"), and the global
-//! options only the Python route runs. A phrase is matched across a
+//! options only the Python route runs, and the forbidden crate edges still
+//! reached through other crates (`layers::REACHED`). A phrase is matched across a
 //! comment's line breaks, and overlapping phrases count once.
 //!
 //! Bare "until", "temporary" and "temporarily" are not phrases: nearly
@@ -63,6 +64,7 @@ fn counts(root: &Path, sources: &[PathBuf]) -> Result<Vec<(&'static str, usize)>
         ("primitive-copies", rows(super::concepts::COPIES)),
         ("carve-outs", carve_outs),
         ("python-only-globals", globals.matches(PYTHON_ONLY).count()),
+        ("never-reached", super::layers::REACHED.len()),
     ])
 }
 

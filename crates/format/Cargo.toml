@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cli-core = { path = "../cli-core" }
+process = { path = "../process" }
 model = { path = "../model" }
 pytext = { path = "../pytext" }
 timestamp = { path = "../timestamp" }

@@ -21,6 +21,7 @@ pub struct ServiceSource<'a> {
     embedded_trust: Option<&'static [u8]>,
     versions: Versions<'static>,
     services: crate::invoke::ServicesFactory,
+    transport: crate::invoke::TransportFactory,
     /// Each service's `wait` command, loaded once ([`Self::waiters`]).
     pub(crate) waiters: command::models::Cache<(String, Option<crate::wait::ServiceWaiters>)>,
 }
@@ -38,6 +39,7 @@ impl<'a> ServiceSource<'a> {
             embedded_trust,
             versions,
             services: offline,
+            transport: crate::invoke::offline_transport,
             waiters: command::models::Cache::new(),
         }
     }
@@ -48,6 +50,13 @@ impl<'a> ServiceSource<'a> {
     #[must_use]
     pub fn with_services(self, services: crate::invoke::ServicesFactory) -> Self {
         Self { services, ..self }
+    }
+    /// This source, its invocations' clients sending through the transport
+    /// `transport` builds: the binary's, over the CRT. A source without one
+    /// (the table tools') sends nothing.
+    #[must_use]
+    pub fn with_transport(self, transport: crate::invoke::TransportFactory) -> Self {
+        Self { transport, ..self }
     }
     pub const fn models(&self) -> &ModelSource<'a> {
         &self.models
@@ -165,6 +174,7 @@ impl ServiceSource<'_> {
             self.versions,
             self.services,
         )
+        .with_transport(self.transport)
         .with_query(query);
         Ok((invocation, needs))
     }
@@ -172,7 +182,7 @@ impl ServiceSource<'_> {
 
 /// The services of a source the binary gave none: no metadata service.
 fn offline(
-    _: client::transport::crt::Trust,
+    _: client::transport::Trust,
     _: &cli_core::SnapshotEnv,
     _: bool,
 ) -> ::credentials::Services {

@@ -104,14 +104,14 @@ const MIRI_FILTERS: [(&str, &[&str]); 4] = [
 /// link are not built; elsewhere the host's target is the product's, so
 /// those packages link the prepared C libraries.
 const THREAD_SANITIZER_PACKAGES: &[&str] = if cfg!(target_os = "linux") {
-    &["cli-core"]
+    &["process"]
 } else {
-    &["cli-core", "crt", "s3"]
+    &["process", "crt", "s3"]
 };
 /// Packages whose TSan runs are limited to the tests matching a fixed filter.
 const THREAD_SANITIZER_FILTERS: [(&str, &[&str]); 2] = [
     ("crt", &["source_pool::"]),
-    ("cli-core", &["interrupt::concurrency"]),
+    ("process", &["interrupt::concurrency"]),
 ];
 pub fn run(root: &Path, args: &[String]) -> Result<(), TaskError> {
     deps::native_host()?;

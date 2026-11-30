@@ -1,5 +1,5 @@
 use super::*;
-use cli_core::interrupt::Canceled;
+use process::interrupt::Canceled;
 
 unsafe extern "C" {
     fn aws_default_allocator() -> *mut ffi::AwsAllocator;

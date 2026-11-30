@@ -410,7 +410,7 @@ pub fn masked_proxy(url: &str) -> BoundedText<4096> {
     if url.is_empty() {
         return BoundedText::default();
     }
-    BoundedText::new(cli_core::proxy::DisplayUrl::new(url).as_str())
+    BoundedText::new(process::proxy::DisplayUrl::new(url).as_str())
 }
 mod ownership;
 #[doc(inline)]

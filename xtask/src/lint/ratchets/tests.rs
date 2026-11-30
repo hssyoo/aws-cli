@@ -74,7 +74,8 @@ fn the_committed_record_reads() -> Result<(), TaskError> {
             "service-name-exemptions",
             "primitive-copies",
             "carve-outs",
-            "python-only-globals"
+            "python-only-globals",
+            "never-reached"
         ]
     );
     Ok(())

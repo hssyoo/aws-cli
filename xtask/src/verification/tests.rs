@@ -66,12 +66,12 @@ fn default_tsan_runs_one_instrumented_lib_command_per_package() -> Result<(), Ta
         }));
     }
 
-    let selected = thread_sanitizer_commands(root, &["cli-core".into()], target, None)?;
+    let selected = thread_sanitizer_commands(root, &["process".into()], target, None)?;
     assert_eq!(selected.len(), 1);
     assert!(
         selected[0]
             .get_args()
-            .any(|argument| argument == std::ffi::OsStr::new("cli-core"))
+            .any(|argument| argument == std::ffi::OsStr::new("process"))
     );
     // Linux TSan builds for glibc, which the C libraries are not built for.
     assert_eq!(
@@ -239,7 +239,7 @@ fn fixed_tsan_filters_accept_only_narrower_filters() -> Result<(), TaskError> {
     };
     assert!(
         tsan(&[], "scheduler")
-            .starts_with("TSan runs only the cli-core tests matching interrupt::concurrency;")
+            .starts_with("TSan runs only the process tests matching interrupt::concurrency;")
     );
     if THREAD_SANITIZER_PACKAGES.contains(&"crt") {
         assert!(
@@ -254,14 +254,14 @@ fn fixed_tsan_filters_accept_only_narrower_filters() -> Result<(), TaskError> {
             "crt is outside this analysis harness"
         );
     }
-    let cli_core = ["cli-core".to_owned()];
+    let process = ["process".to_owned()];
     assert!(
-        tsan(&cli_core, "source_pool")
-            .starts_with("TSan runs only the cli-core tests matching interrupt::concurrency;")
+        tsan(&process, "source_pool")
+            .starts_with("TSan runs only the process tests matching interrupt::concurrency;")
     );
     let narrowed = thread_sanitizer_commands(
         root,
-        &cli_core,
+        &process,
         target,
         Some("interrupt::concurrency::tests::x"),
     )?;

@@ -3,14 +3,16 @@
 //! crates in lower layers, plus the few siblings its row names. So the
 //! model, the formatter and the command API never pull in the network
 //! client, nothing below the commands pulls in a command or the router,
-//! and only the client among the dynamic-client crates reaches the CRT. A
+//! and none of the dynamic-client crates reaches the CRT: the binary
+//! builds the transport the client sends through. A
 //! workspace crate's normal and build dependencies on other workspace
 //! crates must appear in its row of [`ALLOWED`], every workspace crate
 //! must have a row, and a row names no crate its crate does not depend on,
 //! so an allowance outlives no dependency. The table itself is checked:
 //! each row carries its layer, a row may name only lower layers, or a
 //! sibling in its own layer that [`SIBLINGS`] lists with why, and no row
-//! may name an edge [`NEVER`] forbids, whatever the layers allow.
+//! may name an edge [`NEVER`] forbids, whatever the layers allow, nor reach
+//! one through other rows unless [`REACHED`] lists it.
 //!
 //! Dev-dependencies are not checked: a crate's tests may assemble layers
 //! above it (the parity test renders `client`'s results with `format`).
@@ -22,8 +24,8 @@ use std::path::Path;
 /// Each workspace crate, its layer, and the workspace crates it may depend
 /// on.
 /// Dependencies point down, so a row names only lower layers, plus the
-/// siblings it lists. Only `client` among the crates added for the dynamic
-/// client may depend on `crt`; `command` and `format` never depend on
+/// siblings it lists. No crate added for the dynamic client may depend on
+/// `crt`, `client` included; `command` and `format` never depend on
 /// `client`; `credentials` never does; and nothing below the commands may
 /// depend on `s3`, `cli-router`, `aws-cli` or `python-fallback`.
 const ALLOWED: &[(&str, u8, &[&str])] = &[
@@ -49,33 +51,26 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     // model that implements its runtime trait.
     ("jmespath", 0, &[]),
     ("numa", 0, &[]),
+    // The process's facts every layer reads: the environment snapshot,
+    // SIGINT, randomness, child programs, the proxy environment, worker
+    // threads and the binary's versions. It knows no CLI.
+    ("process", 0, &["botocore-runtime"]),
     ("pyload", 0, &["sha256"]),
     // CPython's text primitives, one implementation each.
     ("pytext", 0, &[]),
     ("sha256", 0, &[]),
     ("sigv4", 0, &["pytext", "sha256", "timestamp"]),
     ("timestamp", 0, &["pytext"]),
-    // L1: credentials, model, crt and cli-core; `cli-core` is the common
-    // floor the other three may stand on.
-    (
-        "cli-core",
-        1,
-        &[
-            "awscli-argparse",
-            "awscli-config",
-            "botocore-runtime",
-            "pyload",
-            "pytext",
-        ],
-    ),
+    // L1: credentials, model and crt, over the leaves and the process's
+    // facts; none knows the CLI.
     (
         "credentials",
         1,
         &[
             "awscli-config",
             "botocore-runtime",
-            "cli-core",
             "http-wire",
+            "process",
             "pytext",
             "timestamp",
         ],
@@ -85,20 +80,35 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
         1,
         &[
             "botocore-runtime",
-            "cli-core",
             "crt-sys",
             "expat-xml",
             "http-wire",
             "numa",
+            "process",
             "pytext",
         ],
     ),
     ("model", 1, &["jmespath", "pyload", "pytext", "timestamp"]),
-    // L2: client and format. The client knows no CLI: it stands on
-    // botocore-runtime, never on cli-core, and is built from a plain
-    // `ClientConfig` the CLI resolves its settings into.
+    // L2: cli-core, client and format. `cli-core` holds the CLI's
+    // settings, which name the credential provider they predict. The
+    // client knows no CLI and no CRT: it stands on botocore-runtime, is
+    // built from a plain `ClientConfig` the CLI resolves its settings into,
+    // and sends through the transport its caller gives it.
+    (
+        "cli-core",
+        2,
+        &[
+            "awscli-argparse",
+            "awscli-config",
+            "botocore-runtime",
+            "credentials",
+            "process",
+            "pyload",
+            "pytext",
+        ],
+    ),
     ("client", 2, CLIENT),
-    ("format", 2, &["cli-core", "model", "pytext", "timestamp"]),
+    ("format", 2, &["model", "process", "pytext", "timestamp"]),
     // L3: the command API, over format and the model, never the client.
     ("command", 3, COMMAND),
     // The CLI's rendering of a call's errors (`errorhandler.py`): over the
@@ -145,22 +155,17 @@ const SIBLINGS: &[(&str, &str, &str)] = &[
     ),
     ("pyload", "sha256", "the payload's digest"),
     (
+        "process",
+        "botocore-runtime",
+        "the proxy routes are botocore's session's",
+    ),
+    (
         "sigv4",
         "pytext",
         "CPython's text primitives are the leaves' own",
     ),
     ("sigv4", "sha256", "the signature's digest"),
     ("sigv4", "timestamp", "the signing date"),
-    (
-        "credentials",
-        "cli-core",
-        "cli-core is the common floor of its layer",
-    ),
-    (
-        "crt",
-        "cli-core",
-        "cli-core is the common floor of its layer",
-    ),
     (
         "aws-cli",
         "python-fallback",
@@ -174,6 +179,21 @@ const NEVER: &[(&str, &str, &str)] = &[
         "client",
         "cli-core",
         "the client knows no CLI: it is built from a plain ClientConfig",
+    ),
+    (
+        "client",
+        "awscli-argparse",
+        "the client knows no CLI, so not its argument parser",
+    ),
+    (
+        "client",
+        "crt",
+        "the client sends through the transport its caller gives it",
+    ),
+    (
+        "client",
+        "pyload",
+        "the client knows no payload: the CLI loads the models it is built from",
     ),
     (
         "command",
@@ -193,34 +213,45 @@ const NEVER: &[(&str, &str, &str)] = &[
     (
         "model",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "format",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "command",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "service-errors",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "customizations",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "service-command",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
 ];
+
+/// The [`NEVER`] edges a crate still reaches through other crates, each
+/// with the path and why it stays. The list only shrinks: its length is a
+/// ratchet (`never-reached` in `xtask/lint/ratchets.txt`), an entry whose
+/// edge is no longer reached fails until it is dropped, and an entry names
+/// a [`NEVER`] edge, never a direct one.
+pub(super) const REACHED: &[(&str, &str, &str)] = &[(
+    "client",
+    "pyload",
+    "through model, whose payload source (`model::payload`) reads the embedded models",
+)];
 
 /// What is wrong with `table`'s order: a row naming a crate with no row, a
 /// higher layer, an unlisted sibling or a forbidden edge, and a sibling or
@@ -264,10 +295,86 @@ fn order_problems(
     problems
 }
 
+/// What is wrong with `table`'s closure: a [`NEVER`] edge one crate
+/// reaches through others, which `reached` does not list, and a `reached`
+/// entry that is no [`NEVER`] edge or that the table no longer reaches.
+/// Every normal and build dependency appears in its crate's row and every
+/// row's entry is a dependency ([`check_package`]), so the table's closure
+/// is the workspace's.
+fn transitive_problems(
+    table: &[(&str, u8, &'static [&str])],
+    never: Edges<'_>,
+    reached: Edges<'_>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (from, to, _) in never {
+        let Some(path) = path_between(table, from, to) else {
+            continue;
+        };
+        let listed = reached.iter().any(|row| (row.0, row.1) == (*from, *to));
+        if path.len() > 2 && !listed {
+            problems.push(format!(
+                "{from} may never depend on {to}, which it reaches through {}",
+                path.join(" -> ")
+            ));
+        }
+    }
+    for (from, to, _) in reached {
+        let forbidden = never.iter().any(|row| (row.0, row.1) == (*from, *to));
+        match path_between(table, from, to) {
+            _ if !forbidden => problems.push(format!(
+                "REACHED lists {from} -> {to}, which is no NEVER edge"
+            )),
+            Some(path) if path.len() > 2 => {}
+            Some(_) => problems.push(format!(
+                "REACHED lists {from} -> {to}, a direct edge it cannot excuse"
+            )),
+            None => problems.push(format!(
+                "{from} no longer reaches {to}; drop the entry from REACHED and lower \
+                 never-reached in xtask/lint/ratchets.txt"
+            )),
+        }
+    }
+    problems
+}
+
+/// The shortest chain of rows from `from` to `to`, both ends included, or
+/// `None` when `to` is out of reach.
+fn path_between<'a>(
+    table: &[(&'a str, u8, &'a [&'a str])],
+    from: &'a str,
+    to: &str,
+) -> Option<Vec<&'a str>> {
+    // Each crate seen, with the crate whose row first named it.
+    let mut parents: Vec<(&'a str, &'a str)> = vec![(from, from)];
+    let mut queue = std::collections::VecDeque::from([from]);
+    while let Some(name) = queue.pop_front() {
+        let row = table.iter().find(|row| row.0 == name);
+        for &on in row.map_or(&[][..], |row| row.2) {
+            if parents.iter().any(|(seen, _)| *seen == on) {
+                continue;
+            }
+            parents.push((on, name));
+            if on == to {
+                let mut path = vec![on];
+                let mut at = name;
+                while at != from {
+                    path.push(at);
+                    at = parents.iter().find(|(seen, _)| *seen == at)?.1;
+                }
+                path.push(from);
+                path.reverse();
+                return Some(path);
+            }
+            queue.push_back(on);
+        }
+    }
+    None
+}
+
 const CLIENT: &[&str] = &[
     "botocore-runtime",
     "credentials",
-    "crt",
     "endpoint-rules",
     "expat-xml",
     "http-wire",
@@ -344,6 +451,7 @@ const BINARY: &[&str] = &[
     "crt",
     "crt-sys",
     "customizations",
+    "http-wire",
     "pyload",
     "python-fallback",
     "s3",
@@ -353,7 +461,11 @@ const BINARY: &[&str] = &[
 /// The layering diagnostics for `cargo metadata`'s workspace `packages`.
 pub(super) fn check(metadata: &serde_json::Value) -> Result<Vec<Diagnostic>, TaskError> {
     let mut report = Report::default();
-    for problem in order_problems(ALLOWED, SIBLINGS, NEVER) {
+    let problems = order_problems(ALLOWED, SIBLINGS, NEVER);
+    for problem in problems
+        .into_iter()
+        .chain(transitive_problems(ALLOWED, NEVER, REACHED))
+    {
         report.add(
             Path::new("xtask/src/lint/layers.rs"),
             0,
@@ -388,7 +500,7 @@ fn check_package(package: &serde_json::Value, report: &mut Report) -> Result<(),
             let line = declared_line(manifest, key)?;
             let detail = format!(
                 "{name} may not depend on {on}: a crate depends only on lower layers \
-                 (leaves; cli-core, credentials, crt, model; client, format; the command \
+                 (leaves; credentials, crt, model; cli-core, client, format; the command \
                  API; the commands; routing; the binary), as `ALLOWED` in \
                  xtask/src/lint/layers.rs lists them"
             );

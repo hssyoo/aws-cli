@@ -206,7 +206,7 @@ pub fn deliver(
     output: &[u8],
     stdout: &mut dyn std::io::Write,
     line_buffered: bool,
-    interrupt: &cli_core::interrupt::State,
+    interrupt: &process::interrupt::State,
 ) -> Result<Delivered, SpawnError> {
     match destination {
         Destination::Stdout => {

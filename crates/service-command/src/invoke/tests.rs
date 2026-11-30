@@ -1,23 +1,21 @@
 use super::*;
 
 /// The payload's bundle is trusted only for the embedded setting, and a
-/// configured file always wins.
+/// configured file always wins. The trust is the transport's own type,
+/// which the binary's transport factory receives.
 #[test]
 fn trust_follows_the_setting_and_the_payload() {
     let mut settings = ClientSettings::new("zquery.get-thing");
     settings.trust.value = Trust::Embedded;
     assert_eq!(
         trust(&settings, Some(b"pem")),
-        client::transport::crt::Trust::Pem(b"pem".to_vec())
+        client::transport::Trust::Pem(b"pem".to_vec())
     );
-    assert_eq!(
-        trust(&settings, None),
-        client::transport::crt::Trust::Platform
-    );
+    assert_eq!(trust(&settings, None), client::transport::Trust::Platform);
     settings.trust.value = Trust::Platform;
     assert_eq!(
         trust(&settings, Some(b"pem")),
-        client::transport::crt::Trust::Platform
+        client::transport::Trust::Platform
     );
 }
 
@@ -343,7 +341,7 @@ thread_local! {
 }
 
 fn recording(
-    _: client::transport::crt::Trust,
+    _: client::transport::Trust,
     _: &cli_core::SnapshotEnv,
     debug: bool,
 ) -> ::credentials::Services {

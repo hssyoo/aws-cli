@@ -8,7 +8,7 @@
 //! starts only when output is written, as `LazyPager` starts it, and the
 //! CLI waits for it to exit (`process.communicate()`); its status is ignored.
 //! A paginated response's text reaches it page by page ([`Stream`]).
-use cli_core::interrupt::State;
+use process::interrupt::State;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -91,7 +91,7 @@ pub fn destination(chain: &Chain<'_>, stdout_is_tty: bool) -> Result<Destination
     if cfg!(windows) {
         return Err(NeedsPython::Windows);
     }
-    let words = cli_core::subprocess::shell_split(command).map_err(NeedsPython::Split)?;
+    let words = process::subprocess::shell_split(command).map_err(NeedsPython::Split)?;
     if words.is_empty() {
         return Err(NeedsPython::NoWords);
     }
@@ -261,8 +261,8 @@ impl<'a> Stream<'a> {
             .iter()
             .find(|(name, _)| name == "PATH")
             .map(|(_, value)| value.as_os_str());
-        let candidates = cli_core::subprocess::candidates(program, path);
-        match cli_core::subprocess::spawn_piped(&candidates, program, arguments, self.env) {
+        let candidates = process::subprocess::candidates(program, path);
+        match process::subprocess::spawn_piped(&candidates, program, arguments, self.env) {
             Ok(child) => Ok(Some(child)),
             // `get_pager_stream` passes over any other `OSError`: nothing
             // is written and the command succeeds.
@@ -283,7 +283,7 @@ impl<'a> Stream<'a> {
         };
         // Waiting is active work, so the first Ctrl-C cancels it rather than
         // terminating the process (`interrupt::State::record_interrupt`).
-        let _scope = cli_core::interrupt::Scope::enter(interrupt);
+        let _scope = process::interrupt::Scope::enter(interrupt);
         loop {
             if !matches!(child.try_wait(), Ok(None)) {
                 return Outcome::Exited;

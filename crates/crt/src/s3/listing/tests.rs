@@ -13,7 +13,7 @@ use crate::{
     runtime::Library,
     s3::{ArchiveState, TransferResult},
 };
-use cli_core::interrupt::Canceled;
+use process::interrupt::Canceled;
 use std::{collections::VecDeque, sync::Arc};
 
 #[derive(Default)]

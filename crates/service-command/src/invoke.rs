@@ -51,6 +51,8 @@ pub struct ServiceInvocation {
     pub versions: botocore_runtime::user_agent::Versions<'static>,
     /// What builds the services the client's credential chain walks with.
     pub services: ServicesFactory,
+    /// What builds the transport the client sends through.
+    pub transport: TransportFactory,
     /// `--query`, which the formatter searches the response with.
     pub query: Option<crate::query::Query>,
     /// The waiter the call polls with, by the name its file gives it, for
@@ -116,6 +118,7 @@ impl ServiceInvocation {
             embedded_trust,
             versions,
             services,
+            transport: offline_transport,
             query: None,
             waiter: None,
             ready: OnceCell::new(),
@@ -129,6 +132,13 @@ impl ServiceInvocation {
             waiter: Some((name, waiter)),
             ..self
         }
+    }
+
+    /// This invocation, its client sending through the transport
+    /// `transport` builds.
+    #[must_use]
+    pub fn with_transport(self, transport: TransportFactory) -> Self {
+        Self { transport, ..self }
     }
 
     /// This invocation, its response searched with `query`.
@@ -586,6 +596,7 @@ impl ServiceInvocation {
             signing: settings.signing.value,
         });
         let transport = Arc::new(LazyTransport::new(
+            self.transport,
             trust(settings, self.embedded_trust),
             settings.keep_alive.value,
             cx.env.clone(),
@@ -645,8 +656,30 @@ fn session_extras(
 /// What builds a command's credential services from its client's trust,
 /// its environment and `--debug`: the binary's, shared with the `s3`
 /// commands.
-pub type ServicesFactory =
-    ::credentials::Factory<client::transport::crt::Trust, cli_core::SnapshotEnv>;
+pub type ServicesFactory = ::credentials::Factory<client::transport::Trust, cli_core::SnapshotEnv>;
+
+/// What builds the transport a command's client sends through from the
+/// client's trust, its keep-alive switch, the environment its proxies are
+/// read from, and `--debug`: the binary's, over the CRT.
+pub type TransportFactory = fn(
+    client::transport::Trust,
+    bool,
+    cli_core::SnapshotEnv,
+    bool,
+) -> Result<Arc<dyn Transport>, TransportError>;
+
+/// The transport of a source the binary gave none (the table tools'),
+/// which sends nothing.
+pub(crate) fn offline_transport(
+    _: client::transport::Trust,
+    _: bool,
+    _: cli_core::SnapshotEnv,
+    _: bool,
+) -> Result<Arc<dyn Transport>, TransportError> {
+    Err(TransportError::Client {
+        reason: "no transport was given".into(),
+    })
+}
 
 /// The client's credential source: botocore's chain for the selected
 /// profile, walked when the client first signs (`crate::credentials`), or
@@ -684,46 +717,39 @@ fn utf8_mode(env: &cli_core::SnapshotEnv) -> bool {
 
 /// What the client trusts: a configured bundle, else the payload's, else
 /// the platform's.
-fn trust(
-    settings: &ClientSettings,
-    embedded: Option<&'static [u8]>,
-) -> client::transport::crt::Trust {
+fn trust(settings: &ClientSettings, embedded: Option<&'static [u8]>) -> client::transport::Trust {
     match &settings.trust.value {
-        Trust::File(path) => client::transport::crt::Trust::File {
+        Trust::File(path) => client::transport::Trust::File {
             path: path.clone(),
             setting: settings.trust.source.setting_name(),
         },
-        Trust::Embedded => embedded.map_or(client::transport::crt::Trust::Platform, |pem| {
-            client::transport::crt::Trust::Pem(pem.to_vec())
+        Trust::Embedded => embedded.map_or(client::transport::Trust::Platform, |pem| {
+            client::transport::Trust::Pem(pem.to_vec())
         }),
-        Trust::Platform => client::transport::crt::Trust::Platform,
+        Trust::Platform => client::transport::Trust::Platform,
     }
 }
 
-/// The CRT transport, built when the first request is sent: no native
-/// runtime starts before the preflight is done, so a Python fallback finds
-/// the process as the router left it.
+/// The transport, built when the first request is sent: no native runtime
+/// starts before the preflight is done, so a Python fallback finds the
+/// process as the router left it.
 #[derive(Debug)]
 struct LazyTransport {
-    inputs: Mutex<
-        Option<(
-            client::transport::crt::Trust,
-            bool,
-            cli_core::SnapshotEnv,
-            bool,
-        )>,
-    >,
-    built: OnceLock<Result<client::transport::crt::CrtTransport, TransportError>>,
+    build: TransportFactory,
+    inputs: Mutex<Option<(client::transport::Trust, bool, cli_core::SnapshotEnv, bool)>>,
+    built: OnceLock<Result<Arc<dyn Transport>, TransportError>>,
 }
 
 impl LazyTransport {
     fn new(
-        trust: client::transport::crt::Trust,
+        build: TransportFactory,
+        trust: client::transport::Trust,
         keep_alive: bool,
         env: cli_core::SnapshotEnv,
         debug: bool,
     ) -> Self {
         Self {
+            build,
             inputs: Mutex::new(Some((trust, keep_alive, env, debug))),
             built: OnceLock::new(),
         }
@@ -749,14 +775,7 @@ impl Transport for LazyTransport {
                     reason: "the transport's inputs were taken".into(),
                 });
             };
-            client::transport::crt::CrtTransport::new(
-                trust,
-                keep_alive,
-                client::transport::crt::Proxies::new(move |url| {
-                    cli_core::proxy::Environment::from_map(&env).forward(url)
-                }),
-                client::transport::crt::Logger::new(debug),
-            )
+            (self.build)(trust, keep_alive, env, debug)
         });
         match built {
             Ok(transport) => transport.send(request, timeouts),

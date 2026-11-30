@@ -21,6 +21,8 @@ cli-router = { path = "../cli-router" }
 command = { path = "../command" }
 crt = { path = "../crt" }
 customizations = { path = "../customizations" }
+# The transport the model client sends through, which the binary builds.
+http-wire = { path = "../http-wire" }
 s3 = { path = "../s3" }
 service-command = { path = "../service-command" }
 pyload = { path = "../pyload", features = ["embedded"] }

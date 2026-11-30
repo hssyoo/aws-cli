@@ -1,5 +1,5 @@
 use super::*;
-use cli_core::interrupt::State;
+use process::interrupt::State;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[test]

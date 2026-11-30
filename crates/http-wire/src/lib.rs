@@ -1,7 +1,8 @@
 //! HTTP as botocore's session puts it on the wire, with no network of its
 //! own: the request and response a call passes around ([`HttpRequest`],
 //! [`HttpResponse`]), where a URL connects and what it sends
-//! ([`Location`]), and the one [`Transport`] every sender implements.
+//! ([`Location`]), what its TLS connections trust ([`Trust`]), and the one
+//! [`Transport`] every sender implements.
 //!
 //! The model client, the credential providers that ask a metadata
 //! service, and the s3 commands all send through a [`Transport`]; the CRT
@@ -33,6 +34,24 @@ impl Timeouts {
             read: timeout,
         }
     }
+}
+
+/// The trust store every TLS connection a transport opens verifies peers
+/// against (botocore's `verify`): one source at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Trust {
+    /// The platform's default trust store.
+    #[default]
+    Platform,
+    /// PEM certificates held in memory, such as the payload's bundle.
+    Pem(Vec<u8>),
+    /// A CA file, which the CRT reads as `ca_file`.
+    File {
+        path: std::path::PathBuf,
+        /// The setting that named `path`, as the user spelled it, which the
+        /// diagnostic for a file the CRT cannot load names.
+        setting: &'static str,
+    },
 }
 
 /// Why a request has no response: what botocore's `URLLib3Session.send`

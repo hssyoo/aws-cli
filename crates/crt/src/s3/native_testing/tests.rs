@@ -547,7 +547,7 @@ fn real_loopback_head_and_listing_two_runtimes() -> Result<(), Box<dyn std::erro
                 request_payer: None,
                 headers: &[],
             },
-            &cli_core::interrupt::State::new(),
+            &process::interrupt::State::new(),
         )?;
         assert_eq!(head.transfer.error_code, 0);
         assert_eq!(head.content_length, Some(17));
@@ -1199,7 +1199,7 @@ fn refused_put(case: &str, source: &Path) -> Result<i32, Box<dyn std::error::Err
         validate_checksum: false,
     };
     let refused = if case == "waiting" {
-        let interrupt = cli_core::interrupt::State::new();
+        let interrupt = process::interrupt::State::new();
         runtime.submit(options, &interrupt).err()
     } else {
         runtime

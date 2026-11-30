@@ -1,6 +1,6 @@
 use super::*;
+use ::process::SnapshotEnv;
 use awscli_config::{Contents, Inputs};
-use cli_core::SnapshotEnv;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};

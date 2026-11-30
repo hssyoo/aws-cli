@@ -45,7 +45,7 @@ fn a_planted_upward_dependency_fails_on_its_manifest_line() -> Result<(), TaskEr
     assert_eq!(
         diagnostics[0].detail,
         "timestamp may not depend on client: a crate depends only on lower layers (leaves; \
-         cli-core, credentials, crt, model; client, format; the command API; the commands; \
+         credentials, crt, model; cli-core, client, format; the command API; the commands; \
          routing; the binary), as `ALLOWED` in xtask/src/lint/layers.rs lists them"
     );
     Ok(())
@@ -103,8 +103,8 @@ fn registry_dependencies_are_not_layered() -> Result<(), TaskError> {
 }
 
 /// The table keeps the rules the layering exists for: nothing below the
-/// commands depends on `s3`, the router, the binary or the fallback; only
-/// `client` among the dynamic-client crates reaches `crt`; `command`,
+/// commands depends on `s3`, the router, the binary or the fallback; none
+/// of the dynamic-client crates depends on `crt`; `command`,
 /// `format` and `credentials` never depend on `client`; and neither
 /// `customizations` nor `service-errors` depends on a command crate.
 #[test]
@@ -121,7 +121,7 @@ fn the_table_keeps_the_dependency_rules() {
         "timestamp",
         "credentials",
     ];
-    for name in added.iter().filter(|name| **name != "client") {
+    for name in added {
         assert!(!row(name).contains(&"crt"), "{name}");
     }
     for name in ["command", "format", "credentials"] {
@@ -171,6 +171,88 @@ fn the_table_orders_its_edges_down() {
             "model and format share L1; list the edge in SIBLINGS with why",
             "format's row names absent, which has no row",
             "the sibling edge client -> model is not within one layer",
+        ]
+    );
+}
+
+/// The committed table reaches no forbidden edge but the ones `REACHED`
+/// lists, and the client reaches neither the CLI, its parser nor the CRT
+/// by any path.
+#[test]
+fn the_table_reaches_no_forbidden_edge() {
+    assert_eq!(
+        transitive_problems(ALLOWED, NEVER, REACHED),
+        Vec::<String>::new()
+    );
+    for on in ["cli-core", "awscli-argparse", "crt"] {
+        assert_eq!(path_between(ALLOWED, "client", on), None, "{on}");
+    }
+    assert_eq!(
+        path_between(ALLOWED, "client", "pyload"),
+        Some(vec!["client", "model", "pyload"])
+    );
+}
+
+/// Each evasion of the transitive rule fails: a forbidden edge reached
+/// through one crate or through several, a listed edge that excuses only
+/// itself, a stale entry, an entry that is no forbidden edge, an entry for
+/// a direct edge, and a table with a cycle, which still ends.
+#[test]
+fn a_forbidden_edge_reached_through_other_crates_fails() {
+    let table: [(&str, u8, &'static [&str]); 7] = [
+        ("client", 2, &["credentials", "model"]),
+        ("credentials", 1, &["process", "cli-core"]),
+        ("cli-core", 1, &["parser"]),
+        ("model", 1, &["payload"]),
+        ("process", 0, &["parser"]),
+        ("payload", 0, &["model"]),
+        ("parser", 0, &[]),
+    ];
+    let never = [
+        ("client", "cli-core", "x"),
+        ("client", "parser", "x"),
+        ("client", "payload", "x"),
+        ("model", "payload", "x"),
+    ];
+    assert_eq!(
+        transitive_problems(&table, &never, &[]),
+        [
+            "client may never depend on cli-core, which it reaches through client -> \
+             credentials -> cli-core",
+            "client may never depend on parser, which it reaches through client -> \
+             credentials -> process -> parser",
+            "client may never depend on payload, which it reaches through client -> model -> \
+             payload",
+        ]
+    );
+    let reached = [
+        ("client", "payload", "listed"),
+        ("client", "process", "not forbidden"),
+        ("model", "payload", "direct"),
+    ];
+    let mut stale = never;
+    stale[0] = ("client", "absent", "x");
+    let reached_stale = [("client", "absent", "gone")];
+    assert_eq!(
+        transitive_problems(&table, &never, &reached),
+        [
+            "client may never depend on cli-core, which it reaches through client -> \
+             credentials -> cli-core",
+            "client may never depend on parser, which it reaches through client -> \
+             credentials -> process -> parser",
+            "REACHED lists client -> process, which is no NEVER edge",
+            "REACHED lists model -> payload, a direct edge it cannot excuse",
+        ]
+    );
+    assert_eq!(
+        transitive_problems(&table, &stale, &reached_stale),
+        [
+            "client may never depend on parser, which it reaches through client -> \
+             credentials -> process -> parser",
+            "client may never depend on payload, which it reaches through client -> model -> \
+             payload",
+            "client no longer reaches absent; drop the entry from REACHED and lower \
+             never-reached in xtask/lint/ratchets.txt",
         ]
     );
 }

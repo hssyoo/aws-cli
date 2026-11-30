@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::RuntimeOptions;
-use cli_core::interrupt::State;
+use process::interrupt::State;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
