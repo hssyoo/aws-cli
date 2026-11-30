@@ -67,3 +67,41 @@ fn an_identitys_debug_names_no_secret() {
     assert!(shown.contains("AKID"));
     assert!(!shown.contains("SECRET"));
 }
+
+/// Each scheme asks its own resolver, a later one for a scheme replaces
+/// the earlier, and a scheme with none finds no identity.
+#[test]
+fn resolvers_are_keyed_by_scheme() {
+    let env: std::sync::Arc<dyn ResolveIdentity> = std::sync::Arc::new(Source(Ok(Some(keys()))));
+    let anonymous: std::sync::Arc<dyn ResolveIdentity> =
+        std::sync::Arc::new(AnonymousIdentityResolver);
+    let resolvers = IdentityResolvers::default()
+        .with(AuthSchemeId::SIGV4, std::sync::Arc::clone(&anonymous))
+        .with(AuthSchemeId::SIGV4, env)
+        .with(AuthSchemeId::NO_AUTH, anonymous);
+    assert!(matches!(
+        resolvers.get(AuthSchemeId::SIGV4).resolve_identity(),
+        Ok(Some(Identity::Credentials(found))) if found == keys()
+    ));
+    assert_eq!(resolvers.get(AuthSchemeId::SIGV4).method(), Some("env"));
+    assert!(matches!(
+        resolvers.get(AuthSchemeId::NO_AUTH).resolve_identity(),
+        Ok(Some(Identity::Anonymous))
+    ));
+    let missing = resolvers.get(AuthSchemeId::S3_SIGV4);
+    assert!(matches!(missing.resolve_identity(), Ok(None)));
+    assert_eq!(missing.method(), None);
+}
+
+#[test]
+fn a_tokens_debug_names_no_token() {
+    let token = Identity::Token(Token {
+        token: "MARKER-bearer".into(),
+        expiry: None,
+    });
+    let shown = format!("{token:?}");
+    assert!(
+        shown.contains("Token") && !shown.contains("MARKER"),
+        "{shown}"
+    );
+}

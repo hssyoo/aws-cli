@@ -13,6 +13,7 @@ testing = []
 [dependencies]
 botocore-runtime = { path = "../botocore-runtime" }
 credentials = { path = "../credentials" }
+http-wire = { path = "../http-wire" }
 crt = { path = "../crt" }
 # The rules engine every endpoint resolves with.
 endpoint-rules = { path = "../endpoint-rules" }

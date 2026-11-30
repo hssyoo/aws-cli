@@ -27,7 +27,9 @@ from credhelpers import (
     Stub,
     assert_credential_error,
     assert_signed_by,
+    assert_identity_signed_with,
     assert_signed_with,
+    caller_identity_answer,
     credential_runtime,
     export_credentials_output,
     file_credentials,
@@ -35,12 +37,14 @@ from credhelpers import (
     json_process,
     list_bucket,
     metadata_credentials,
+    native_language,
     os_error_path,
     process_credentials,
     run_aws,
     run_export_credentials,
     run_s3_ls,
     unexpected_request,
+    without_caller_identity,
     without_s3,
     write_config,
 )
@@ -761,6 +765,49 @@ async def test_container_relative_uri_with_userinfo_signs_upload(
             scenario, target="/rel?x=1", authorization="Basic ENV"
         ),
     )
+
+
+async def run_caller_identity(scenario: Scenario) -> CliRun:
+    """`aws sts get-caller-identity` in an ECS task, its credentials the
+    container's, answered by the STS stub."""
+    scenario.env[RELATIVE_URI] = f"@{scenario.host}/rel?x=1"
+    scenario.env[AUTH_TOKEN] = "Basic ENV"
+    return await run_aws(
+        scenario.aws_cli,
+        ["sts", "get-caller-identity"],
+        scenario.sandbox,
+        [scenario.metadata, scenario.tripwire, scenario.server],
+        scenario.env,
+        handlers={
+            scenario.metadata: serve(credentials_response()),
+            scenario.server: caller_identity_answer(),
+        },
+    )
+
+
+async def test_container_credentials_sign_a_model_operation(
+    scenario: Scenario,
+) -> None:
+    # A model operation in an ECS task is signed with the container's
+    # credentials, fetched once with botocore's request.
+    run = await run_caller_identity(scenario)
+
+    assert_identity_signed_with(run, "AKIDCONTAINER", "CONTAINER-token")
+    assert requests_seen(without_caller_identity(run)) == credential_gets(
+        scenario, target="/rel?x=1", authorization="Basic ENV"
+    )
+
+
+@pytest.mark.native_only
+async def test_container_credentials_leave_a_model_operation_native(
+    scenario: Scenario,
+) -> None:
+    # The chain fetches from the container natively, so the operation no
+    # longer goes to Python.
+    run = await run_caller_identity(scenario)
+
+    assert run.returncode == 0, run.describe()
+    assert native_language(run), run.describe()
 
 
 async def test_container_relative_uri_with_userinfo_wins_over_full_uri(

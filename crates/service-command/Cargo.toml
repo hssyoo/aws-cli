@@ -27,4 +27,5 @@ timestamp = { path = "../timestamp" }
 pyload = { path = "../pyload" }
 cli-router = { path = "../cli-router" }
 client = { path = "../client", features = ["testing"] }
+http-wire = { path = "../http-wire" }
 customizations = { path = "../customizations" }

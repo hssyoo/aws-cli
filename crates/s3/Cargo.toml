@@ -29,6 +29,7 @@ arbitrary = { workspace = true, optional = true }
 
 [dev-dependencies]
 cli-core = { path = "../cli-core", features = ["testing"] }
+http-wire = { path = "../http-wire" }
 arbitrary.workspace = true
 pyload = { path = "../pyload", features = ["testing"] }
 

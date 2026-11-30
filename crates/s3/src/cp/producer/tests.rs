@@ -421,6 +421,85 @@ fn a_recursive_upload_walk_skips_a_link_to_an_overlong_name_as_missing() {
     assert_eq!(status(&request, walked.finished), 2);
 }
 
+/// A walk through a symlink loop that saw the system's own answers. Linux
+/// keeps the count of links a lookup has followed when the lookup falls
+/// back from RCU-walk and starts again, so under load a path through fewer
+/// than its 40 links now and then fails with ELOOP; plain `os.stat` does the
+/// same. Such a failure never makes a path resolve, but it moves where a
+/// walk through a loop stops. The walk is taken again, a few times at most,
+/// only on evidence of one: a path the walk warned about resolves on a
+/// second look, or the walk stopped on ELOOP itself. Anything else is the
+/// walk's own answer, and the last walk is returned whatever it saw.
+#[cfg(unix)]
+fn walk_through_a_loop(request: &TransferRequest) -> Walked {
+    for _ in 1..TAKES {
+        let walked = walk_tree(request, &interrupt::State::new());
+        let stopped_on_a_loop = matches!(
+            &walked.outcome,
+            ProducerOutcome::WalkFailed(error) if error.contains(crate::local_error::SYM_LINK_LOOP)
+        );
+        if !stopped_on_a_loop && !walked.warnings.iter().any(|w| warned_path_resolves(w)) {
+            return walked;
+        }
+    }
+    walk_tree(request, &interrupt::State::new())
+}
+/// How many times [`walk_through_a_loop`] walks at most.
+#[cfg(unix)]
+const TAKES: usize = 5;
+
+/// Whether the path a skip warning names can be read after all: a file
+/// opens, a directory lists.
+#[cfg(unix)]
+fn warned_path_resolves(warning: &str) -> bool {
+    let Some((path, _reason)) = warning
+        .strip_prefix("warning: Skipping file ")
+        .and_then(|rest| rest.rsplit_once(". "))
+    else {
+        return false;
+    };
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => fs::read_dir(path).is_ok(),
+        Ok(_) => fs::File::open(path).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// The evidence that retakes a walk is a warned path that reads: never a
+/// path that is missing, loops or cannot be read, nor a line that is no
+/// skip warning.
+#[cfg(unix)]
+#[test]
+fn only_a_warned_path_that_reads_retakes_a_walk() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = Directory::new();
+    let root = &directory.0;
+    fs::write(root.join("file.txt"), b"file").expect("file");
+    fs::create_dir(root.join("dir")).expect("dir");
+    std::os::unix::fs::symlink("self", root.join("self")).expect("self link");
+    fs::write(root.join("sealed.txt"), b"sealed").expect("sealed");
+    fs::set_permissions(root.join("sealed.txt"), fs::Permissions::from_mode(0o000)).expect("mode");
+    let resolves = |name: &str, reason: &str| {
+        warned_path_resolves(&format!(
+            "warning: Skipping file {}/{name}. {reason}\n",
+            root.display()
+        ))
+    };
+    let (unreadable, missing) = ("File/Directory is not readable.", "File does not exist.");
+    assert!(resolves("file.txt", unreadable));
+    assert!(resolves("dir/", missing));
+    assert!(!resolves("missing", missing));
+    assert!(!resolves("self", missing));
+    // Root reads whatever the mode says, so the sealed file reads for it.
+    let sealed = fs::File::open(root.join("sealed.txt")).is_ok();
+    assert_eq!(resolves("sealed.txt", unreadable), sealed);
+    let file = root.join("file.txt").display().to_string();
+    assert!(!warned_path_resolves(&format!(
+        "warning: {file}. {missing}\n"
+    )));
+    assert!(!warned_path_resolves(&file));
+}
+
 #[cfg(unix)]
 #[test]
 fn an_upload_walk_stops_at_a_symlink_loop_with_one_warning() {
@@ -430,8 +509,12 @@ fn an_upload_walk_stops_at_a_symlink_loop_with_one_warning() {
     fs::write(tree.join("t/b.txt"), b"payload").expect("file");
     std::os::unix::fs::symlink(".", tree.join("t/loop")).expect("loop");
     let request = request(&tree);
-    let walked = walk_tree(&request, &interrupt::State::new());
-    assert!(matches!(walked.outcome, ProducerOutcome::WalkCompleted));
+    let walked = walk_through_a_loop(&request);
+    assert!(
+        matches!(walked.outcome, ProducerOutcome::WalkCompleted),
+        "{:?}",
+        walked.outcome
+    );
     let [warning] = walked.warnings.as_slice() else {
         panic!("one warning: {:?}", walked.warnings);
     };

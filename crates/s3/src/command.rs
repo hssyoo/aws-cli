@@ -139,9 +139,19 @@ fn signing_credentials(
     } else {
         ::credentials::Profile::Ambient(name)
     };
-    Chain::walk(context.env, context.shared_files, profile)
+    let services =
+        crate::credentials::services(command_trust(context), context.env, context.globals.debug);
+    Chain::walk(context.env, context.shared_files, profile, &services)
         .map(|chain| chain.source())
         .map_err(|error| failure(error.to_string()))
+}
+
+/// The trust the command's client has, which the metadata services'
+/// sessions verify an `https` endpoint with.
+fn command_trust(context: &CommandContext<'_, impl EnvMap>) -> crt::runtime::Trust {
+    let mut options = client_options(context.client, false);
+    embedded_ca(context, &mut options);
+    options.trust
 }
 
 fn resolve_endpoint(

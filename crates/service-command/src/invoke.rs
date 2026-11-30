@@ -139,7 +139,7 @@ impl Invocation for ServiceInvocation {
             other => Ok(service_errors::call_failure(&other, &self.model)),
         };
         let input = self.input(cx)?;
-        let credentials = credentials(cx)?;
+        let credentials = credentials(cx, self.embedded_trust);
         let call = match self.client(cx, Arc::clone(&credentials))? {
             Ok(client) => match self.prepare(client, input) {
                 Ok(call) => Ok(call),
@@ -575,12 +575,14 @@ fn session_extras(
 
 /// The client's credential source: botocore's chain for the selected
 /// profile, walked when the client first signs (`crate::credentials`), or
-/// none for an unsigned call. A chain that would ask the container's
-/// endpoint or the instance metadata service is Python's. No credential
-/// provider runs here.
-fn credentials(cx: &Preflight<'_>) -> Result<Arc<dyn CredentialSource>, PythonReason> {
+/// none for an unsigned call. The metadata services' sessions verify TLS
+/// with the client's trust. No credential provider runs here.
+fn credentials(
+    cx: &Preflight<'_>,
+    embedded_trust: Option<&'static [u8]>,
+) -> Arc<dyn CredentialSource> {
     if !cx.settings.signing.value {
-        return Ok(Arc::new(ChainCredentials::new(None)));
+        return Arc::new(ChainCredentials::new(None));
     }
     let selected = cx.globals.profile.as_deref();
     let profile = crate::credentials::Selected {
@@ -590,14 +592,18 @@ fn credentials(cx: &Preflight<'_>) -> Result<Arc<dyn CredentialSource>, PythonRe
             .to_owned(),
         explicit: aws_profile::is_explicit(selected),
     };
-    if crate::credentials::reaches_metadata(cx.env, cx.shared_files, &profile) {
-        return Err(PythonReason::CredentialForm);
-    }
-    Ok(Arc::new(crate::credentials::LazyChain::new(
+    let connector = client::transport::crt::MetadataConnector::new(
+        trust(cx.settings, embedded_trust),
+        cx.env,
+        cx.globals.debug,
+    );
+    let services = ::credentials::Services::new(Arc::new(connector));
+    Arc::new(crate::credentials::LazyChain::new(
         cx.env,
         cx.shared_files,
         profile,
-    )))
+        services,
+    ))
 }
 
 /// Python's UTF-8 mode, which `PYTHONUTF8=1` turns on.

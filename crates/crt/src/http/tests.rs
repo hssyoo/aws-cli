@@ -160,19 +160,23 @@ fn keep_alive_sets_so_keepalive_on_the_connection() -> TestResult {
     let runtime = http_runtime(crate::runtime::Trust::Platform)?;
     for keep_alive in [true, false] {
         let listener = TcpListener::bind("127.0.0.1:0")?;
-        let port = listener.local_addr()?.port();
+        let address = listener.local_addr()?;
         let server = std::thread::spawn(move || -> std::io::Result<Option<bool>> {
             let (mut stream, peer) = listener.accept()?;
             stream.set_read_timeout(Some(PATIENCE))?;
             read_head(&mut stream)?;
-            let found = socket_keep_alive(peer);
+            let found = socket_keep_alive(peer, address);
             stream.write_all(OK)?;
             Ok(found)
         });
         let headers = [("Host", "127.0.0.1")];
+        // Nothing here is about time: the server scans this process's
+        // descriptors before it answers, which a loaded machine may slow.
         let sent = Request {
             keep_alive,
-            ..request(port, &headers)
+            connect_timeout: PATIENCE,
+            read_timeout: PATIENCE,
+            ..request(address.port(), &headers)
         };
         runtime.http_client().send(&sent)?;
         let found = server.join().map_err(|_| "the server panicked")??;
@@ -181,24 +185,21 @@ fn keep_alive_sets_so_keepalive_on_the_connection() -> TestResult {
     Ok(())
 }
 
-/// SO_KEEPALIVE of the socket of this process bound to `address`, found
-/// among its descriptors; `None` when no socket is.
+/// SO_KEEPALIVE of the socket of this process bound to `local` and
+/// connected to `remote`, found among its descriptors; `None` when no
+/// socket is. The local address alone is not enough: other tests' sockets
+/// in this process may share its port, as the system lets connections to
+/// different servers do.
 #[cfg(unix)]
-fn socket_keep_alive(address: std::net::SocketAddr) -> Option<bool> {
-    let std::net::SocketAddr::V4(address) = address else {
+fn socket_keep_alive(local: std::net::SocketAddr, remote: std::net::SocketAddr) -> Option<bool> {
+    let (std::net::SocketAddr::V4(local), std::net::SocketAddr::V4(remote)) = (local, remote)
+    else {
         return None;
     };
-    (0..4096).find_map(|fd| {
-        // SAFETY: all-zero bytes are a valid sockaddr_in.
-        let mut bound: libc::sockaddr_in = unsafe { std::mem::zeroed() };
-        let mut length = libc::socklen_t::try_from(size_of::<libc::sockaddr_in>()).ok()?;
-        // SAFETY: `bound` holds `length` bytes; a descriptor that is no
-        // socket, or none, fails the call.
-        let named = unsafe { libc::getsockname(fd, (&raw mut bound).cast(), &raw mut length) };
-        let matches = named == 0
-            && i32::from(bound.sin_family) == libc::AF_INET
-            && u16::from_be(bound.sin_port) == address.port()
-            && u32::from_be(bound.sin_addr.s_addr) == u32::from(*address.ip());
+    // Past the descriptors a busy test process may have open.
+    (0..1 << 16).find_map(|fd| {
+        let matches = socket_address(fd, libc::getsockname) == Some(local)
+            && socket_address(fd, libc::getpeername) == Some(remote);
         if !matches {
             return None;
         }
@@ -215,6 +216,31 @@ fn socket_keep_alive(address: std::net::SocketAddr) -> Option<bool> {
             )
         };
         (read == 0).then_some(value != 0)
+    })
+}
+
+/// The IPv4 address `name` (`getsockname` or `getpeername`) gives for
+/// `fd`; `None` for a descriptor that is no IPv4 socket, or none.
+#[cfg(unix)]
+fn socket_address(
+    fd: libc::c_int,
+    name: unsafe extern "C" fn(
+        libc::c_int,
+        *mut libc::sockaddr,
+        *mut libc::socklen_t,
+    ) -> libc::c_int,
+) -> Option<std::net::SocketAddrV4> {
+    // SAFETY: all-zero bytes are a valid sockaddr_in.
+    let mut bound: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    let mut length = libc::socklen_t::try_from(size_of::<libc::sockaddr_in>()).ok()?;
+    // SAFETY: `bound` holds `length` bytes; a descriptor that is no
+    // socket, or none, fails the call.
+    let named = unsafe { name(fd, (&raw mut bound).cast(), &raw mut length) };
+    (named == 0 && i32::from(bound.sin_family) == libc::AF_INET).then(|| {
+        std::net::SocketAddrV4::new(
+            u32::from_be(bound.sin_addr.s_addr).into(),
+            u16::from_be(bound.sin_port),
+        )
     })
 }
 
@@ -370,12 +396,20 @@ fn a_chunked_body_is_read_whole() -> TestResult {
     Ok(())
 }
 
-/// Nothing listens on the port once the listener is gone. Windows refuses
-/// a loopback connect only after it has sent the SYN again, about two
-/// seconds on, so the connect timeout is the long one.
+/// Nothing listens on the port. Windows refuses a loopback connect only
+/// after it has sent the SYN again, about two seconds on, so the connect
+/// timeout is the long one.
+///
+/// The port is the local end of a connection this test holds open, not
+/// one a listener let go: a freed port can be taken by another test's
+/// listener before the request reaches it, which then accepts the request
+/// and leaves it unanswered. A connection's own port takes no connections,
+/// and while the connection lives no listener can be bound to it.
 #[test]
 fn a_refused_connection_is_a_connect_error() -> TestResult {
-    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let held = TcpStream::connect(listener.local_addr()?)?;
+    let port = held.local_addr()?.port();
     let runtime = runtime(true)?;
     let refused = runtime.http_client().send(&Request {
         connect_timeout: PATIENCE,
@@ -385,6 +419,7 @@ fn a_refused_connection_is_a_connect_error() -> TestResult {
         refused,
         Err(Error::Connect(crt_sys::AWS_IO_SOCKET_CONNECTION_REFUSED))
     );
+    drop((held, listener));
     Ok(())
 }
 

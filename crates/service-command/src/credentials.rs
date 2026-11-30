@@ -6,21 +6,17 @@
 //! so a provider with side effects, a `credential_process` above all, runs
 //! once, as on the Python route.
 //!
-//! The model client fetches from neither the container's endpoint nor the
-//! instance metadata service: [`reaches_metadata`] says, before anything
-//! runs, whether the walk would ask one of them, and the preflight hands
-//! such an invocation to Python (`CredentialForm`). The s3 commands' walk
-//! fetches from both natively; the two walks are to merge behind the
-//! `credentials` crate when the s3 commands move to the model client.
+//! The walk is the `credentials` crate's, the one the s3 commands make: the
+//! container's endpoint and the instance metadata service are asked
+//! through the sessions [`::credentials::Services::metadata`] opens, on the
+//! CRT (`crt::transport::metadata`), which exist before the walk.
 use awscli_config::ParsedFiles;
-use cli_core::{SnapshotEnv, shared_config};
+use cli_core::SnapshotEnv;
 use client::credentials::{
     ChainCredentials, CredentialError, CredentialSource, SigningCredentials,
 };
-use credentials::{ContainerFetch, Profile, RoleFetcher};
-use std::sync::Arc;
+use credentials::{Profile, Services};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The selected profile's name, and whether `--profile` selected it
 /// ([`cli_core::aws_profile::is_explicit`]), which skips the environment's
@@ -47,35 +43,37 @@ pub struct LazyChain {
     env: SnapshotEnv,
     files: ParsedFiles,
     profile: Selected,
+    services: Services,
     walked: OnceLock<Result<ChainCredentials, CredentialError>>,
 }
 
 impl LazyChain {
     /// The chain over `env` (the credential variables the router saw) and
-    /// `files`, for `profile`.
-    pub fn new(env: &SnapshotEnv, files: &ParsedFiles, profile: Selected) -> Self {
+    /// `files`, for `profile`, with `services`.
+    pub fn new(
+        env: &SnapshotEnv,
+        files: &ParsedFiles,
+        profile: Selected,
+        services: Services,
+    ) -> Self {
         Self {
             env: ::credentials::environment(env),
             files: files.clone(),
             profile,
+            services,
             walked: OnceLock::new(),
         }
     }
 
     fn walked(&self) -> &Result<ChainCredentials, CredentialError> {
         self.walked.get_or_init(|| {
-            // `reaches_metadata` refused a walk that asks either service, so
-            // these stand-ins are never asked.
-            let container = ContainerFetch::new(|_| Ok(None));
-            let instance = RoleFetcher::new(|| Ok(None));
             ::credentials::default_resolver(
                 &self.env,
                 &self.files,
                 self.profile.profile(),
-                container,
-                instance,
+                &self.services,
             )
-            .load_credentials()
+            .and_then(|resolver| resolver.load_credentials())
             .map(ChainCredentials::new)
             .map_err(|error| CredentialError(error.to_string()))
         })
@@ -90,35 +88,6 @@ impl CredentialSource for LazyChain {
     fn method(&self) -> Option<&'static str> {
         self.walked.get()?.as_ref().ok()?.method()
     }
-}
-
-/// Whether botocore's chain for `profile` would ask the container's
-/// endpoint or the instance metadata service, decided without running any
-/// provider that has effects: a configured `credential_process` answers or
-/// fails before either, and the other providers read the environment and
-/// the files. The chain is the one [`LazyChain`] walks, with fetchers that
-/// note that they were asked. The walk's own errors are left to the walk,
-/// which reports them as botocore does.
-pub fn reaches_metadata(env: &SnapshotEnv, files: &ParsedFiles, profile: &Selected) -> bool {
-    if shared_config::profile_property(files, &profile.name, "credential_process").is_some() {
-        return false;
-    }
-    let asked = Arc::new(AtomicBool::new(false));
-    let noted = Arc::clone(&asked);
-    let container = ContainerFetch::new(move |_| {
-        noted.store(true, Ordering::Relaxed);
-        Ok(None)
-    });
-    let probed = Arc::clone(&asked);
-    let instance = RoleFetcher::new(move || {
-        probed.store(true, Ordering::Relaxed);
-        Ok(None)
-    });
-    let env = ::credentials::environment(env);
-    let found =
-        ::credentials::default_resolver(&env, files, profile.profile(), container, instance)
-            .load_credentials();
-    matches!(found, Ok(None)) && asked.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]

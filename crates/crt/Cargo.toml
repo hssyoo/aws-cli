@@ -15,6 +15,7 @@ loopback = ["crt-sys/testing"]
 crt-sys = { path = "../crt-sys" }
 botocore-runtime = { path = "../botocore-runtime" }
 cli-core = { path = "../cli-core" }
+http-wire = { path = "../http-wire" }
 numa = { path = "../numa" }
 sigv4 = { path = "../sigv4" }
 libc.workspace = true

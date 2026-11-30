@@ -6,8 +6,8 @@
 //! botocore lets through are its rules, kept here as they are. Nothing
 //! waits between two attempts.
 //!
-//! The requests go through a [`Transport`], which stands for botocore's
-//! `URLLib3Session.send` and reports what that raises as a
+//! The requests go through a [`Transport`], `http-wire`'s, which stands
+//! for botocore's `URLLib3Session.send` and reports what that raises as a
 //! [`TransportError`].
 //!
 //! Where this differs from botocore:
@@ -30,6 +30,9 @@
 use super::settings::masked;
 use super::{InstanceMetadataSettings, METHOD, RoleCredentials, Timeout, expiration};
 use crate::{Clock, LoadError};
+use http_wire::{
+    Headers, HttpRequest, HttpResponse, Method, Timeouts, Transport, TransportError, Url,
+};
 use serde_json::{Map, Value};
 use std::fmt;
 use std::sync::Arc;
@@ -47,18 +50,19 @@ const ROLE_PATH: &str = "latest/meta-data/iam/security-credentials/";
 const V1_DISABLED: &str =
     "Unable to retrieve token for use in IMDSv2 call and IMDSv1 has been disabled";
 
-/// One request of the fetcher's, botocore's `AWSRequest` without a body.
+/// One request of the fetcher's, botocore's `AWSRequest` without a body,
+/// with its URL as the fetcher built it, which its errors print.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Request {
+pub(crate) struct Request {
     /// `PUT` or `GET`.
-    pub method: &'static str,
+    pub(crate) method: &'static str,
     /// The URL as botocore builds it (`IMDSFetcher._construct_url`);
-    /// [`super::Location`] reads it for a transport.
-    pub url: String,
+    /// a transport reads it with [`http_wire::Location`].
+    pub(crate) url: String,
     /// The headers the fetcher sets, in its order. The HTTP client adds
     /// its own to them: `Host`, `Accept-Encoding: identity` and, for a
     /// PUT, `Content-Length: 0`.
-    pub headers: Vec<(&'static str, String)>,
+    pub(crate) headers: Vec<(&'static str, String)>,
 }
 
 /// Names the headers and omits their values, the session token among
@@ -74,71 +78,42 @@ impl fmt::Debug for Request {
     }
 }
 
-/// A response, read whole.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Response {
-    pub status: u16,
-    pub body: Vec<u8>,
+/// botocore's `RETRYABLE_HTTP_ERRORS`, which its metadata fetchers try
+/// again.
+pub(crate) const fn is_retryable(error: &TransportError) -> bool {
+    matches!(
+        error,
+        TransportError::ConnectTimeout
+            | TransportError::Connect
+            | TransportError::ReadTimeout
+            | TransportError::ConnectionClosed
+    )
 }
 
-/// Omits the body, which holds the session token or the secret key.
-impl fmt::Debug for Response {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Response")
-            .field("status", &self.status)
-            .finish_non_exhaustive()
+impl Request {
+    /// The request as a transport sends it. A URL that cannot be read as
+    /// one is urllib3's `LocationParseError`.
+    pub(crate) fn wire(&self) -> Result<HttpRequest, TransportError> {
+        Ok(HttpRequest {
+            method: Method::parse(self.method).ok_or(TransportError::InvalidUrl)?,
+            url: Url::parse(&self.url).ok_or(TransportError::InvalidUrl)?,
+            headers: Headers::from_pairs(
+                self.headers
+                    .iter()
+                    .map(|(name, value)| (*name, value.as_str())),
+            ),
+            body: Vec::new(),
+        })
     }
-}
-
-/// Why a request has no response: what botocore's `URLLib3Session.send`
-/// raises.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum TransportError {
-    /// `ConnectTimeoutError`: the connection did not come up in time.
-    ConnectTimeout,
-    /// `EndpointConnectionError`: the connection was refused, or the host
-    /// has no address.
-    Connect,
-    /// `ReadTimeoutError`: the response stayed silent for too long.
-    ReadTimeout,
-    /// `ConnectionClosedError`: the connection ended before a response
-    /// did.
-    ConnectionClosed,
-    /// `ProxyConnectionError`: no connection to the proxy at `url`, which
-    /// the transport gives as botocore prints it, with a scheme and with
-    /// its credentials masked.
-    Proxy { url: String },
-    /// `SSLError`.
-    Tls { reason: String },
-    /// `HTTPClientError`, for anything else the client raises.
-    Client { reason: String },
-    /// urllib3's `LocationParseError`: the URL cannot be read.
-    InvalidUrl,
-    /// Nothing botocore raises: the transport has no way to the service,
-    /// so no attempt at any request can get a response.
-    NoRoute,
-}
-
-impl TransportError {
-    /// Whether the error is one of botocore's `RETRYABLE_HTTP_ERRORS`.
-    fn is_retryable(&self) -> bool {
-        matches!(
-            self,
-            Self::ConnectTimeout | Self::Connect | Self::ReadTimeout | Self::ConnectionClosed
-        )
+    /// Sends the request once through `transport`, with botocore's one
+    /// number for the connect and for each read.
+    pub(crate) fn send(
+        &self,
+        transport: &dyn Transport,
+        timeout: Duration,
+    ) -> Result<HttpResponse, TransportError> {
+        transport.send(&self.wire()?, Timeouts::both(timeout))
     }
-}
-
-/// How the fetcher's requests are sent, botocore's `URLLib3Session.send`.
-pub trait Transport: Send + Sync + fmt::Debug {
-    /// Sends `request` once and reads its response whole. The service has
-    /// `timeout` to accept a connection, and again for each part of the
-    /// response (`IMDSFetcher.__init__`).
-    ///
-    /// # Errors
-    /// A request that got no response.
-    fn send(&self, request: &Request, timeout: Duration) -> Result<Response, TransportError>;
 }
 
 /// How a fetch ends without credentials.
@@ -261,7 +236,7 @@ impl Fetcher {
                 Err(TransportError::ReadTimeout) => return Ok(None),
                 // What attempts that all fail to connect leave.
                 Err(TransportError::NoRoute) => return Ok(None),
-                Err(error) if error.is_retryable() => {}
+                Err(error) if is_retryable(&error) => {}
                 // `_fetch_metadata_token`'s `InvalidIMDSEndpointError`.
                 Err(TransportError::InvalidUrl) => {
                     return Err(LoadError::InstanceMetadataEndpoint {
@@ -276,7 +251,7 @@ impl Fetcher {
     }
 
     /// botocore's `_get_request`.
-    fn get(&self, path: &str, token: Option<&str>, get: Get) -> Result<Response, Stop> {
+    fn get(&self, path: &str, token: Option<&str>, get: Get) -> Result<HttpResponse, Stop> {
         // `_assert_v1_enabled`: an empty token is no token here.
         if token.is_none_or(str::is_empty) && self.settings.v1_disabled {
             return Err(LoadError::MetadataRetrieval {
@@ -293,7 +268,7 @@ impl Fetcher {
                 Ok(_) => {}
                 // Out of attempts, however many there are.
                 Err(TransportError::NoRoute) => break,
-                Err(error) if error.is_retryable() => {}
+                Err(error) if is_retryable(&error) => {}
                 Err(error) => return Err(raised(error, &request.url).into()),
             }
         }
@@ -328,7 +303,7 @@ impl Fetcher {
     /// sent: a timeout it refuses ([`Timeout::Refused`]), which botocore
     /// wraps in `HTTPClientError` (`URLLib3Session.send`). So is an
     /// endpoint in a form this crate does not send to.
-    fn send(&self, request: &Request) -> Result<Response, TransportError> {
+    fn send(&self, request: &Request) -> Result<HttpResponse, TransportError> {
         if let Some(reason) = self.settings.unsendable() {
             return Err(TransportError::Client { reason });
         }
@@ -340,7 +315,7 @@ impl Fetcher {
                 });
             }
         };
-        self.transport.send(request, timeout)
+        request.send(self.transport.as_ref(), timeout)
     }
 
     /// What botocore's fetcher returns for the service's document
@@ -384,7 +359,7 @@ impl Fetcher {
 
 /// botocore's `_needs_retry_for_role_name` and
 /// `_needs_retry_for_credentials`.
-fn needs_retry(response: &Response, get: Get) -> bool {
+fn needs_retry(response: &HttpResponse, get: Get) -> bool {
     response.status != 200
         || response.body.is_empty()
         || (get == Get::Credentials && serde_json::from_slice::<Value>(&response.body).is_err())
@@ -412,7 +387,8 @@ pub(crate) fn raised(error: TransportError, url: &str) -> LoadError {
         | TransportError::Connect
         | TransportError::ReadTimeout
         | TransportError::ConnectionClosed
-        | TransportError::NoRoute => LoadError::HttpClient {
+        | TransportError::NoRoute
+        | TransportError::Interrupted => LoadError::HttpClient {
             error: format!("no response from {url}"),
         },
     }

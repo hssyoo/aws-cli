@@ -274,6 +274,12 @@ fn transport_text(
         )),
         TransportError::Client { reason } => f.write_str(&text::http_client(reason)),
         TransportError::Interrupted => f.write_str("the request was interrupted"),
+        // Neither is a model client's transport's; each is named as the
+        // nearest of botocore's.
+        TransportError::InvalidUrl => {
+            f.write_str(&text::http_client(&format!("invalid URL {url}")))
+        }
+        TransportError::NoRoute => f.write_str(&text::endpoint_connection(url)),
     }
 }
 

@@ -1,7 +1,7 @@
 //! The container provider, answered by the CRT from a stand-in endpoint on
 //! loopback, onto the wire and through a refresh.
 use super::super::{MINUTE, TestResult, access_key, clock, list, parse, serve};
-use crate::credentials::Chain;
+use crate::credentials::tests::walk_with_clock;
 use ::credentials::Profile;
 use cli_core::SnapshotEnv;
 use std::io::{Read, Write};
@@ -65,7 +65,7 @@ fn the_containers_credentials_sign_and_refresh_through_the_delegate() -> TestRes
     let s3_address = s3.local_addr()?;
     let server = std::thread::spawn(move || serve(s3, 2));
     let (clock, seconds) = clock();
-    let chain = Chain::walk_with_clock(
+    let chain = walk_with_clock(
         &env,
         &parse(b"", b""),
         Profile::Ambient("default"),
