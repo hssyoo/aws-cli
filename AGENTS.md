@@ -36,11 +36,6 @@ Run everything from the repository root through `cargo xtask` (the pinned toolch
 Mechanical rules live in `cargo xtask lint` (`xtask/src/lint/`, including the crate layering in
 `lint/layers.rs`) and `cargo xtask guard`. Read those rather than this file for what is enforced.
 
-## Merge gate
-`cargo xtask ci` builds, tests and runs the source checks and blackbox, but not `diff`, `guard` or `perf`, so a green
-CI run does not make a change mergeable. The merge loop is the gate: on the merged tree it runs `fmt`, `lint`, `test`,
-`check-argparse`, `diff --oracle` and `--baseline`, `blackbox` and `guard`, and merges only on green.
-
 ## Protected oracle paths
 `xtask/guard/protected.txt` lists the paths a change is judged by: expected results, recorded upstream data,
 harness code and configuration, toolchain pins. Changes there need explicit approval and land on their own.

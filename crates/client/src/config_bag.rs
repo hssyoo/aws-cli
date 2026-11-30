@@ -1,5 +1,5 @@
-//! A call's interceptor state and a client's setting defaults (decision
-//! D1): no `TypeId`-layered bag. Core settings stay typed fields of the
+//! A call's interceptor state and a client's setting defaults, with no
+//! `TypeId`-layered bag. Core settings stay typed fields of the
 //! client; the only call-time store is [`Slots`], and plugins supply
 //! defaults through the closed [`SettingDefault`] enum. A layer comes back
 //! only when a call-time reader of one exists.
