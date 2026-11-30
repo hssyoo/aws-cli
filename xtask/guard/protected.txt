@@ -15,6 +15,12 @@ tests/models/**
 tests/diff/**
 aws-cli/tests/**
 crates/jmespath/testdata/**
+# The model's frozen readings: the projection digests and the per-operation
+# verdicts, and the harnesses that compare against them.
+crates/model-tools/tests/verdicts/**
+crates/model-tools/tests/projection/**
+crates/model-tools/tests/verdicts.rs
+crates/model-tools/tests/projection.rs
 
 # Harness code and the configuration pytest reads (it searches upward
 # from each test, so a new file anywhere below tests/ can change a run).

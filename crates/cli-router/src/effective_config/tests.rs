@@ -519,6 +519,205 @@ fn validating_matches_judge_a_nested_block_as_botocore_converts_it() {
     }
 }
 
+/// The names a row reads: environment variables, and profile keys (an `s3`
+/// block key as `s3.<key>`).
+fn row_names() -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for setting in SETTINGS {
+        for read in read_names(setting.source) {
+            names.insert(match read {
+                client_config::Source::Env(name) | client_config::Source::Profile(name) => {
+                    name.to_owned()
+                }
+                client_config::Source::S3(key) => format!("s3.{key}"),
+                client_config::Source::Flag(flag) => flag.to_owned(),
+                _ => continue,
+            });
+        }
+    }
+    names
+}
+
+/// The quoted texts of `text`, in order.
+fn quoted(text: &str) -> Vec<&str> {
+    text.split('\'').skip(1).step_by(2).collect()
+}
+
+/// The entries of the dict `name` assigns at the top level of `source`: each
+/// logical name with every text its entry quotes (environment variables,
+/// config keys, defaults). A top-level line that opens no entry fails.
+type Entries<'s> = Vec<(&'s str, Vec<&'s str>)>;
+
+fn session_variables<'s>(source: &'s str, name: &str) -> Result<Entries<'s>, String> {
+    let body = source
+        .split_once(&format!("\n{name} = {{\n"))
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map_or("", |(body, _)| body);
+    let mut entries: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in body
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+    {
+        let top = line
+            .strip_prefix("    ")
+            .filter(|top| !top.starts_with(' '));
+        match top {
+            Some(top) if top.starts_with(['(', ')', ']']) => {}
+            Some(top) => {
+                let key = top
+                    .strip_prefix('\'')
+                    .and_then(|rest| rest.split_once("': "));
+                let (key, rest) = key.ok_or(format!("unread entry {line:?}"))?;
+                entries.push((key, quoted(rest)));
+            }
+            None => {
+                let last = entries.last_mut().ok_or(format!("unread line {line:?}"))?;
+                last.1.extend(quoted(line));
+            }
+        }
+    }
+    Ok(entries)
+}
+
+/// The CLI's own chains (`CLIDriver._update_config_chain`): each logical
+/// name with the variables and keys its chain method names.
+fn cli_chains(source: &str) -> Result<Entries<'_>, String> {
+    let body = source
+        .split_once("    def _update_config_chain(self):\n")
+        .and_then(|(_, rest)| rest.split_once("\n    def "))
+        .map_or("", |(body, _)| body);
+    let calls = body.split("set_config_provider(").skip(1);
+    let mut chains = Vec::new();
+    for call in calls {
+        let logical = quoted(call).first().copied().unwrap_or_default();
+        let method = call
+            .split("self.")
+            .nth(1)
+            .and_then(|rest| rest.split_once('('));
+        let method = method.map_or("", |(method, _)| method);
+        let definition = source
+            .split_once(&format!("    def {method}(self):\n"))
+            .and_then(|(_, rest)| rest.split("\n    def ").next())
+            .ok_or(format!("no chain method {method:?} for {logical}"))?;
+        let names = (definition.split("name='").skip(1))
+            .filter_map(|rest| rest.split_once('\'').map(|(name, _)| name))
+            .collect();
+        chains.push((logical, names));
+    }
+    Ok(chains)
+}
+
+/// The session variables that need no row, each with why.
+const NOT_APPLICABLE: &[(&str, &str)] = &[
+    (
+        "profile",
+        "aws_profile::select picks the profile before any row is read",
+    ),
+    (
+        "csm_host",
+        "read only when csm_enabled is true, whose row routes to Python",
+    ),
+    (
+        "csm_port",
+        "read only when csm_enabled is true, whose row routes to Python",
+    ),
+    (
+        "csm_client_id",
+        "read only when csm_enabled is true, whose row routes to Python",
+    ),
+    (
+        "cli_auto_prompt",
+        "cli_error::dispose_native resolves it from the literal argv after routing",
+    ),
+];
+
+/// The logical names among `every` that no row reads and that are not
+/// listed; an error for a listed one a row reads, or a stale listing.
+fn uncovered<'a>(
+    every: impl IntoIterator<Item = (&'a str, Vec<String>)>,
+    rows: &std::collections::BTreeSet<String>,
+    listed: &[(&str, &str)],
+) -> Result<Vec<&'a str>, String> {
+    let (mut missing, mut used) = (Vec::new(), Vec::new());
+    for (logical, names) in every {
+        let read = names.iter().any(|name| rows.contains(name));
+        let excused = listed.iter().any(|(name, _)| *name == logical);
+        if read && excused {
+            return Err(format!("{logical} has a row and is listed"));
+        }
+        if excused {
+            used.push(logical);
+        } else if !read {
+            missing.push(logical);
+        }
+    }
+    match listed.iter().find(|(name, _)| !used.contains(name)) {
+        Some((name, _)) => Err(format!("a stale listing for {name}")),
+        None => Ok(missing),
+    }
+}
+
+/// Every botocore session variable, every `s3` config variable and every
+/// chain the CLI adds has a row that reads one of its names, or is listed
+/// as needing none: a variable upstream adds then fails here, where the
+/// native route would otherwise silently ignore it.
+#[test]
+fn every_session_variable_has_a_row_or_is_listed() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../aws-cli/awscli");
+    let botocore = std::fs::read_to_string(root.join("botocore/configprovider.py"))?;
+    let cli = std::fs::read_to_string(root.join("clidriver.py"))?;
+    let session = session_variables(&botocore, "BOTOCORE_DEFAUT_SESSION_VARIABLES")?;
+    let s3 = session_variables(&botocore, "DEFAULT_S3_CONFIG_VARS")?;
+    let chains = cli_chains(&cli)?;
+    assert!(session.len() >= 30 && s3.len() >= 6 && chains.len() >= 7);
+    let s3 = s3.into_iter().map(|(logical, names)| {
+        let names = names
+            .iter()
+            .flat_map(|name| [(*name).to_owned(), format!("s3.{name}")]);
+        (logical, names.collect::<Vec<_>>())
+    });
+    let every = (session
+        .into_iter()
+        .map(|(logical, names)| (logical, owned(&names))))
+    .chain(s3)
+    .chain(
+        chains
+            .into_iter()
+            .map(|(logical, names)| (logical, owned(&names))),
+    );
+    let missing = uncovered(every, &row_names(), NOT_APPLICABLE)?;
+    assert_eq!(missing, Vec::<&str>::new(), "variables with no row");
+    Ok(())
+}
+
+fn owned(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// The completeness check's own evasions all fail: a new variable no row
+/// reads, one listed although a row reads it, a stale listing, an entry
+/// or chain the scan cannot read, and a table the scan cannot find.
+#[test]
+fn the_settings_check_fails_closed() {
+    let rows = row_names();
+    let new = [("brand_new", owned(&["brand_new", "AWS_BRAND_NEW"]))];
+    assert_eq!(uncovered(new.clone(), &rows, &[]), Ok(vec!["brand_new"]));
+    let region = [("region", owned(&["region", "AWS_REGION"]))];
+    assert!(uncovered(region, &rows, &[("region", "x")]).is_err());
+    assert!(uncovered(new.clone(), &rows, &[("brand_new", "x"), ("gone", "x")]).is_err());
+    let source = "\nT = {\n    'a': ('a', 'AWS_A',\n        None),\n    # note\n}\n";
+    assert_eq!(
+        session_variables(source, "T"),
+        Ok(vec![("a", vec!["a", "AWS_A"])])
+    );
+    assert_eq!(session_variables(source, "U"), Ok(Vec::new()));
+    let unread = "\nT = {\n    \"a\": ('a', 'AWS_A'),\n}\n";
+    assert!(session_variables(unread, "T").is_err());
+    let cli = "    def _update_config_chain(self):\n        x.set_config_provider(\n            \
+               'output', self._construct_missing()\n        )\n\n    def other(self):\n";
+    assert!(cli_chains(cli).is_err());
+}
+
 /// Why the credential rows of `settings` are not the chain's table
 /// `providers`, if they are not: each key or variable a native provider
 /// reads must have a credentials row, each one only a provider the chain

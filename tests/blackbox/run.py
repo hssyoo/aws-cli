@@ -503,8 +503,10 @@ def main() -> None:
     if args.known_gaps is not None and not args.run_all:
         validate_ledger(
             args.known_gaps,
-            ExpectationKind.PARITY_GAP,
+            ExpectationKind.UNPORTED,
             also=(
+                ExpectationKind.DEFECT,
+                ExpectationKind.ACCEPTED_DIVERGENCE,
                 ExpectationKind.UPSTREAM_ISSUE,
                 ExpectationKind.LAUNCHER_DIFFERENCE,
             ),

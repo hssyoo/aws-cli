@@ -239,7 +239,6 @@ fn member_traits_are_resolved() -> Result<()> {
     let header = of("Header")?;
     checks.eq("Header location", &header.location(), &Some("header"));
     checks.eq("Header name", &header.location_name(), &Some("X-H"));
-    checks.eq("Header jsonName", &header.json_name(), &Some("X-H"));
     checks.is("Header jsonvalue", header.flag(Flag::JsonValue));
     let query = of("Query")?;
     checks.eq("Query queryName", &query.ec2_query_name(), &Some("q"));

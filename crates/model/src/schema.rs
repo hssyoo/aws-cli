@@ -25,8 +25,8 @@ pub use builder::{BuildError, DraftId, MemberTraits, OperationShapes, SchemaSetB
 pub use cold::{C2J_NAMESPACE, ColdTraits};
 pub use id::{ShapeId, ShapeIdError};
 pub use known::{
-    Bound, ErrorInfo, FLAGS, Flag, HttpBinding, KNOWN, KnownTraits, Retryable, Storage,
-    TimestampFormat, TraitFlags, TraitId, XmlNamespace, traits,
+    Bound, ErrorInfo, FLAGS, Flag, HttpBinding, KNOWN, Known, KnownTraits, Retryable, Storage,
+    Support, TimestampFormat, TraitFlags, TraitId, XmlNamespace, traits,
 };
 pub use operation::{
     ClientContextParam, EndpointDiscovery, HttpChecksum, OperationData, OperationIndex,
@@ -245,8 +245,6 @@ text_accessors! {
     location,
     /// Raw `locationName`.
     location_name,
-    json_name,
-    xml_name,
     ec2_query_name,
     payload,
     pattern,

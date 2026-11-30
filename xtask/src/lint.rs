@@ -7,8 +7,10 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod concepts;
 mod layers;
 mod modules;
+mod ratchets;
 mod services;
 
 /// Directories holding project-owned Rust sources, relative to the repository
@@ -80,6 +82,8 @@ enum Rule {
     ErasedError,
     Layering,
     ServiceName,
+    ConceptOwner,
+    Ratchet,
 }
 
 impl Rule {
@@ -98,6 +102,8 @@ impl Rule {
             Self::ErasedError => "erased_error",
             Self::Layering => "layering",
             Self::ServiceName => "service_name",
+            Self::ConceptOwner => "concept_owner",
+            Self::Ratchet => "ratchet",
         }
     }
 }
@@ -230,6 +236,8 @@ pub(crate) fn check_sources(root: &Path) -> Result<(), TaskError> {
     let mut diagnostics = check_inventory(&sources, &roots)?;
     diagnostics.extend(layers::check(&workspace)?);
     diagnostics.extend(services::check(root, &sources)?);
+    diagnostics.extend(concepts::check(root, &sources)?);
+    diagnostics.extend(ratchets::check(root, &sources)?);
     report(root, &diagnostics, &mut io::stderr().lock())
 }
 

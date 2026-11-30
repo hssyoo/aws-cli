@@ -1,8 +1,9 @@
 use super::*;
+use crate::schema::KNOWN;
 use crate::shapes::{Model, Uninterpreted};
 use crate::testing::{self, Result};
 use serde_json::{Map, Value as Json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Object = Map<String, Json>;
 
@@ -87,14 +88,61 @@ fn an_operation_reaches_its_own_its_shapes_and_the_service_s() -> Result<()> {
     Ok(())
 }
 
-/// The front-end's fast trait test answers exactly for the trait key lists.
+/// The front-end's fast trait tests answer exactly for the C2J keys the
+/// trait declarations name: a key is a shape trait key or an operation's,
+/// `metadata`'s or the document's, and its flag is its row's.
 #[test]
-fn the_trait_key_match_is_the_trait_key_lists() {
-    let listed: Vec<&str> = super::super::traits::TRAIT_KEYS.to_vec();
-    assert_eq!(listed.len(), 32);
-    assert!(listed.iter().all(|key| is_trait_key(key)));
+fn the_trait_key_match_is_the_declared_keys() {
+    let declared: BTreeSet<&str> = KNOWN.iter().flat_map(|known| known.c2j).copied().collect();
+    let shape_keys: Vec<&str> = declared
+        .iter()
+        .copied()
+        .filter(|key| is_trait_key(key))
+        .collect();
+    assert_eq!(shape_keys.len(), 32);
+    for key in &declared {
+        let elsewhere = [OPERATION, METADATA, DOCUMENT].concat().contains(key);
+        assert!(is_trait_key(key) || elsewhere, "{key} is read nowhere");
+    }
+    for known in KNOWN {
+        for key in known.c2j {
+            assert_eq!(super::super::traits::flag(key), known.flag, "{key}");
+        }
+    }
     for key in [SHAPE, SHAPE_IGNORED, REFERENCE_IGNORED].concat() {
         assert!(!is_trait_key(key), "{key}");
+    }
+}
+
+/// The structural keys of an operation and the `metadata` keys only
+/// botocore's own metadata reads (the overlay), which name no trait.
+const OPERATION_STRUCTURE: [&str; 4] = ["name", "input", "output", "errors"];
+const METADATA_OVERLAY: [&str; 3] = ["targetPrefix", "signatureVersion", "uid"];
+
+/// Every key the front-end interprets is declared by a trait whose support
+/// is stated, so moving a recorded key into an interpreted list cannot
+/// quietly lift the refusal an uninterpreted key had: its trait must be
+/// declared `Implemented` or `Refused`, and the client refuses the latter.
+#[test]
+fn every_interpreted_key_is_a_declared_trait() {
+    let declared: BTreeSet<&str> = KNOWN.iter().flat_map(|known| known.c2j).copied().collect();
+    let interpreted = (OPERATION.iter())
+        .filter(|key| !OPERATION_STRUCTURE.contains(key))
+        .chain(
+            METADATA
+                .iter()
+                .filter(|key| !METADATA_OVERLAY.contains(key)),
+        )
+        .chain(
+            DOCUMENT
+                .iter()
+                .filter(|key| !["metadata", "operations", "shapes"].contains(key)),
+        );
+    for key in interpreted {
+        assert!(declared.contains(key), "{key} names no declared trait");
+    }
+    for (key, _, _) in OPERATION_NESTED {
+        assert!(declared.contains(key), "{key}");
     }
 }
 

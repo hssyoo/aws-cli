@@ -1,0 +1,47 @@
+# Literals in the service_name rule's scope that name a service but are
+# allowed, one per (file, literal, context): the context is the item the
+# literal sits in (`fn`, `const`, `impl` ...), so an exemption licenses
+# no new branch elsewhere in its file. A literal of `*` covers a whole
+# constant table (an UPPER_CASE context) copied from the Python source.
+# Every row must match a literal; the count is ratcheted (ratchets.txt).
+# file	literal	context	reason
+crates/client/src/protocol.rs	ec2	PRIORITY	a wire protocol's name in botocore's priority list
+crates/client/src/protocol.rs	ec2	IMPLEMENTED	a wire protocol's name in the implemented list
+crates/client/src/xml.rs	amp	reference	the XML entity for `&`, which the reader decodes
+crates/credentials/src/chain.rs	sso	PROVIDERS	the credential provider botocore names `sso` (`SSOProvider.METHOD`), not the SSO service
+crates/crt/src/s3/error_body.rs	amp	predefined_entity	the XML entity for `&`, which the reader decodes
+crates/client/src/auth.rs	s3	S3_SIGNING_NAMES	a signing name in botocore's `S3_SIGNING_NAMES` (`set_operation_specific_signer`), not the service
+crates/model/src/frontend/c2j/traits.rs	location	is_trait_key	a model trait key, not the Location service
+crates/model/src/frontend/c2j/traits.rs	location	apply_key	a model trait key, not the Location service
+crates/model/src/schema/known.rs	location	name	a model trait key, not the Location service
+crates/model/src/schema/projection.rs	location	texts	a model trait key, not the Location service
+crates/model/src/frontend/c2j/read.rs	ec2	protocol_traits	a wire protocol's name, which names a protocol trait
+crates/s3/src/client_config.rs	s3	S3_SERVICE	the s3 commands' own client configuration, built for the S3 client
+crates/s3/src/client_config.rs	s3	resolve_endpoint	the s3 commands' `s3` config section for their endpoint
+crates/s3/src/client_config.rs	s3.ls	label	the s3 commands' User-Agent lineage
+crates/s3/src/client_config.rs	s3.cp	label	the s3 commands' User-Agent lineage
+crates/s3/src/client_config.rs	s3.mv	label	the s3 commands' User-Agent lineage
+crates/s3/src/client_config.rs	s3.rm	label	the s3 commands' User-Agent lineage
+crates/s3/src/client_config.rs	s3.sync	label	the s3 commands' User-Agent lineage
+crates/cli-core/src/client_config/settings.rs	s3	nested	the config file's `s3` section, which botocore reads for every client
+crates/cli-router/src/effective_config.rs	s3	resolve	the config file's `s3` section, which botocore reads for every client
+crates/s3/src/config/mod.rs	s3	load	the config file's `s3` section, which botocore reads for every client
+crates/cli-core/src/output.rs	translate	fmt	a struct field's name in its Debug rendering
+crates/cli-core/src/shared_config.rs	config	load	the config file's name (`~/.aws/config`)
+crates/awscli-argparse/src/tables.rs	s3://	LS_ARGUMENTS	the pinned s3 argument table, copied from the Python source
+crates/awscli-argparse/src/tables.rs	s3	S3	the pinned s3 command table's name; stays only while the s3 tables are pinned
+crates/awscli-argparse/src/tool.rs	s3	dump_tables	the pinned s3 command table's key in the table dump
+crates/command/src/models/argedits.rs	*	ARGUMENT_RENAMES	argrename.py's ARGUMENT_RENAMES, copied and held to the source by a test
+crates/command/src/models/argedits.rs	*	HIDDEN_ALIASES	argrename.py's HIDDEN_ALIASES, copied and held to the source by a test
+crates/command/src/models/unpack.rs	*	OLD_LIST_CASES	argprocess.py's _OLD_LIST_CASES, copied and held to the source by a test
+crates/command/src/models/argedits.rs	building-argument-table.ec2.*	TOPLEVELBOOL_EVENT	the event toplevelbool.py registers on
+crates/service-command/src/coverage.rs	*	CLI	the coverage ledger names each Python initializer by its module path
+crates/s3/src/endpoint.rs	s3	resolve	the s3 commands' own rule set, which the S3 client loads
+crates/s3/src/endpoint.rs	s3	configured_values	the s3 commands' own `services` section key
+crates/s3/src/cp_args.rs	s3:	classify	the S3 URL scheme a path operand names
+crates/s3/src/scheduler/entries.rs	s3://{}/	ends_download_entry	an S3 URL the transfer prints
+crates/s3/src/scheduler/render.rs	s3://	remote_path	an S3 URL the transfer prints
+crates/s3/src/uri.rs	s3:	parse_s3_prefix_uri	the S3 URL scheme a path operand names
+crates/s3/src/uri.rs	s3://	parse_s3_prefix_uri	the S3 URL scheme a path operand names
+crates/s3/src/uri.rs	s3://	parse_s3_list_target	the S3 URL scheme a path operand names
+crates/s3/src/uri.rs	s3:	parse_s3_list_target	the S3 URL scheme a path operand names

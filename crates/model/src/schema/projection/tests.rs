@@ -72,12 +72,10 @@ fn a_model_renders_every_read_in_order() -> Result<()> {
 #[test]
 fn every_trait_field_shows() {
     type Edit = fn(&mut TraitsView<'static>);
-    let edits: [Edit; 19] = [
+    let edits: [Edit; 17] = [
         |v| v.flags = vec!["sensitive"],
         |v| v.location = Some("l"),
         |v| v.location_name = Some("l"),
-        |v| v.json_name = Some("l"),
-        |v| v.xml_name = Some("l"),
         |v| v.ec2_query_name = Some("l"),
         |v| v.payload = Some("l"),
         |v| v.timestamp_format = Some("l"),
@@ -112,10 +110,10 @@ fn every_trait_field_shows() {
 #[test]
 fn texts_are_quoted() {
     let view = TraitsView {
-        location_name: Some("a\" b\nshape \"X\""),
+        pattern: Some("a\" b\nshape \"X\""),
         ..TraitsView::default()
     };
-    assert_eq!(view.text(), r#" locationName="a\" b\nshape \"X\"""#);
+    assert_eq!(view.text(), r#" pattern="a\" b\nshape \"X\"""#);
 }
 
 /// Bounds keep how the model wrote them.

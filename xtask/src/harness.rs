@@ -220,6 +220,9 @@ fn reported_counts(path: &Path, label: &str) -> Result<Counts, TaskError> {
     Ok(actual)
 }
 
+/// The ledger categories of a native gap (`tests/expectations.py`).
+const NATIVE_GAPS: [&str; 3] = ["unported", "defect", "accepted-divergence"];
+
 fn counts(xml: &str) -> Result<Counts, TaskError> {
     let (_, suite) = xml
         .split_once("<testsuite ")
@@ -234,7 +237,10 @@ fn counts(xml: &str) -> Result<Counts, TaskError> {
         .skip(1)
         .filter_map(|element| element.split_once('>').map(|(header, _)| header))
         .filter(|header| {
-            header.contains("type=\"pytest.xfail\"") && header.contains("message=\"parity-gap:")
+            header.contains("type=\"pytest.xfail\"")
+                && NATIVE_GAPS
+                    .iter()
+                    .any(|kind| header.contains(&format!("message=\"{kind}:")))
         })
         .count();
     let skipped = total_skipped
