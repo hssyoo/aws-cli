@@ -38,6 +38,9 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     // The endpoint rules engine: a rule set's decoder and evaluator, and
     // the partitions it reads, over `serde_json` only.
     ("endpoint-rules", 0, &[]),
+    // The expat-compatible XML reader: ElementTree's tree and expat's
+    // errors, for every XML body either client stack reads.
+    ("expat-xml", 0, &[]),
     // HTTP as botocore's session puts it on the wire: the request and
     // response values, a URL's location, and the one transport trait every
     // sender implements, with no network of its own.
@@ -246,6 +249,7 @@ const CLIENT: &[&str] = &[
     "credentials",
     "crt",
     "endpoint-rules",
+    "expat-xml",
     "http-wire",
     "jmespath",
     "model",

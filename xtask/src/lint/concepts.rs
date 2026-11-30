@@ -69,7 +69,7 @@ const CONCEPTS: [Concept; 9] = [
     concept(
         "expat-xml-reader",
         Defines::Function(&["decode_entity", "decode_entities", "parse_xml_document"]),
-        "crates/client/src/xml",
+        "crates/expat-xml/",
     ),
     concept(
         "botocore-exception-text",
