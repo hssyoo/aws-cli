@@ -74,7 +74,7 @@ const CONCEPTS: [Concept; 9] = [
     concept(
         "botocore-exception-text",
         Defines::Literal("Unable to locate credentials"),
-        "crates/cli-core/src/botocore_error",
+        "crates/botocore-runtime/",
     ),
 ];
 
