@@ -1210,6 +1210,49 @@ fn the_answering_provider_s_features_join_the_user_agent() -> TestResult {
     Ok(())
 }
 
+/// Credentials from the provider whose `METHOD` is the field.
+#[derive(Debug)]
+struct FromProvider(&'static str);
+
+impl CredentialSource for FromProvider {
+    fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError> {
+        FromProcess.credentials()
+    }
+    fn method(&self) -> Option<&'static str> {
+        Some(self.0)
+    }
+}
+
+/// Each native provider's feature ids, as the credentials table declares
+/// them, join the `User-Agent` of a call signed with its credentials:
+/// `0` for instance metadata, `z` for the container.
+#[test]
+fn each_native_provider_s_table_features_join_the_user_agent() -> TestResult {
+    let natives = ::credentials::chain::PROVIDERS
+        .iter()
+        .filter(|info| info.native);
+    for info in natives {
+        let f = fixture(settings(), Arc::new(FromProvider(info.method)), &[])?;
+        f.transport.respond(ok("{}"));
+        f.client.call("Op", input("a"))?;
+        let sent = f.transport.sent();
+        let agent = sent[0].0.headers.get("User-Agent").unwrap_or_default();
+        let codes: Vec<_> = agent
+            .split(' ')
+            .find_map(|part| part.strip_prefix("m/"))
+            .unwrap_or("")
+            .split(',')
+            .collect();
+        assert!(!info.features.is_empty(), "{}", info.method);
+        for feature in info.features {
+            assert!(codes.contains(&feature.code()), "{}: {agent}", info.method);
+        }
+    }
+    let imds = ::credentials::chain::features("iam-role");
+    assert_eq!(imds.iter().map(|f| f.code()).collect::<Vec<_>>(), ["0"]);
+    Ok(())
+}
+
 /// Marks its operation long-polling.
 static LONG_POLL: Customization = Customization {
     id: "long-poll",
