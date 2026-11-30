@@ -84,6 +84,7 @@ name = "credentials"
 version = "0.1.0"
 dependencies = [
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "http-wire",
  "pytext",

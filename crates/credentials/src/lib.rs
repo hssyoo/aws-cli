@@ -48,6 +48,7 @@ pub use refresh::{Clock, RefreshError, Refreshable};
 pub use services::{CredentialCache, Prompter, ServiceCall, Services};
 
 use awscli_config::ParsedFiles;
+use botocore_runtime::exceptions;
 use cli_core::{EnvMap, SnapshotEnv};
 use std::fmt;
 use std::time::SystemTime;
@@ -253,10 +254,8 @@ impl fmt::Display for LoadError {
                 f,
                 "Invalid endpoint EC2 Instance Metadata endpoint: {endpoint}"
             ),
-            Self::InstanceMetadataInteger { value } => write!(
-                f,
-                "invalid literal for int() with base 10: {}",
-                imds::repr_text(value)
+            Self::InstanceMetadataInteger { value } => f.write_str(
+                &pytext::number::invalid_int_literal(&pytext::repr::str_repr(value)),
             ),
             Self::InstanceMetadataNotUnicode { variable } => {
                 write!(f, "the value of {variable} is not valid Unicode")
@@ -267,16 +266,14 @@ impl fmt::Display for LoadError {
             Self::MetadataRetrieval { error_msg } => {
                 write!(f, "Error retrieving metadata: {error_msg}")
             }
-            Self::ProxyConnection { proxy_url } => {
-                write!(f, "Failed to connect to proxy URL: \"{proxy_url}\"")
-            }
+            Self::ProxyConnection { proxy_url } => f.write_str(&String::from_utf8_lossy(
+                &exceptions::proxy_connection(proxy_url.as_bytes()),
+            )),
             Self::Ssl {
                 endpoint_url,
                 error,
-            } => write!(f, "SSL validation failed for {endpoint_url} {error}"),
-            Self::HttpClient { error } => {
-                write!(f, "An HTTP Client raised an unhandled exception: {error}")
-            }
+            } => f.write_str(&exceptions::ssl_validation(endpoint_url, error)),
+            Self::HttpClient { error } => f.write_str(&exceptions::http_client(error)),
             Self::Expiry { provider, value } => write!(
                 f,
                 "credential expiry from {provider} is not an ISO 8601 time with a zone: {value}"
