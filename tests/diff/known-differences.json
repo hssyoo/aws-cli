@@ -3,32 +3,45 @@
     "fingerprint": "request[*].header:user-agent:lang",
     "cases": "*",
     "mode": "oracle",
-    "reason": "route identity: native sends lang/rust, the Python route lang/python"
+    "reason": "route identity: native sends lang/rust, the Python route lang/python",
+    "owner": "user-agent (client)",
+    "temporary": false,
+    "expires": "2027-11-30"
   },
   {
     "fingerprint": "request[*].header:user-agent:md/pyimpl",
     "cases": "*",
     "mode": "oracle",
-    "reason": "route identity: only the Python route names its implementation"
+    "reason": "route identity: only the Python route names its implementation",
+    "owner": "user-agent (client)",
+    "temporary": false,
+    "expires": "2027-11-30"
   },
   {
     "fingerprint": "request[*].header:user-agent:md/fallback",
     "cases": "*",
     "mode": "oracle",
-    "reason": "route identity: the fallback names its reason (env_override under AWS_CLI_NATIVE_ROUTER=python)"
+    "reason": "route identity: the fallback names its reason (env_override under AWS_CLI_NATIVE_ROUTER=python)",
+    "owner": "python-fallback (router)",
+    "temporary": false,
+    "expires": "2027-11-30"
   },
   {
     "fingerprint": "request[*].header:user-agent:sid",
     "cases": "*",
     "mode": "oracle",
-    "reason": "the Python route's telemetry session id; native has no session database"
+    "reason": "the Python route's telemetry session id; native has no session database",
+    "owner": "user-agent (client)",
+    "temporary": false,
+    "expires": "2027-11-30"
   },
   {
     "fingerprint": "request[*].header:user-agent:md/awscrt",
     "cases": "*",
     "mode": "oracle",
-    "reason": "temporary: the embedded Python route's awscrt reports a dev version; remove when that is fixed",
+    "reason": "the embedded Python route's awscrt reports a dev version; remove when that is fixed",
     "owner": "the payload build (awscrt version stamp)",
+    "temporary": true,
     "expires": "2027-02-28"
   },
   {
@@ -39,8 +52,9 @@
       "fakes-zquery2-idle"
     ],
     "mode": "oracle",
-    "reason": "temporary: for unsigned operations botocore records the environment-credentials feature id g, which native omits; user-agent work is deferred",
+    "reason": "for unsigned operations botocore records the environment-credentials feature id g, which native omits; user-agent work is deferred",
     "owner": "user-agent features (client)",
+    "temporary": true,
     "expires": "2027-02-28"
   },
   {
@@ -50,6 +64,9 @@
       "metadata-container-token-sts-get-caller-identity"
     ],
     "mode": "oracle",
-    "reason": "the container-credentials GET: native sends no User-Agent, botocore's urllib3 its default python-urllib3/<version>; the endpoint does not read it, so no workflow sees it"
+    "reason": "the container-credentials GET: native sends no User-Agent, botocore's urllib3 its default python-urllib3/<version>; the endpoint does not read it, so no workflow sees it",
+    "owner": "credentials (container provider)",
+    "temporary": false,
+    "expires": "2027-11-30"
   }
 ]

@@ -9,6 +9,11 @@
 //! - Two native sides disagree (one declines, or the reasons differ): the
 //!   admission changed, `admission-changed:a|b|reason`, which no known
 //!   difference covers, as it changes which implementation users get.
+//! - A native side declines a row whose `refusal` does not name that
+//!   reason, or runs one whose `refusal` names one: the row's admission
+//!   changed, `admission-changed:row:a|b`, in every mode, so an oracle run
+//!   fails on a row native stopped running as it does on one native
+//!   started running, until the row records the change.
 //!
 //! A row that is not compared still shows the other side's timeouts and
 //! harness errors.
@@ -63,7 +68,11 @@ pub fn diffs(
     }
     let both_native = run.a.route == Route::Native && run.b.route == Route::Native;
     let changed = match declined {
-        (None, None) => return Some(report::row_diffs(row, a, b)),
+        (None, None) => {
+            let mut found = report::row_diffs(row, a, b);
+            found.extend(row_admission(run, row, declined));
+            return Some(found);
+        }
         (Some(x), Some(y)) if x == y => None,
         (Some(x), Some(y)) => Some(("reason", x, y)),
         (Some(x), None) => both_native.then_some(("a", x, "ran natively")),
@@ -74,7 +83,24 @@ pub fn diffs(
     if let Some((which, x, y)) = changed {
         found.push(diff(format!("admission-changed:{which}"), x, y));
     }
+    found.extend(row_admission(run, row, declined));
     (!found.is_empty()).then_some(found)
+}
+
+/// `admission-changed:row:<side>` for each native side that declined `row`
+/// for another reason than its `refusal` names, or ran it though it names
+/// one.
+fn row_admission(run: &Run, row: &Row, declined: (Option<&str>, Option<&str>)) -> Vec<Diff> {
+    let expected = row.refusal.as_deref();
+    let shown = |reason: Option<&str>| reason.unwrap_or("ran natively").to_owned();
+    [("a", &run.a, declined.0), ("b", &run.b, declined.1)]
+        .into_iter()
+        .filter(|(_, side, reason)| side.route == Route::Native && *reason != expected)
+        .map(|(name, _, reason)| {
+            let fingerprint = format!("admission-changed:row:{name}");
+            diff(fingerprint, &shown(expected), &shown(reason))
+        })
+        .collect()
 }
 
 fn diff(fingerprint: String, a: &str, b: &str) -> Diff {

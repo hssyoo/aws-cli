@@ -143,8 +143,14 @@ A side on the native route that declines a row (exit 255 and only
 (<reason>); ...`) is not native: the row is not compared, and the report
 lists the rows each reason declined. When two native sides disagree (one
 declines, or for another reason) the admission changed:
-`admission-changed:a|b|reason`, a mismatch no entry covers. Against
-another route (the oracle) a refusal is only counted. The report also
+`admission-changed:a|b|reason`, a mismatch no entry covers.
+`refusals.tsv` names each row native does not run and its reason (the
+generated corpora stay what their generator writes); a native side that
+declines a row for any other reason, or runs a row listed there, changed
+the row's admission, `admission-changed:row:a|b`, in every mode, so an
+oracle run fails when native starts refusing a row it ran. Over the whole
+corpus an entry naming no row fails the run. Against another route (the
+oracle) a listed refusal is only counted. The report also
 counts each side's signatures by verdict, and a bad one on either side, the
 row native or not, is `sig:bad:<side>`, a mismatch no entry covers.
 
@@ -152,8 +158,11 @@ row native or not, is `sig:bad:<side>`, a mismatch no entry covers.
 
 `known-differences.json` lists the differences accepted: each entry has a
 `fingerprint`, the `cases` it holds for (row ids, or `"*"`), the `mode` it
-holds in (`oracle`, `baseline` or `determinism`) and a `reason`. It starts
-empty. No entry may name a timeout, a harness error, an admission change,
+holds in (`oracle`, `baseline` or `determinism`), a `reason`, its `owner`,
+the area that answers for it, `temporary`, whether it is a gap to close,
+and the day it `expires`, after which it fails the run until it is removed
+or renewed. A run of the whole corpus against this list fails on an entry
+of its mode that covered no row. No entry may name a timeout, a harness error, an admission change,
 a bad signature, a broken request declaration or a stage's overflow past its named differences (`:...`):
 a row with one is always mismatched. A text difference is grouped by a
 masked fingerprint, but an entry covers it only by naming its full lines,
