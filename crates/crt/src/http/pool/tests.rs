@@ -177,10 +177,15 @@ fn serve(
             }
             break;
         };
+        // Counted before the bytes leave: the client returns once it has
+        // read them, and a count raised after the write could still be
+        // missing when the test reads it. A response that does not leave
+        // is taken back.
+        answered.fetch_add(1, Ordering::SeqCst);
         if stream.write_all(response).is_err() {
+            answered.fetch_sub(1, Ordering::SeqCst);
             return;
         }
-        answered.fetch_add(1, Ordering::SeqCst);
         if !keep(&mut stream, after, request, unasked) {
             break;
         }
