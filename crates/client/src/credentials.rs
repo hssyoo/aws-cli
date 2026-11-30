@@ -38,7 +38,7 @@ pub trait CredentialSource: crate::identity::ResolveIdentity {
     /// botocore's `method` of the provider that answered, once
     /// [`Self::credentials`] has found credentials; `None` before then, or
     /// for a source that cannot say. The `User-Agent` names the provider by
-    /// it ([`credentials::chain::credential_features`]).
+    /// it ([`credentials::chain::features`]).
     fn method(&self) -> Option<&'static str> {
         None
     }

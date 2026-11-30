@@ -11,8 +11,7 @@
 //! What native leaves out, because it cannot know it: the `lang/python` and
 //! `md/pyimpl` components (native sends `lang/rust`), the telemetry session id
 //! `sid/`, which needs upstream's session database, and the credential-provider
-//! feature ids of the providers admission sends to Python, or of the instance
-//! provider, which answers after the record is resolved (`0`, and the other
+//! feature ids of the providers admission sends to Python (the other
 //! `CREDENTIALS_*` codes). The `m/` list is one per command, so the
 //! ListObjectsV2 pages of a recursive `s3 cp` omit the paginator id upstream's
 //! listing requests carry.
@@ -110,6 +109,9 @@ pub enum Feature {
     /// `CREDENTIALS_HTTP` (z): the container provider answered
     /// (credentials.py `ContainerProvider`).
     CredentialsHttp,
+    /// `CREDENTIALS_IMDS` (0): the instance metadata provider answered
+    /// (credentials.py `InstanceMetadataProvider`).
+    CredentialsImds,
     /// `AGENTIC_CALLER_CLAUDE_CODE` (AN): see [`agentic_caller_features`].
     AgenticCallerClaudeCode,
     /// `AGENTIC_CALLER_GEMINI_CLI` (AO): see [`agentic_caller_features`].
@@ -139,7 +141,7 @@ pub enum Feature {
 }
 impl Feature {
     /// Every feature in declaration order, which is the `m/` order.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Waiter,
         Self::Paginator,
         Self::RetryModeStandard,
@@ -160,6 +162,7 @@ impl Feature {
         Self::CredentialsProcess,
         Self::CredentialsProfile,
         Self::CredentialsHttp,
+        Self::CredentialsImds,
         Self::AgenticCallerClaudeCode,
         Self::AgenticCallerGeminiCli,
         Self::AgenticCallerCodex,
@@ -196,6 +199,7 @@ impl Feature {
             Self::CredentialsProcess => "w",
             Self::CredentialsProfile => "n",
             Self::CredentialsHttp => "z",
+            Self::CredentialsImds => "0",
             Self::AgenticCallerClaudeCode => "AN",
             Self::AgenticCallerGeminiCli => "AO",
             Self::AgenticCallerCodex => "AP",
@@ -217,7 +221,7 @@ impl Feature {
 /// Feature pairs upstream never registers together: one retry mode per client,
 /// one value per checksum setting, one transfer client per command, and one
 /// credential provider per session (credentials.py `CredentialResolver`).
-pub const EXCLUSIVE_PAIRS: [[Feature; 2]; 11] = [
+pub const EXCLUSIVE_PAIRS: [[Feature; 2]; 15] = [
     [Feature::RetryModeStandard, Feature::RetryModeAdaptive],
     [
         Feature::FlexibleChecksumsReqWhenSupported,
@@ -238,6 +242,10 @@ pub const EXCLUSIVE_PAIRS: [[Feature; 2]; 11] = [
     [Feature::CredentialsEnvVars, Feature::CredentialsHttp],
     [Feature::CredentialsProfile, Feature::CredentialsHttp],
     [Feature::CredentialsProcess, Feature::CredentialsHttp],
+    [Feature::CredentialsEnvVars, Feature::CredentialsImds],
+    [Feature::CredentialsProfile, Feature::CredentialsImds],
+    [Feature::CredentialsProcess, Feature::CredentialsImds],
+    [Feature::CredentialsHttp, Feature::CredentialsImds],
 ];
 const _: () = {
     let mut index = 0;

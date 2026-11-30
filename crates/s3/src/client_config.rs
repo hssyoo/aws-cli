@@ -272,7 +272,7 @@ impl ClientConfig {
                 debug_assert!(!uploads, "a listing uploads nothing");
                 features.insert(Feature::Paginator);
                 if let Some(method) = credentials {
-                    let provider = ::credentials::chain::credential_features(method);
+                    let provider = ::credentials::chain::features(method);
                     features.extend(provider.iter().copied());
                 }
             }

@@ -212,11 +212,7 @@ fn sign(client: &Client, prepared: &Prepared, request: &mut HttpRequest) -> Resu
         .ok_or(CallError::NoCredentials)?;
     if let Some(method) = resolver.method() {
         let mut features = prepared.features;
-        features.extend(
-            credentials::chain::credential_features(method)
-                .iter()
-                .copied(),
-        );
+        features.extend(::credentials::chain::features(method).iter().copied());
         let agent = crate::useragent::header(&client.config, &client.user_agent, features);
         request.headers.set("User-Agent", agent);
     }

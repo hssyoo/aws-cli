@@ -8,9 +8,11 @@
 //! refusal for one this crate lacks), and the predicted provider
 //! (`cli_core::command::CredentialSource`) names native providers only.
 //! Tests hold each of those to this table, so porting a provider starts
-//! by setting its `native` here.
+//! by setting its `native` here. A native provider also declares the
+//! User-Agent feature ids it registers when it answers, which the client
+//! adds for the identity's method.
 
-use botocore_runtime::user_agent::Feature;
+use cli_core::client_config::user_agent::Feature;
 
 /// One provider of botocore's chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,9 +31,9 @@ pub struct ProviderInfo {
     /// network: a metadata service, or an AWS API.
     pub remote: bool,
     /// The User-Agent feature ids botocore's provider registers when it
-    /// answers (credentials.py), those native sends. None for a provider
-    /// admission sends to Python, nor the instance metadata provider's
-    /// `CREDENTIALS_IMDS` (see `botocore_runtime::user_agent`).
+    /// answers (`register_feature_id`). Empty for a provider this crate
+    /// lacks: no native call is signed with its credentials, and Python
+    /// registers its own.
     pub features: &'static [Feature],
 }
 
@@ -69,7 +71,13 @@ const SSO_KEYS: &[&str] = &[
 /// `~/.boto`; the router asks `cli_core::shared_config` whether such a file
 /// supplies credentials rather than reading the variable alone.
 pub const PROVIDERS: &[ProviderInfo] = &[
-    native("env", &[], &crate::env::VARIABLES, false).sends(&[Feature::CredentialsEnvVars]),
+    native(
+        "env",
+        &[],
+        &crate::env::VARIABLES,
+        false,
+        &[Feature::CredentialsEnvVars],
+    ),
     python("assume-role", ASSUME_ROLE_KEYS, &[], true),
     python(
         "assume-role-with-web-identity",
@@ -78,23 +86,46 @@ pub const PROVIDERS: &[ProviderInfo] = &[
         true,
     ),
     python("sso", SSO_KEYS, &[], true),
-    native("shared-credentials-file", &crate::profile::KEYS, &[], false)
-        .sends(&[Feature::CredentialsProfile]),
+    native(
+        "shared-credentials-file",
+        &crate::profile::KEYS,
+        &[],
+        false,
+        &[Feature::CredentialsProfile],
+    ),
     python("login", &["login_session"], &[], true),
-    native("custom-process", &crate::process::KEYS, &[], false).sends(&[
-        Feature::CredentialsProfileProcess,
-        Feature::CredentialsProcess,
-    ]),
-    native("config-file", &crate::profile::KEYS, &[], false).sends(&[Feature::CredentialsProfile]),
+    native(
+        "custom-process",
+        &crate::process::KEYS,
+        &[],
+        false,
+        &[
+            Feature::CredentialsProfileProcess,
+            Feature::CredentialsProcess,
+        ],
+    ),
+    native(
+        "config-file",
+        &crate::profile::KEYS,
+        &[],
+        false,
+        &[Feature::CredentialsProfile],
+    ),
     python("ec2-credentials-file", &[], &["AWS_CREDENTIAL_FILE"], false),
     python("boto-config", &[], &["BOTO_CONFIG"], false),
-    native("container-role", &[], &crate::container::VARIABLES, true)
-        .sends(&[Feature::CredentialsHttp]),
+    native(
+        "container-role",
+        &[],
+        &crate::container::VARIABLES,
+        true,
+        &[Feature::CredentialsHttp],
+    ),
     native(
         "iam-role",
         &crate::imds::PROFILE_KEYS,
         &crate::imds::VARIABLES,
         true,
+        &[Feature::CredentialsImds],
     ),
 ];
 
@@ -103,6 +134,7 @@ const fn native(
     profile_keys: &'static [&'static str],
     variables: &'static [&'static str],
     remote: bool,
+    features: &'static [Feature],
 ) -> ProviderInfo {
     ProviderInfo {
         method,
@@ -110,7 +142,7 @@ const fn native(
         variables,
         native: true,
         remote,
-        features: &[],
+        features,
     }
 }
 
@@ -131,23 +163,14 @@ const fn python(
     }
 }
 
-impl ProviderInfo {
-    /// The provider, registering `features` when it answers.
-    const fn sends(self, features: &'static [Feature]) -> Self {
-        Self { features, ..self }
-    }
-}
-
 /// The provider whose `METHOD` is `method`.
 pub fn provider(method: &str) -> Option<&'static ProviderInfo> {
     PROVIDERS.iter().find(|info| info.method == method)
 }
 
-/// The feature ids the provider whose `METHOD` is `method` registers when
-/// it answers ([`ProviderInfo::features`]). Every provider this crate
-/// builds is a row (the chain's tests), so a method with none is no
-/// provider's.
-pub fn credential_features(method: &str) -> &'static [Feature] {
+/// The User-Agent feature ids of the provider whose `METHOD` is `method`:
+/// none for a method the table lacks.
+pub fn features(method: &str) -> &'static [Feature] {
     provider(method).map_or(&[], |info| info.features)
 }
 
