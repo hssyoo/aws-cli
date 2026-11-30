@@ -13,6 +13,7 @@
 #include <aws/common/logging.h>
 #include <aws/common/mutex.h>
 #include <aws/common/string.h>
+#include <aws/common/thread.h>
 #include <aws/common/uri.h>
 #include <aws/common/xml_parser.h>
 #include <aws/http/connection.h>
@@ -110,11 +111,15 @@ struct zaws_runtime *zaws_runtime_allocate(void) {
 #ifdef ZAWS_PROXY_STATE
 #include <aws/http/private/proxy_impl.h>
 #endif
+struct zaws_http_pool;
 struct zaws_tunnel_strategy {
     struct aws_http_proxy_strategy base;
     struct aws_allocator *allocator;
     struct aws_http_proxy_strategy *auth;
     uint32_t timeout_ms;
+    /* The pool whose connections the tunnel carries, if any, unowned: a pool outlives its manager,
+     * which outlives every connection it is making (s_tunnel_setup_client_tls). */
+    struct zaws_http_pool *pool;
 };
 /* One CONNECT's deadline. The task and the negotiator each hold a reference; both run on the
  * channel's thread, the negotiator's release excepted, which only drops its reference. */
@@ -131,6 +136,11 @@ struct zaws_tunnel_negotiator {
     struct aws_http_proxy_negotiator *auth;
     uint32_t timeout_ms;
     struct zaws_connect_deadline *deadline;
+    struct zaws_http_pool *pool;
+    /* aws-c-http's own handshake callback for the server through the tunnel, which the pool's
+     * hook runs ahead of (s_tunnel_setup_client_tls). */
+    aws_tls_on_negotiation_result_fn *on_origin_negotiated;
+    void *origin_user_data;
 };
 static void s_deadline_release(struct zaws_connect_deadline *d) {
     if (d && aws_atomic_fetch_sub(&d->refs, 1) == 1) aws_mem_release(d->allocator, d);
@@ -234,6 +244,7 @@ static struct aws_http_proxy_negotiator *s_tunnel_create_negotiator(struct aws_h
     if (!n) return NULL;
     n->allocator = allocator;
     n->timeout_ms = s->timeout_ms;
+    n->pool = s->pool;
     if (s->auth && !(n->auth = aws_http_proxy_strategy_create_negotiator(s->auth, allocator))) {
         aws_mem_release(allocator, n);
         return NULL;
@@ -250,13 +261,13 @@ static void s_tunnel_strategy_destroy(void *object) {
     aws_mem_release(s->allocator, s);
 }
 /* Takes `auth`, which may be NULL, and releases it on failure too. */
-static struct aws_http_proxy_strategy *s_tunnel_strategy_new(struct aws_allocator *allocator, struct aws_http_proxy_strategy *auth, uint32_t timeout_ms) {
+static struct aws_http_proxy_strategy *s_tunnel_strategy_new(struct aws_allocator *allocator, struct aws_http_proxy_strategy *auth, uint32_t timeout_ms, struct zaws_http_pool *pool) {
     struct zaws_tunnel_strategy *s = aws_mem_calloc(allocator, 1, sizeof(*s));
     if (!s) {
         aws_http_proxy_strategy_release(auth);
         return NULL;
     }
-    s->allocator = allocator; s->auth = auth; s->timeout_ms = timeout_ms;
+    s->allocator = allocator; s->auth = auth; s->timeout_ms = timeout_ms; s->pool = pool;
     s->base.impl = s;
     s->base.vtable = &s_tunnel_strategy_vtable;
     s->base.proxy_connection_type = AWS_HPCT_HTTP_TUNNEL;
@@ -319,7 +330,7 @@ static int s_proxy_init(struct zaws_proxy *p, struct aws_allocator *allocator, c
         if (!p->options.proxy_strategy) goto fail;
     }
     if (o->destination_tls) {
-        p->options.proxy_strategy = s_tunnel_strategy_new(allocator, p->options.proxy_strategy, o->connect_timeout_ms);
+        p->options.proxy_strategy = s_tunnel_strategy_new(allocator, p->options.proxy_strategy, o->connect_timeout_ms, NULL);
         if (!p->options.proxy_strategy) goto fail;
     }
     return AWS_OP_SUCCESS;
@@ -610,6 +621,54 @@ static void s_pool_on_negotiated(struct aws_channel_handler *handler, struct aws
     aws_atomic_store_int(&pool->handshake_error, (size_t)error);
     aws_channel_shutdown(slot->channel, AWS_IO_SOCKET_CLOSED);
 }
+/* Through a tunnel, aws-c-http hands the server's handshake its own callback in place of the
+ * pool's (proxy_connection.c, `s_aws_http_on_stream_complete_tunnel_proxy`), so a certificate that
+ * does not verify would wait out s2n's blinding delay there. Its proxy system vtable, which starts
+ * that handshake, is the one place to put the pool's hook back: for a tunnel of a pool's, the
+ * handshake gets a callback that runs the pool's first and then aws-c-http's, with its own data.
+ * The handler copies the options' callbacks as it is made, so the copy given it may go. Any other
+ * tunnel, the S3 client's among them, starts its handshake as aws-c-http would.
+ *
+ * The negotiator holds what the callback needs, and lives as long as aws-c-http's proxy state,
+ * whose callback reads that state too. The pool it names outlives its manager, which waits for
+ * the connections it is making. Only where the proxy state is compiled in (ZAWS_PROXY_STATE),
+ * and checked as s_tunnel_arm checks it; elsewhere a tunnelled handshake that fails still waits. */
+#ifdef ZAWS_PROXY_STATE
+static void s_tunnel_on_origin_negotiated(struct aws_channel_handler *handler, struct aws_channel_slot *slot, int error, void *data) {
+    struct zaws_tunnel_negotiator *n = data;
+    s_pool_on_negotiated(handler, slot, error, n->pool);
+    n->on_origin_negotiated(handler, slot, error, n->origin_user_data);
+}
+static int s_tunnel_setup_client_tls(struct aws_channel_slot *right_of_slot, struct aws_tls_connection_options *tls_options) {
+    struct aws_http_proxy_user_data *ud = tls_options->user_data;
+    struct aws_http_proxy_negotiator *negotiator = ud ? ud->proxy_negotiator : NULL;
+    if (!negotiator || negotiator->strategy_vtable.tunnelling_vtable != &s_tunnel_negotiator_vtable) {
+        return aws_channel_setup_client_tls(right_of_slot, tls_options);
+    }
+    struct zaws_tunnel_negotiator *n = negotiator->impl;
+    if (!n->pool || ud->allocator != n->allocator || ud->state != AWS_PBS_TLS_NEGOTIATION || !tls_options->on_negotiation_result) {
+        return aws_channel_setup_client_tls(right_of_slot, tls_options);
+    }
+    n->on_origin_negotiated = tls_options->on_negotiation_result;
+    n->origin_user_data = tls_options->user_data;
+    struct aws_tls_connection_options hooked = *tls_options;
+    hooked.on_negotiation_result = s_tunnel_on_origin_negotiated;
+    hooked.user_data = n;
+    return aws_channel_setup_client_tls(right_of_slot, &hooked);
+}
+static struct aws_http_proxy_system_vtable s_tunnel_proxy_system = { .aws_channel_setup_client_tls = s_tunnel_setup_client_tls };
+static void s_tunnel_install_proxy_system(void *data) {
+    (void)data;
+    aws_http_proxy_system_set_vtable(&s_tunnel_proxy_system);
+}
+#endif
+/* Installs the hook above once, before the first pool tunnel connects. */
+static void s_tunnel_hook_origin_tls(void) {
+#ifdef ZAWS_PROXY_STATE
+    static aws_thread_once once = AWS_THREAD_ONCE_STATIC_INIT;
+    aws_thread_call_once(&once, s_tunnel_install_proxy_system, NULL);
+#endif
+}
 /* The runtime's trust and peer verification, for a server named as the pool's host. The CRT's
  * handshake timer (`timeout_ms`, ten seconds when it is zero) gets the connect's own bound: a
  * handshake, like a connect, has no handle to cancel it by. */
@@ -649,8 +708,9 @@ static struct zaws_http_pool *s_pool_new(struct zaws_runtime *r, const struct za
     struct aws_http_proxy_options tunnel = { .connection_type = AWS_HPCT_HTTP_TUNNEL, .host = o->tunnel_host, .port = o->tunnel_port };
     if (o->tunnel_host.len) {
         /* The proxy answers CONNECT within the connect's own bound. */
-        pool->tunnel_strategy = s_tunnel_strategy_new(allocator, NULL, o->connect_timeout_ms);
+        pool->tunnel_strategy = s_tunnel_strategy_new(allocator, NULL, o->connect_timeout_ms, pool->tls ? pool : NULL);
         if (!pool->tunnel_strategy) goto fail;
+        s_tunnel_hook_origin_tls();
         tunnel.proxy_strategy = pool->tunnel_strategy;
     }
     struct aws_socket_options socket = { .type = AWS_SOCKET_STREAM, .domain = AWS_SOCKET_IPV4, .connect_timeout_ms = o->connect_timeout_ms, .keepalive = o->keep_alive };
