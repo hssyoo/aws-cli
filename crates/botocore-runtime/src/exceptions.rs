@@ -45,6 +45,20 @@ pub fn proxy_connection(proxy_url: &[u8]) -> Vec<u8> {
     text
 }
 
+/// `CredentialRetrievalError`: the provider's `METHOD` and why it failed.
+pub fn credential_retrieval(provider: &str, error_msg: &str) -> String {
+    format!("Error when retrieving credentials from {provider}: {error_msg}")
+}
+
+/// The `CredentialRetrievalError` of a refresh whose response lacked
+/// `missing` (`RefreshableCredentials._set_from_data`).
+pub fn credential_refresh_incomplete(provider: &str, missing: &str) -> String {
+    credential_retrieval(
+        provider,
+        &format!("Credential refresh failed, response did not contain: {missing}"),
+    )
+}
+
 /// `HTTPClientError`, for anything else the HTTP client raises.
 pub fn http_client(reason: &str) -> String {
     format!("An HTTP Client raised an unhandled exception: {reason}")
