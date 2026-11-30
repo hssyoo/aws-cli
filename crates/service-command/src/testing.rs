@@ -5,7 +5,7 @@
     reason = "a test without its payload or fixtures must fail"
 )]
 use awscli_argparse::{Options, ParseResult, unpack};
-use client::hooks::Customization;
+use client::runtime_plugin::Customization;
 use command::Registry;
 use command::models::ModelSource;
 use std::collections::HashMap;

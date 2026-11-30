@@ -68,14 +68,14 @@ fn local_operands_normalize_lexically_and_keep_double_slash_roots() {
         ("./a//b/../c.txt", "/cwd/a/c.txt", text),
     ] {
         let arguments = args(source, "s3://bucket/a/../key", false);
-        let plan = cp_args::make_copy_plan(&arguments);
+        let plan = cp_args::copy_plan(&arguments).expect("admitted");
         let local = normalize_local_operand(Path::new("/cwd"), &plan);
         assert_eq!(local, OsStr::new(normalized));
         assert_eq!(plan.destination, "s3://bucket/a/../key");
         assert_eq!(database.guess(Path::new(&local)), Ok(guessed), "{source}");
     }
     let arguments = args("s3://bucket/key", "out/../dir/", false);
-    let plan = cp_args::make_copy_plan(&arguments);
+    let plan = cp_args::copy_plan(&arguments).expect("admitted");
     assert_eq!(
         normalize_local_operand(Path::new("/cwd"), &plan),
         OsStr::new("/cwd/dir/")
@@ -336,7 +336,7 @@ fn recursive_boundaries_preserve_settings_normalization_and_sizing() {
         };
         arguments.page_size = Some(17);
         arguments.no_overwrite = true;
-        let plan = cp_args::make_copy_plan(&arguments);
+        let plan = cp_args::copy_plan(&arguments).expect("admitted");
         let options = RuntimeOptions {
             region: "us-test-1".into(),
             signing_region: Some("us-sign-1".into()),
@@ -511,7 +511,7 @@ fn recursive_connections_keep_the_floor_unless_the_cap_is_explicit() {
     let files = awscli_config::ParsedFiles::parse(Default::default());
     let globals = Globals::default();
     let arguments = args("s3://bucket/prefix", "destination", true);
-    let plan = cp_args::make_copy_plan(&arguments);
+    let plan = cp_args::copy_plan(&arguments).expect("admitted");
     let mut client = ClientConfig::new(Command::Cp);
     for (cap, client_cap, expected) in [
         (Resolved::new(10, Source::Persona), 10, 0),
@@ -553,7 +553,7 @@ fn sized_recursive_request(
     let files = awscli_config::ParsedFiles::parse(Default::default());
     let globals = Globals::default();
     let arguments = args("s3://bucket/prefix", "destination", true);
-    let plan = cp_args::make_copy_plan(&arguments);
+    let plan = cp_args::copy_plan(&arguments).expect("admitted");
     let context = CommandContext {
         env,
         shared_files: &files,
@@ -812,7 +812,7 @@ fn only_an_upload_that_guesses_loads_the_type_database() {
         (&unguessed, false),
         (&download, false),
     ] {
-        let plan = cp_args::make_copy_plan(args);
+        let plan = cp_args::copy_plan(args).expect("admitted");
         assert_eq!(content_types(&plan).is_some(), loads, "{args:?}");
     }
 }
@@ -861,7 +861,7 @@ fn upload_request(
     destination: &str,
 ) -> recursive::TransferRequest {
     let arguments = args(source, destination, false);
-    let plan = cp_args::make_copy_plan(&arguments);
+    let plan = cp_args::copy_plan(&arguments).expect("admitted");
     let uri = match plan.operation {
         Operation::SingleUpload(uri) => Some(uri),
         _ => None,
@@ -1080,7 +1080,7 @@ fn single_download_requests_carry_the_settings_and_the_resolved_destination() ->
             paths: [source.into(), destination.clone()],
             ..args(source, "", false)
         };
-        let plan = cp_args::make_copy_plan(&arguments);
+        let plan = cp_args::copy_plan(&arguments).expect("admitted");
         let Operation::SingleDownload(uri) = plan.operation else {
             panic!("a single download");
         };

@@ -31,7 +31,8 @@
 //! alone, registers handlers for that service's operations and one
 //! `context.update` on the shared event.
 use cli_core::cli_error::PythonReason;
-use client::hooks::{Basis, Customization, Refusal, RouterReason};
+use client::hooks::{Basis, Refusal, RouterReason};
+use client::runtime_plugin::Customization;
 use command::patterns::{Match, MatchKind, root_table_event};
 
 /// Whether the derived tables reproduce what an initializer does to them.

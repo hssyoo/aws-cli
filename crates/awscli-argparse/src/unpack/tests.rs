@@ -9,6 +9,7 @@ const TABLE: &[Argument] = &[
         positional: true,
         nargs: Some(Nargs::Optional),
         default: DefaultValue::String("s3://"),
+        os_bytes: crate::OsBytes::KeptUnlessParamfile,
         ..Argument::new("paths")
     },
     Argument {
@@ -23,7 +24,10 @@ const TABLE: &[Argument] = &[
         cli_type: Some(CliType::Map),
         ..Argument::new("metadata")
     },
-    Argument::new("bucket-region"),
+    Argument {
+        os_bytes: crate::OsBytes::KeptUnlessParamfile,
+        ..Argument::new("bucket-region")
+    },
     Argument {
         action: Action::StoreTrue,
         dest: Some("dir_op"),
@@ -925,6 +929,37 @@ mod os {
         )
         .unwrap_err();
         assert_eq!((error.dest.as_str(), error.failure), ("metadata", None));
+    }
+
+    /// Bytes are kept by the argument's flag, not its name: a model
+    /// argument that shares a listing filter's name (`s3api list-buckets
+    /// --bucket-region`) leaves a value that is not UTF-8 to Python.
+    #[test]
+    fn only_a_flagged_argument_keeps_os_bytes() {
+        let files = FakeFiles::fixtures();
+        let vars = variables();
+        let value = || Value::OsString(raw(b"region-\xff"));
+        let kept = unpack(
+            TABLE,
+            &one("bucket_region", value()),
+            &environment(&vars, &files),
+        )
+        .unwrap();
+        assert_eq!(
+            kept.os_string("bucket_region"),
+            Some(raw(b"region-\xff").as_os_str())
+        );
+        let model: &[Argument] = &[Argument::new("bucket-region")];
+        let error = unpack(
+            model,
+            &one("bucket_region", value()),
+            &environment(&vars, &files),
+        )
+        .unwrap_err();
+        assert_eq!(
+            (error.dest.as_str(), error.failure),
+            ("bucket_region", None)
+        );
     }
 }
 

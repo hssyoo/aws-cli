@@ -460,7 +460,7 @@ fn refused_endpoints_name_no_bypassed_client() -> Result<(), Box<dyn std::error:
 
 #[test]
 fn user_agent_reports_the_compiling_rustc_release() {
-    let version = env!("RUST_VERSION");
+    let version = cli_core::client_config::user_agent::NATIVE_VERSIONS.rust;
     let release = version
         .split_once('-')
         .map_or(version, |(release, _)| release);

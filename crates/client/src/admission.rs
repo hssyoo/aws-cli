@@ -5,7 +5,7 @@
 //! endpoint resolution, which needs no credentials. The caller routes the
 //! command to Python with the reason each variant names.
 use crate::endpoint::EndpointData;
-use crate::hooks::Customization;
+use crate::runtime_plugin::Customization;
 use model::paginators::{Config, Refused};
 use model::schema::{Flag, OperationSchema, Schema, ShapeType, traits};
 use model::shapes::Model;

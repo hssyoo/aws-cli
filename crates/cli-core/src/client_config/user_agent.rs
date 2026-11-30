@@ -6,6 +6,14 @@ use super::*;
 pub use botocore_runtime::user_agent::{Distribution, Host, Versions};
 use botocore_runtime::user_agent::{SUPPLIED_BYTES_MAX, agentic_caller_features};
 
+/// The versions every native client's User-Agent names: this CLI's, the
+/// CRT's it was built with, and the compiler's.
+pub const NATIVE_VERSIONS: Versions<'static> = Versions {
+    cli: crate::AWS_CLI_VERSION,
+    crt: env!("AWSCRT_VERSION"),
+    rust: env!("RUST_VERSION"),
+};
+
 /// The User-Agent's inputs a client of `inputs.service` reads: the app id
 /// and the execution environment, which together must fit the native
 /// header, whether an endpoint is configured for the service, and the

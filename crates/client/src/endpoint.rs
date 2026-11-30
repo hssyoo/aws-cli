@@ -475,11 +475,11 @@ const CORE_BUILTINS: [&str; 8] = [
 /// The first built-in the rule set requires without a default that neither
 /// core nor a customization in scope for `service` supplies (a
 /// customization names the built-ins it sets,
-/// [`crate::hooks::Customization::builtins`]).
+/// [`crate::runtime_plugin::Customization::builtins`]).
 pub fn missing_builtin(
     data: &EndpointData,
     service: &str,
-    customizations: &[&'static crate::hooks::Customization],
+    customizations: &[&'static crate::runtime_plugin::Customization],
 ) -> Option<String> {
     let supplied = |builtin: &str| {
         CORE_BUILTINS.contains(&builtin)

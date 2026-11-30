@@ -9,7 +9,7 @@
 //! one retry strategy (and so the one quota) all of the client's calls and
 //! pages share, the region (`NoRegionError`) and the timeouts, held as the
 //! client's [`crate::runtime_components`]. Operation scope is a filter
-//! each phase applies, not a configuration of its own (decision D3).
+//! each phase applies, not a configuration of its own (decision D3, docs/decisions).
 //!
 //! [`prepare`] (no identity, no transport; it may leave the call to the
 //! Python route):
@@ -29,8 +29,9 @@
 //!
 //! [`send`]:
 //! 1. `refresh_for_identity`: the deferred account id, which reruns
-//!    phases 4, 6, 7 (with the request checksum) and 8 when it changes the
-//!    endpoint;
+//!    phase 4 and, when it changes the endpoint, `assemble` (the call's
+//!    checksums, then phases 6 to 8), the one function prepare runs after
+//!    its endpoint;
 //! 2. the invocation id; then per attempt:
 //!    `modify_before_signing` hooks, identity and signature,
 //!    `modify_before_transmit` (the core's unsigned headers, then the
@@ -58,6 +59,8 @@ mod send;
 
 pub(crate) use configure::configure;
 pub(crate) use prepare::prepare;
+#[cfg(test)]
+pub(crate) use prepare::prepare_with_account_id;
 pub(crate) use send::send;
 
 /// The operation of `model` named `name`.

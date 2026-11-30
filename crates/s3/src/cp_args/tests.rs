@@ -71,7 +71,7 @@ fn bucket_root_upload_retains_empty_key() {
     for destination in ["s3://b", "s3://b/"] {
         let args = args("file", destination, false);
         assert_eq!(
-            make_copy_plan(&args).operation,
+            copy_plan(&args).unwrap().operation,
             Operation::SingleUpload(uri::S3Uri {
                 bucket: "b",
                 key: b""
@@ -113,7 +113,7 @@ fn copy_shapes_are_classified() {
         ),
     ] {
         let input = args(source, destination, recursive);
-        let operation = make_copy_plan(&input).operation;
+        let operation = copy_plan(&input).unwrap().operation;
         assert_eq!(operation.uploads(), upload);
         assert_eq!(
             matches!(
@@ -128,7 +128,7 @@ fn copy_shapes_are_classified() {
 fn copy_plan_preserves_parsed_operands() {
     let input = args("s3://b/a//b", "local", false);
     assert_eq!(
-        make_copy_plan(&input).operation,
+        copy_plan(&input).unwrap().operation,
         Operation::SingleDownload(uri::S3Uri {
             bucket: "b",
             key: b"a//b"
@@ -136,7 +136,7 @@ fn copy_plan_preserves_parsed_operands() {
     );
     let input = args("local", "s3://b/a//b", true);
     assert_eq!(
-        make_copy_plan(&input).operation,
+        copy_plan(&input).unwrap().operation,
         Operation::RecursiveUpload(uri::S3PrefixUri {
             bucket: "b",
             prefix: b"a//b"
@@ -269,7 +269,7 @@ fn non_unicode_local_operands_and_upload_basenames_keep_the_original_bytes() {
             }
             input.paths[usize::from(!upload)] = local.into();
             assert_eq!(admit(&input), None);
-            let plan = make_copy_plan(&input);
+            let plan = copy_plan(&input).unwrap();
             assert_eq!(
                 if upload {
                     plan.source
@@ -303,7 +303,7 @@ fn non_unicode_remote_keys_stay_remote_with_their_bytes() {
             prefix: b"key-\xff",
         };
         assert_eq!(
-            make_copy_plan(&input).operation,
+            copy_plan(&input).unwrap().operation,
             if recursive {
                 Operation::RecursiveDownload(expected)
             } else {
@@ -315,7 +315,7 @@ fn non_unicode_remote_keys_stay_remote_with_their_bytes() {
         );
         input.paths.swap(0, 1);
         assert_eq!(admit(&input), None);
-        assert!(make_copy_plan(&input).operation.uploads());
+        assert!(copy_plan(&input).unwrap().operation.uploads());
     }
     for source in [false, true] {
         let mut input = args("local", "local", false);
@@ -379,7 +379,7 @@ fn plans_carry_the_object_settings() {
     input.request_payer = Some("requester".into());
     input.expires = Some("2037-10-21T07:28:00Z".into());
     input.checksum_algorithm = Some("XXHASH128".into());
-    let settings = make_copy_plan(&input).settings;
+    let settings = copy_plan(&input).unwrap().settings;
     assert_eq!(
         settings.checksum_algorithm,
         Some(crate::object_settings::ChecksumAlgorithm::Xxhash128)
@@ -398,11 +398,11 @@ fn plans_carry_the_object_settings() {
 #[test]
 fn plans_forward_page_size_and_flags() {
     let mut input = args("file", "s3://b/", false);
-    assert_eq!(make_copy_plan(&input).page_size, 0);
+    assert_eq!(copy_plan(&input).unwrap().page_size, 0);
     input.page_size = Some(23);
     input.quiet = true;
     input.no_overwrite = true;
-    let plan = make_copy_plan(&input);
+    let plan = copy_plan(&input).unwrap();
     assert_eq!(plan.page_size, 23);
     assert!(plan.quiet && plan.no_overwrite);
 }
@@ -416,7 +416,7 @@ fn plans_retain_selected_globals_and_quiet() {
         endpoint_url: Some("http://localhost".into()),
         ..Default::default()
     };
-    let plan = make_copy_plan_with_globals(&input, &globals);
+    let plan = copy_plan_with_globals(&input, &globals).unwrap();
     assert_eq!(plan.selected_region, Some("r"));
     assert_eq!(plan.selected_profile, Some("p"));
     assert_eq!(plan.selected_endpoint_url, Some("http://localhost"));
@@ -438,7 +438,7 @@ fn glacier_flags_and_progress_selection_survive_copy_planning() {
         input.force_glacier_transfer = force;
         input.progress_frequency = Some(5);
         input.progress_multiline = true;
-        let plan = make_copy_plan(&input);
+        let plan = copy_plan(&input).unwrap();
         assert_eq!(
             GlacierPolicy::from_flags(plan.force_glacier_transfer, plan.ignore_glacier_warnings),
             policy
@@ -448,16 +448,16 @@ fn glacier_flags_and_progress_selection_survive_copy_planning() {
         assert!(!printer.oneline);
         input.progress = false;
         assert_eq!(
-            make_copy_plan(&input).printer.unwrap().mode,
+            copy_plan(&input).unwrap().printer.unwrap().mode,
             Mode::NoProgress
         );
         input.only_show_errors = true;
         assert_eq!(
-            make_copy_plan(&input).printer.unwrap().mode,
+            copy_plan(&input).unwrap().printer.unwrap().mode,
             Mode::OnlyErrors
         );
         input.quiet = true;
-        assert!(make_copy_plan(&input).printer.is_none());
+        assert!(copy_plan(&input).unwrap().printer.is_none());
     }
 }
 
@@ -472,7 +472,7 @@ fn filtered(
         .iter()
         .map(|&(kind, pattern)| (kind, pattern.to_owned()))
         .collect();
-    make_copy_filter(&make_copy_plan(&input), Path::new("/cwd"))
+    make_copy_filter(&copy_plan(&input).unwrap(), Path::new("/cwd"))
 }
 
 #[test]

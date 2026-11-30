@@ -21,6 +21,7 @@ pytext = { path = "../pytext" }
 model = { path = "../model" }
 sigv4 = { path = "../sigv4" }
 botocore-runtime = { path = "../botocore-runtime" }
+serde_json.workspace = true
 cli-core = { path = "../cli-core" }
 awscli-config = { path = "../awscli-config" }
 awscli-argparse = { path = "../awscli-argparse" }

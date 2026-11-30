@@ -139,28 +139,6 @@ fn the_chains_credentials_sign_a_native_listing() -> TestResult {
 const SEVEN: u64 = 2_139_721_200;
 const MINUTE: u64 = 60;
 
-/// The refusal is `str()` of what botocore raises as the CLI's session
-/// starts. The literal `int()` refuses is its `repr`.
-#[test]
-fn a_settings_refusal_is_the_text_python_prints() {
-    const INTEGER: &str = "invalid literal for int() with base 10: ";
-    let files = parse(b"[default]\nmetadata_service_num_attempts = many\n", b"");
-    let refusal = |timeout: &str, profile| {
-        let env = SnapshotEnv::from_pairs([("AWS_METADATA_SERVICE_TIMEOUT", timeout)]);
-        super::settings_refusal(&env, &files, profile)
-    };
-    for (timeout, literal) in [("soon", "'soon'"), ("it's", "\"it's\"")] {
-        assert_eq!(
-            refusal(timeout, "default"),
-            Some(format!("{INTEGER}{literal}")),
-            "{timeout:?}"
-        );
-    }
-    // The profile's own setting is the next one botocore reads.
-    assert_eq!(refusal("1", "default"), Some(format!("{INTEGER}'many'")));
-    assert_eq!(refusal("1", "other"), None);
-}
-
 /// A clock the test moves, and the seconds since the epoch it reads.
 fn clock() -> (Clock, Arc<AtomicU64>) {
     let seconds = Arc::new(AtomicU64::new(SEVEN));

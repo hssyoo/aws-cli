@@ -9,10 +9,7 @@ pub fn prepare(environment: &SnapshotEnv) -> std::io::Result<()> {
     // startup boundary; library entrypoints never mutate the parent environment.
     unsafe {
         crt::prepare_process(environment.var("AWS_CRT_USE_NON_FIPS_TLS_13"));
-        #[cfg(not(windows))]
-        crt::shared_files::prepare_process(environment)
     }
-    #[cfg(windows)]
     Ok(())
 }
 
@@ -25,10 +22,7 @@ pub fn prepare_native(environment: &SnapshotEnv) -> std::io::Result<()> {
     // Python has not started, and this process owns the native invocation boundary.
     unsafe {
         crt::request_sequential_parts();
-        #[cfg(windows)]
-        crt::shared_files::prepare_process(environment)?;
     }
-    #[cfg(not(windows))]
     let _ = environment;
     Ok(())
 }

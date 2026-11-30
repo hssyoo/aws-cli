@@ -135,7 +135,8 @@ pub fn run(
     let credentials = prepared.options.credentials.clone();
     let logger = Some(Logger::new(context.globals.debug));
     let mut backend = CrtBackend::new(prepared, logger, context.env);
-    let options = ListExecutionOptions::new(args, target, list_stats::enabled(context.env));
+    let options = ListExecutionOptions::new(args, target, list_stats::enabled(context.env))
+        .map_err(crate::AdmissionReason::not_admitted)?;
     execute_to_file(&mut backend, options, stdout, stderr, &endpoint_url)
         .map_err(|failure| refresh_failure(failure, &credentials))
 }

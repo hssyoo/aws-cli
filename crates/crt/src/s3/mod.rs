@@ -436,6 +436,8 @@ pub use native::{
     TransferHeaders, parse_http_date_epoch_seconds, parse_service_error_body, transfer_result,
 };
 #[cfg(test)]
+pub(crate) mod model_errors;
+#[cfg(test)]
 mod tests;
 pub(crate) use native::{record_outcome, result_from_view};
 #[cfg(test)]

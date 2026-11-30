@@ -5,11 +5,11 @@
 //! `ClientEndpointBridge`), and a rule error the request's parameters reach
 //! becomes the error botocore raises for it at request time
 //! (`EndpointRulesetResolver.construct_endpoint`).
-use awscli_argparse::json::{self, JsonValue};
 use cli_core::endpoint_config::{AddressingStyle, S3Block};
 #[doc(inline)]
 pub use cli_core::proxy::netloc;
 use crt::redirect::ResolveError;
+use serde_json::Value as JsonValue;
 /// The region botocore's S3 client resolves to when none is configured: the
 /// partition endpoint its legacy resolver names, which the rules map to the
 /// global endpoint.
@@ -68,7 +68,6 @@ pub struct Options<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     pub url: Vec<u8>,
-    pub properties: Vec<u8>,
     pub signing_region: Option<String>,
     /// `urlparse(endpoint_url).netloc` of the client botocore builds: the
     /// configured endpoint, or the rules' endpoint for no bucket in the
@@ -168,10 +167,10 @@ pub enum Resolved {
     /// when it resolves the request's endpoint, before sending it.
     RuleError(RuleError),
 }
-/// Validates every auth scheme and returns only the first scheme's region.
-pub fn parse_signing_region(properties: &[u8]) -> Result<Option<String>, EndpointError> {
-    let value = json::parse(properties).map_err(|_| EndpointError::InvalidProperties)?;
-    let JsonValue::Object(object) = value else {
+/// Validates every auth scheme of a resolved endpoint's `properties` and
+/// returns only the first scheme's region.
+pub fn parse_signing_region(properties: &JsonValue) -> Result<Option<String>, EndpointError> {
+    let JsonValue::Object(object) = properties else {
         return Err(EndpointError::InvalidProperties);
     };
     let Some(schemes) = object.get("authSchemes") else {
@@ -311,11 +310,9 @@ fn resolve_rules(
         .map_err(EndpointError::Rules)?;
     match resolved {
         endpoint_rules::Outcome::Endpoint(endpoint) => {
-            let properties = endpoint.properties.to_string().into_bytes();
-            let signing_region = parse_signing_region(&properties)?;
+            let signing_region = parse_signing_region(&endpoint.properties)?;
             Ok(Resolved::Endpoint(Endpoint {
                 url: endpoint.url.into_bytes(),
-                properties,
                 signing_region,
                 client_netloc: None,
                 recipe: None,

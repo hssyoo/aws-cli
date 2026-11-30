@@ -6,7 +6,7 @@ use awscli_argparse::ParseResult;
 use botocore_runtime::user_agent::Versions;
 use cli_core::cli_error::PythonReason;
 use client::endpoint::EndpointData;
-use client::hooks::Customization;
+use client::runtime_plugin::Customization;
 use command::models::ModelSource;
 use command::{Admission, Binder, Bound, Needs};
 

@@ -44,7 +44,8 @@ pub(crate) fn run_copy(
     stdout: &mut (dyn Write + Send),
     mut stderr: &mut (dyn Write + Send),
 ) -> Result<u8, CommandFailure> {
-    let plan = cp_args::make_copy_plan_with_globals(args, context.globals);
+    let plan = cp_args::copy_plan_with_globals(args, context.globals)
+        .map_err(crate::AdmissionReason::not_admitted)?;
     require_checksum_direction(&plan)?;
     require_upload_source(&plan)?;
     prepare_recursive_download_destination(&plan)?;

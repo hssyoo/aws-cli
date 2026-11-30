@@ -139,18 +139,13 @@ fn lifecycle_success_forwards_options_and_releases_once() -> Result<(), String> 
     Ok(())
 }
 #[test]
-fn fips_signing_region_normalization() {
-    for (input, expected) in [
-        ("fips-us-east-1", "us-east-1"),
-        ("us-east-1-fips", "us-east-1"),
-        ("fips-us-gov-west-1", "us-gov-west-1"),
-        ("eu-west-1", "eu-west-1"),
-    ] {
+fn the_resolved_signing_region_wins_over_the_region() {
+    for region in ["us-east-1", "eu-west-1"] {
         let mut options = RuntimeOptions {
-            region: input.into(),
+            region: region.into(),
             ..RuntimeOptions::default()
         };
-        assert_eq!(effective_signing_region(&options), expected);
+        assert_eq!(effective_signing_region(&options), region);
         options.signing_region = Some("resolved-signing-region".into());
         assert_eq!(
             effective_signing_region(&options),

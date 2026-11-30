@@ -6,12 +6,11 @@
 //! [`TABLE`] is the table a client chooses from
 //! (`ServicePlugins::for_service`).
 #![forbid(unsafe_code)]
-use client::hooks::{
-    Basis, Customization, HookError, Refusal, RouterReason, Scope, SettingDefault,
-};
+use client::hooks::{Basis, HookError, Refusal, RouterReason, Scope, SettingDefault};
 use client::interceptors::InterceptorContext;
 use client::retry::{Attempt, RetryDecision};
 use client::runtime_components::ClassifyRetry;
+use client::runtime_plugin::Customization;
 use std::time::Duration;
 
 /// A basis implemented at the Rust item `at`.

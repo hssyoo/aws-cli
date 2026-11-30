@@ -26,6 +26,7 @@ sha256 = { path = "../sha256" }
 crt-sys = { path = "../crt-sys", features = ["testing"] }
 sigv4 = { path = "../sigv4", features = ["testing"] }
 timestamp = { path = "../timestamp" }
+model = { path = "../model" }
 
 [lints]
 workspace = true

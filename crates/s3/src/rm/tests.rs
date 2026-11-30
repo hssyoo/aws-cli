@@ -75,18 +75,18 @@ fn recursive(operand: &str) -> Args {
 }
 
 #[test]
-fn plans_one_object_a_listing_or_the_folder_markers() {
+fn plans_one_object_a_listing_or_the_folder_markers() -> Result<(), AdmissionReason> {
     let single = args("s3://bucket/dir/key.txt");
-    let plan = make_delete_plan(&single);
+    let plan = delete_plan(&single)?;
     assert_eq!(
         (plan.bucket, plan.key, plan.selection),
         ("bucket", b"dir/key.txt".as_slice(), Selection::Object)
     );
     let marker = args("s3://bucket/dir/");
-    assert_eq!(make_delete_plan(&marker).selection, Selection::Object);
+    assert_eq!(delete_plan(&marker)?.selection, Selection::Object);
     for operand in ["s3://bucket", "s3://bucket/"] {
         let bucket = args(operand);
-        let plan = make_delete_plan(&bucket);
+        let plan = delete_plan(&bucket)?;
         assert_eq!(plan.selection, Selection::FolderMarkers, "{operand}");
         assert_eq!(plan.listing_prefix(), b"", "{operand}");
     }
@@ -96,31 +96,34 @@ fn plans_one_object_a_listing_or_the_folder_markers() {
         ("s3://bucket", b""),
     ] {
         let listed = recursive(operand);
-        let plan = make_delete_plan(&listed);
+        let plan = delete_plan(&listed)?;
         assert_eq!(plan.selection, Selection::Prefix, "{operand}");
         assert_eq!(plan.listing_prefix(), prefix, "{operand}");
     }
+    Ok(())
 }
 
 #[test]
-fn plans_the_admitted_page_size() {
+fn plans_the_admitted_page_size() -> Result<(), AdmissionReason> {
     let mut listed = recursive("s3://bucket/tree");
-    assert_eq!(make_delete_plan(&listed).page_size, 0);
+    assert_eq!(delete_plan(&listed)?.page_size, 0);
     listed.page_size = Some(2);
-    assert_eq!(make_delete_plan(&listed).page_size, 2);
+    assert_eq!(delete_plan(&listed)?.page_size, 2);
+    Ok(())
 }
 
 #[test]
-fn plans_the_request_payer_argparse_bound() {
+fn plans_the_request_payer_argparse_bound() -> Result<(), AdmissionReason> {
     let mut listed = recursive("s3://bucket/tree");
-    assert_eq!(make_delete_plan(&listed).request_payer, None);
+    assert_eq!(delete_plan(&listed)?.request_payer, None);
     listed.request_payer = Some("requester".into());
     assert_eq!(admit(&listed), None);
     assert_eq!(
-        make_delete_plan(&listed).request_payer,
+        delete_plan(&listed)?.request_payer,
         Some(RequestPayer::Requester)
     );
     assert_eq!(RequestPayer::Requester.header_value(), b"requester");
+    Ok(())
 }
 
 #[test]
@@ -130,43 +133,46 @@ fn refuses_a_request_payer_native_does_not_know() {
     assert_eq!(admit(&listed), Some(AdmissionReason::UnsupportedValue));
 }
 
-fn filtered(mut args: Args, filters: &[(FilterKind, &str)]) -> Filter {
+fn filtered(mut args: Args, filters: &[(FilterKind, &str)]) -> Result<Filter, AdmissionReason> {
     args.filters = filters
         .iter()
         .map(|(kind, pattern)| (*kind, (*pattern).to_owned()))
         .collect();
-    let plan = make_delete_plan(&args);
-    make_delete_filter(&args, &plan)
+    let plan = delete_plan(&args)?;
+    Ok(make_delete_filter(&args, &plan))
 }
 
 #[test]
-fn a_single_delete_roots_its_patterns_at_the_keys_directory() {
+fn a_single_delete_roots_its_patterns_at_the_keys_directory() -> Result<(), AdmissionReason> {
     let operand = "s3://bucket/tree/a.txt";
-    let excluded = filtered(args(operand), &[(FilterKind::Exclude, "*")]);
+    let excluded = filtered(args(operand), &[(FilterKind::Exclude, "*")])?;
     assert!(!excluded.includes(b"tree/a.txt"));
-    let rooted = filtered(args(operand), &[(FilterKind::Exclude, "tree/a.txt")]);
+    let rooted = filtered(args(operand), &[(FilterKind::Exclude, "tree/a.txt")])?;
     assert!(rooted.includes(b"tree/a.txt"));
     let included = filtered(
         args(operand),
         &[(FilterKind::Exclude, "*"), (FilterKind::Include, "a.txt")],
-    );
+    )?;
     assert!(included.includes(b"tree/a.txt"));
+    Ok(())
 }
 
 #[test]
-fn a_recursive_delete_roots_its_patterns_at_the_operand() {
+fn a_recursive_delete_roots_its_patterns_at_the_operand() -> Result<(), AdmissionReason> {
     let filter = filtered(
         recursive("s3://bucket/tree"),
         &[(FilterKind::Exclude, "*/")],
-    );
+    )?;
     assert!(!filter.includes(b"tree/folder/"));
     assert!(filter.includes(b"tree/"));
     assert!(filter.includes(b"tree/a.txt"));
+    Ok(())
 }
 
 #[test]
-fn no_patterns_include_every_object() {
+fn no_patterns_include_every_object() -> Result<(), AdmissionReason> {
     let plan_args = recursive("s3://bucket/tree");
-    let plan = make_delete_plan(&plan_args);
+    let plan = delete_plan(&plan_args)?;
     assert_eq!(make_delete_filter(&plan_args, &plan), Filter::default());
+    Ok(())
 }

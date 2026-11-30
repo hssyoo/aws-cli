@@ -1,9 +1,6 @@
 //! The send phases: the deferred account id, then the attempts, retried
 //! as standard mode does (`Endpoint._send_request`).
-use super::prepare::{
-    ChecksumFeatures, apply_checksums, apply_endpoint, modify_before_retry_loop,
-    resolve_auth_scheme, resolve_endpoint,
-};
+use super::prepare::{Assembled, Parts, assemble, resolve_endpoint};
 use super::{after_prepare, find};
 use crate::auth::SelectedAuth;
 use crate::call::{Client, Output, Prepared};
@@ -111,8 +108,8 @@ pub(crate) fn send(client: &Client, mut prepared: Prepared) -> Result<Output, Ca
 
 /// The endpoint as the deferred account id gives it, when the rule set
 /// reads `AWS::Auth::AccountId` and the client signs; when it changes the
-/// url or the feature ids, the request is joined, its
-/// `modify_before_retry_loop` hooks run and its scheme selected again.
+/// url or the feature ids, the request is assembled again, by the phases
+/// [`prepare`](super::prepare) ran after its endpoint.
 fn refresh_for_identity(
     client: &Client,
     ctx: &mut InterceptorContext<'_>,
@@ -124,19 +121,27 @@ fn refresh_for_identity(
     // The refusals it could meet were made on the same rule set in prepare
     // (`account_id_endpoints_refuse_nothing_more` pins it), so one here is
     // a defect, not a reason to leave the call to Python.
-    let (endpoint, mut features) =
+    let (endpoint, endpoint_features) =
         resolve_endpoint(client, ctx, &prepared.input, Some(&account_id)).map_err(after_prepare)?;
-    features.extend(client.components.protocol.user_agent_features().iter());
-    features.extend(ctx.state::<ChecksumFeatures>().0.iter());
-    if endpoint.url != prepared.endpoint_url || features != prepared.features {
-        let mut request = apply_endpoint(client, &prepared.serialized, &endpoint.url, features)
-            .map_err(after_prepare)?;
-        modify_before_retry_loop(client, ctx, &mut request).map_err(after_prepare)?;
-        apply_checksums(ctx, &mut request);
-        prepared.request = request;
-        prepared.auth =
-            resolve_auth_scheme(client, ctx.operation, &endpoint).map_err(after_prepare)?;
+    if endpoint.url == prepared.endpoint_url && endpoint_features == prepared.endpoint_features {
+        return Ok(());
     }
+    let parts = Parts {
+        input: &prepared.input,
+        serialized: &prepared.serialized,
+        extra: prepared.extra,
+    };
+    let Assembled {
+        request,
+        auth,
+        features,
+    } = assemble(client, ctx, &parts, &endpoint, endpoint_features).map_err(after_prepare)?;
+    prepared.request = request;
+    prepared.auth = auth;
+    // The signed `User-Agent` is rebuilt from these, so it names
+    // `RESOLVED_ACCOUNT_ID` as botocore's, registered while it resolved
+    // the endpoint, does.
+    prepared.features = features;
     Ok(())
 }
 

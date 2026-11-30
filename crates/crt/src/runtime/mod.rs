@@ -107,17 +107,11 @@ impl Default for RuntimeOptions {
         }
     }
 }
-/// Removes the prefix and suffix used for FIPS pseudo regions.
-pub fn normalize_fips_pseudo_region(region: &str) -> &str {
-    let region = region.strip_prefix("fips-").unwrap_or(region);
-    region.strip_suffix("-fips").unwrap_or(region)
-}
-/// Chooses an endpoint-provided signing region before the normalized fallback.
+/// The signing region the caller resolved, else the client's region. The
+/// caller normalizes a FIPS pseudo-region, as botocore's client creation
+/// does (`ClientCreator._normalize_fips_region`).
 pub fn effective_signing_region(options: &RuntimeOptions) -> &str {
-    options
-        .signing_region
-        .as_deref()
-        .unwrap_or_else(|| normalize_fips_pseudo_region(&options.region))
+    options.signing_region.as_deref().unwrap_or(&options.region)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]

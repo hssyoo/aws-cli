@@ -372,3 +372,24 @@ fn a_throttled_head_or_delete_is_sent_again_while_its_attempts_last() -> TestRes
     );
     Ok(())
 }
+
+/// The hand list of each request's modeled errors is the S3 model's: a
+/// model update that adds one fails here, not silently in the
+/// unmodeled-throttle retry.
+#[test]
+fn modeled_errors_are_the_s3_models() -> Result<(), Box<dyn std::error::Error>> {
+    for (kind, operation) in [
+        (RequestKind::Get, "GetObject"),
+        (RequestKind::Head, "HeadObject"),
+        (RequestKind::Put, "PutObject"),
+        (RequestKind::HeadBucket, "HeadBucket"),
+        (RequestKind::Delete, "DeleteObject"),
+    ] {
+        assert_eq!(
+            crate::s3::model_errors::sorted(modeled_errors(kind)),
+            crate::s3::model_errors::model_errors(operation)?,
+            "{operation}"
+        );
+    }
+    Ok(())
+}

@@ -1,4 +1,4 @@
-use super::{Args, DeletePlan, Selection, make_delete_filter, make_delete_plan};
+use super::{Args, DeletePlan, Selection, delete_plan, make_delete_filter};
 use crate::command::CommandContext;
 use crate::cp::recursive::{
     ChecksumSettings, DeleteOptions, RequestHeaders, SingleObject, TransferRequest,
@@ -30,7 +30,7 @@ pub fn run(
     stdout: &mut (dyn Write + Send),
     stderr: &mut (dyn Write + Send),
 ) -> Result<u8, CommandFailure> {
-    let plan = make_delete_plan(args);
+    let plan = delete_plan(args).map_err(crate::AdmissionReason::not_admitted)?;
     let Some(settings) = cp::load_settings(context, config::Operation::Other, stderr)? else {
         return Ok(1);
     };

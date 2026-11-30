@@ -1,9 +1,9 @@
 //! The C2J front-end: a [`SchemaSet`] from a parsed `service-2.json`, read
 //! as botocore reads it.
 //!
-//! Its walk is the arena's, step for step, so a description both read
-//! gives the same uninterpreted keys in the same order and fails with the
-//! same [`ModelError`]: the document and `metadata`, `clientContextParams`,
+//! Its walk is fixed, step for step, so a description gives its
+//! uninterpreted keys in one order and fails with one [`ModelError`]: the
+//! document and `metadata`, `clientContextParams`,
 //! each named shape's own keys, then each shape's members, list member and
 //! map key and value, then the operations. A reference's keys are laid
 //! over its target's before either is translated ([`traits`]); one that
