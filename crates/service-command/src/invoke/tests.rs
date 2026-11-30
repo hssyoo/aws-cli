@@ -82,7 +82,7 @@ impl FailingProcess {
             globals: &run.globals,
             directory: &self.directory,
             settings: &run.settings,
-            output: &run.output,
+            output: run.output.as_ref(),
             stdout_is_tty: false,
         };
         run.invocation.preflight(&preflight)
@@ -373,7 +373,7 @@ fn the_chain_walks_with_the_injected_services() -> crate::testing::Result<()> {
             globals: &run.globals,
             directory: std::path::Path::new("/"),
             settings: &run.settings,
-            output: &run.output,
+            output: run.output.as_ref(),
             stdout_is_tty: false,
         };
         credentials(&preflight, None, recording);

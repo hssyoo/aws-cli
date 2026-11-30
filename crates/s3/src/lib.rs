@@ -10,6 +10,7 @@ pub mod credentials;
 pub mod download;
 pub mod endpoint;
 pub mod endpoint_rules;
+pub mod entry;
 pub mod filter;
 pub mod list_stats;
 pub mod local_error;

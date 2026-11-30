@@ -134,7 +134,6 @@ impl ServiceSource<'_> {
             invocation: Box::new(crate::invoke::Raised(failure)),
             needs: Needs {
                 service: service.into(),
-                reads_s3_settings: false,
             },
         }
     }
@@ -149,9 +148,13 @@ impl ServiceSource<'_> {
         let unsupported = Admission::Python(PythonReason::UnsupportedSubcommand);
         let service = self.models.service(&admitted.command).ok_or(unsupported)?;
         let service_id = self.service_id(&admitted.command).ok_or(unsupported)?;
+        // A model client's settings scope (`Scope::Service`) assumes a
+        // client that reads none of the `s3` block's settings.
+        if reads_s3_settings(&admitted.endpoints) {
+            return Err(Admission::Python(PythonReason::EndpointSetting));
+        }
         let needs = Needs {
             service: service_id.into(),
-            reads_s3_settings: reads_s3_settings(&admitted.endpoints),
         };
         let invocation = crate::invoke::ServiceInvocation::new(
             admitted,

@@ -47,7 +47,7 @@ pub fn with_models<T>(check: impl FnOnce(ModelSource<'_>) -> T) -> Result<T> {
 /// router completes a model operation's parse.
 pub fn parsed<'s>(source: &'s crate::ServiceSource<'s>, argv: &[&str]) -> ParseResult<'s> {
     let registry: &'s Registry<'s> = Box::leak(Box::new(
-        Registry::new(&[], Some(source.models())).with_binder(source),
+        Registry::new(Some(source.models())).with_binder(source),
     ));
     let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
     let mut result = awscli_argparse::parse(&argv, &Options::default(), &registry.tables());
@@ -150,7 +150,7 @@ pub fn route(
         let service = source(models, &customizations::TABLE);
         let wait = crate::WaitCommands::new(&service);
         let entries: [&dyn command::Entry; 1] = [&wait];
-        let registry = Registry::new(&[], Some(service.models()))
+        let registry = Registry::new(Some(service.models()))
             .with_binder(&service)
             .with_entries(&entries);
         let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();

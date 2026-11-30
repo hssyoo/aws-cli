@@ -319,7 +319,7 @@ fn the_entrypoint_s_boto_answer_reaches_admission() {
             shared_files: &files,
             boto_config_credentials: true,
             embedded_trust: true,
-            registry: &PINNED_REGISTRY,
+            registry: &s3_registry(),
         },
     );
     assert_eq!(verdict, Verdict::Python(PythonReason::CredentialForm));
@@ -709,7 +709,7 @@ fn an_instance_metadata_switch_that_is_not_unicode_is_native() {
         "AWS_IMDS_USE_IPV6",
     ] {
         let routed = route_with_bytes(&["s3", "ls"], name, b"true\xff");
-        assert!(matches!(routed, Verdict::Native(_)), "{name}: {routed:?}");
+        assert!(is_native(&routed), "{name}: {routed:?}");
         // The command's own failure is the one reported.
         let failed = route_with_bytes(&["s3", "ls", "--bogus"], name, b"true\xff");
         assert!(matches!(failed, Verdict::Failure(_)), "{name}: {failed:?}");

@@ -1,6 +1,7 @@
 //! Resolving a lineage to what binds it, and supplying the parse's
 //! command tables.
 use crate::spec::{Admission, Bound, Spec, StreamPolicy};
+use awscli_argparse::CliType;
 use awscli_argparse::tables::{self, CommandKind, Node, RequiredOverride, Roots, Tables};
 use awscli_argparse::{Argument, ParseResult};
 use cli_core::cli_error::PythonReason;
@@ -37,18 +38,36 @@ pub trait Binder: std::fmt::Debug {
     /// an argument's `add_to_params` ahead of the failing one in
     /// `_build_call_parameters`. Python then reports what comes first.
     fn precedes_unpack_failure(&self, parsed: &ParseResult<'_>) -> bool;
+    /// Whether the command leaves its option `dest` to Python whatever its
+    /// value, so a parse whose values stopped there names the option, not
+    /// the value: by default, an option whose every value only Python binds
+    /// ([`CliType::Deferred`]).
+    fn defers_option(&self, parsed: &ParseResult<'_>, dest: &str) -> bool {
+        table_defers(parsed, dest)
+    }
+}
+
+/// Whether the parsed command's table marks its option `dest` as one only
+/// Python binds ([`CliType::Deferred`]).
+fn table_defers(parsed: &ParseResult<'_>, dest: &str) -> bool {
+    parsed.lineage.last().is_some_and(|command| {
+        command.arguments.iter().any(|argument| {
+            argument.cli_type == Some(CliType::Deferred) && argument.matches_dest(dest)
+        })
+    })
 }
 
 /// A hand-written command, overlaid on the roots as Python's command
-/// table is: keyed by lineage at any depth, it supplies the node of a
-/// child its parent's table holds, adding one a table editor added (a
-/// model root keeps its operations) or replacing one, and binds the
-/// commands it declares. The registry resolves an entry's command as it
+/// table is: keyed by lineage at any depth, the root table's included, it
+/// supplies the node of a child its parent's table holds, adding one a
+/// table editor added (a model root keeps its operations) or replacing
+/// one, and binds the commands it declares. The registry resolves an entry's command as it
 /// resolves a model operation, and the router routes both through the
 /// same stages, reading only the [`Spec`].
 pub trait Entry: std::fmt::Debug {
     /// The node of the child `name` of the command `lineage` names,
-    /// outermost first, when this entry supplies it.
+    /// outermost first, when this entry supplies it: a root when
+    /// `lineage` is empty.
     fn subcommand(&self, lineage: &[&str], name: &str) -> Option<Node<'_>>;
     /// What the command `lineage` names declares, when this entry binds it.
     fn spec(&self, lineage: &[&str]) -> Option<Spec>;
@@ -62,13 +81,41 @@ pub trait Entry: std::fmt::Debug {
     fn binder(&self) -> &dyn Binder;
 }
 
-/// The root table: the entries, pinned grammars, then a model source, in
-/// that precedence, so an entry claims its lineage before a pinned grammar
-/// or the model does, and a pinned grammar claims its root before the
-/// model does.
+/// A static command tree as an entry: it supplies its root's node and every
+/// node below it, from the tree, and declares and binds none of them. A
+/// hand-written command's entry serves its grammar through one; a tool that
+/// only parses registers the grammar alone.
+#[derive(Debug, Clone, Copy)]
+pub struct Grammar(pub &'static tables::Command<'static>);
+impl Entry for Grammar {
+    fn subcommand(&self, lineage: &[&str], name: &str) -> Option<Node<'_>> {
+        let tree = tables::Pinned(std::slice::from_ref(&self.0));
+        if lineage.is_empty() {
+            tree.root(name)
+        } else {
+            tree.subcommand(lineage, name)
+        }
+    }
+    fn spec(&self, _lineage: &[&str]) -> Option<Spec> {
+        None
+    }
+    fn binder(&self) -> &dyn Binder {
+        self
+    }
+}
+impl Binder for Grammar {
+    fn bind(&self, _parsed: &ParseResult<'_>) -> Result<Bound, Admission> {
+        Err(Admission::Python(PythonReason::UnsupportedSubcommand))
+    }
+    fn precedes_unpack_failure(&self, _parsed: &ParseResult<'_>) -> bool {
+        false
+    }
+}
+
+/// The root table: the entries, then a model source, in that precedence,
+/// so an entry claims its lineage, a root included, before the model does.
 #[derive(Debug, Clone, Copy)]
 pub struct Registry<'s> {
-    pinned: tables::Pinned<'static>,
     source: Option<&'s dyn OperationSource>,
     binder: Option<&'s dyn Binder>,
     entries: &'s [&'s dyn Entry],
@@ -81,8 +128,7 @@ pub enum Resolution<'r> {
     /// A command the registry binds: an operation of a model source, or
     /// an entry's command.
     Command(Command<'r>),
-    /// Nothing the registry binds: a pinned grammar, which the router's own
-    /// path binds, a group alone, or an unknown lineage.
+    /// Nothing the registry binds: a group alone, or an unknown lineage.
     Unknown,
 }
 
@@ -114,17 +160,19 @@ impl Command<'_> {
         self.binder
             .is_some_and(|binder| binder.precedes_unpack_failure(parsed))
     }
+    /// See [`Binder::defers_option`]; without a binder, the table says.
+    pub fn defers_option(&self, parsed: &ParseResult<'_>, dest: &str) -> bool {
+        match self.binder {
+            Some(binder) => binder.defers_option(parsed, dest),
+            None => table_defers(parsed, dest),
+        }
+    }
 }
 
 impl<'s> Registry<'s> {
-    /// A registry over `pinned` grammars, parsed natively and bound by the
-    /// router's own path, and an optional model `source`.
-    pub const fn new(
-        pinned: &'static [&'static tables::Command<'static>],
-        source: Option<&'s dyn OperationSource>,
-    ) -> Self {
+    /// A registry over an optional model `source`.
+    pub const fn new(source: Option<&'s dyn OperationSource>) -> Self {
         Self {
-            pinned: tables::Pinned(pinned),
             source,
             binder: None,
             entries: &[],
@@ -136,7 +184,7 @@ impl<'s> Registry<'s> {
         Self { entries, ..self }
     }
     /// This registry, recording that its model source could not be built:
-    /// a word no pinned grammar claims may then be a model command.
+    /// a word no entry claims may then be a model command.
     pub const fn without_models(self) -> Self {
         Self {
             models_unavailable: true,
@@ -159,7 +207,7 @@ impl<'s> Registry<'s> {
             ..self
         }
     }
-    /// The parse's tables: the pinned globals and this registry's roots.
+    /// The parse's tables: the globals and this registry's roots.
     pub fn tables(&self) -> Tables<'_> {
         Tables {
             globals: tables::GLOBALS,
@@ -168,8 +216,7 @@ impl<'s> Registry<'s> {
     }
     /// Whether `name` is a root of any kind.
     pub fn is_root(&self, name: &str) -> bool {
-        self.pinned.find(&[name]).is_some()
-            || self.source.is_some_and(|source| source.is_root(name))
+        self.entry(&[name]).is_some() || self.source.is_some_and(|source| source.is_root(name))
     }
     /// What `lineage`, outermost first, resolves to.
     pub fn resolve<'r>(&'r self, lineage: &'r [&'r str]) -> Resolution<'r> {
@@ -187,7 +234,8 @@ impl<'s> Registry<'s> {
         let Some((root, rest)) = lineage.split_first() else {
             return Resolution::Unknown;
         };
-        if self.pinned.find(&[root]).is_some() {
+        // Below a root an entry supplies, the model derives nothing.
+        if self.entry(&[root]).is_some() {
             return Resolution::Unknown;
         }
         match (self.source, rest) {
@@ -210,21 +258,24 @@ impl<'s> Registry<'s> {
     /// Whether a parse failure at `lineage` is one the registry's own
     /// tables reproduce, and so renders natively: at a source's root, whose
     /// ServiceArgParser takes only the operation, at one of its
-    /// operations, or where an entry says its tables reproduce it. A
-    /// pinned grammar's failures are the router's to judge.
+    /// operations, or where an entry says its tables reproduce it.
     pub fn reproduces_failures(&self, lineage: &[&str]) -> bool {
         if let Some(entry) = self.entry(lineage) {
             return entry.reproduces_failures(lineage);
         }
+        // Below a root an entry supplies, the model derives nothing.
+        if lineage
+            .first()
+            .is_some_and(|root| self.entry(&[root]).is_some())
+        {
+            return false;
+        }
         match (self.source, lineage) {
             (Some(source), [root]) => {
-                self.pinned.find(&[root]).is_none()
-                    && source.is_root(root)
-                    && source.reproduces_failures(root, None)
+                source.is_root(root) && source.reproduces_failures(root, None)
             }
             (Some(source), [root, name]) => {
-                self.pinned.find(&[root]).is_none()
-                    && source.arguments(root, name).is_some()
+                source.arguments(root, name).is_some()
                     && source.reproduces_failures(root, Some(name))
             }
             _ => false,
@@ -234,8 +285,9 @@ impl<'s> Registry<'s> {
 
 impl<'a, 's: 'a> Roots<'a> for Registry<'s> {
     fn root(&self, name: &str) -> Option<Node<'a>> {
-        if let Some(command) = self.pinned.find(&[name]) {
-            return Some(Node::pinned(command));
+        let mut entries = self.entries.iter();
+        if let Some(node) = entries.find_map(|entry| entry.subcommand(&[], name)) {
+            return Some(node);
         }
         let source = self.source?;
         Some(Node {
@@ -252,11 +304,9 @@ impl<'a, 's: 'a> Roots<'a> for Registry<'s> {
         if let Some(node) = entries.find_map(|entry| entry.subcommand(lineage, name)) {
             return Some(node);
         }
-        if let Some(parent) = self.pinned.find(lineage) {
-            return parent.subcommand(name).map(Node::pinned);
-        }
+        // Below a root an entry supplies, only entries supply children.
         let source = self.source?;
-        if !rest.is_empty() {
+        if !rest.is_empty() || self.entry(&[root]).is_some() {
             return None;
         }
         Some(Node {

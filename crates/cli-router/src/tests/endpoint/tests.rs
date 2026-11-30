@@ -3,11 +3,11 @@ use std::ffi::OsStr;
 
 fn assert_native(argv: &[&str], env: &impl EnvMap, config: &ParsedFiles) {
     let verdict = evaluate(argv, env, config);
-    let Verdict::Native(native) = &verdict else {
+    let Some(native) = native_of(&verdict) else {
         panic!("{argv:?}: {verdict:?}")
     };
     let cp = argv.contains(&"cp");
-    assert_eq!(matches!(native.command, Command::S3Cp(_)), cp, "{argv:?}");
+    assert_eq!(matches!(native.command, Args::Cp(_)), cp, "{argv:?}");
 }
 
 fn assert_python(argv: &[&str], env: &impl EnvMap, config: &ParsedFiles) {

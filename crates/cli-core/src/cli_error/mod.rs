@@ -33,7 +33,7 @@ pub enum PythonReason {
     /// or a main-parse failure came after such a word was consumed.
     UnsupportedCommand,
     /// A command of a registered root without a native handler, whatever
-    /// its outcome: an `s3` subcommand the enum path does not bind, a model
+    /// its outcome: an `s3` subcommand its entry does not bind, a model
     /// operation in a registry without a binder, or a parse failure of a
     /// table a customization edits.
     UnsupportedSubcommand,
@@ -209,8 +209,8 @@ pub enum PythonReason {
     LocalZone,
     /// The model source could not be built: the payload has no customization
     /// patterns (a system build), or the model search path is one native
-    /// cannot expand as Python does; any command but the pinned ones is
-    /// Python's.
+    /// cannot expand as Python does; any command but the hand-written
+    /// ones the registry's entries supply is Python's.
     ModelSourceUnavailable,
     /// A Python customization whose event pattern matches the service or
     /// the operation (`handlers_registry.PLUGIN_REGISTRY`, botocore's
