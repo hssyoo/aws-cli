@@ -85,15 +85,6 @@ impl ClientSettings {
             self.response_checksum.value,
         )
     }
-    /// The feature ids the credential provider that answers registers
-    /// ([`botocore_runtime::user_agent::credential_features`]): none for a client that does not
-    /// sign.
-    pub fn credential_features(&self) -> &'static [botocore_runtime::user_agent::Feature] {
-        if !self.signing.value {
-            return &[];
-        }
-        botocore_runtime::user_agent::credential_features(self.credential_source.method())
-    }
     /// The retry mode the client runs: the configured one, or botocore's
     /// `standard` (`ClientArgsCreator._compute_retry_mode`).
     pub fn retry_mode(&self) -> Resolved<RetryMode> {

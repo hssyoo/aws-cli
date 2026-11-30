@@ -3,7 +3,7 @@
 //! (`botocore_runtime::user_agent`).
 use super::*;
 #[doc(no_inline)]
-pub use botocore_runtime::user_agent::{Distribution, Host, Versions};
+pub use botocore_runtime::user_agent::{Distribution, Feature, Host, Versions};
 use botocore_runtime::user_agent::{SUPPLIED_BYTES_MAX, agentic_caller_features};
 
 /// The versions every native client's User-Agent names: this CLI's, the
