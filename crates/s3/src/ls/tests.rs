@@ -1215,7 +1215,7 @@ fn run_failure_with(
     let env = std::collections::BTreeMap::<String, String>::new();
     let files = awscli_config::ParsedFiles::parse(Default::default());
     let context = crate::command::CommandContext {
-        services: crate::credentials::tests::services,
+        services: crate::credentials::test_services,
         env: &env,
         shared_files: &files,
         globals,
