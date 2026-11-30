@@ -44,6 +44,16 @@ pub(crate) const VARIABLES: [&str; 7] = [
     TIMEOUT,
     NUM_ATTEMPTS,
 ];
+/// The profile keys the settings read, each the fallback of the variable
+/// at its index in [`VARIABLES`] past the first, which has none.
+pub(crate) const PROFILE_KEYS: [&str; 6] = [
+    "ec2_metadata_service_endpoint_mode",
+    "imds_use_ipv6",
+    "ec2_metadata_service_endpoint",
+    "ec2_metadata_v1_disabled",
+    "metadata_service_timeout",
+    "metadata_service_num_attempts",
+];
 /// botocore's `METADATA_BASE_URL` and `METADATA_BASE_URL_IPv6`.
 const BASE_URL: &str = "http://169.254.169.254/";
 const BASE_URL_IPV6: &str = "http://[fd00:ec2::254]/";
@@ -186,20 +196,20 @@ impl InstanceMetadataSettings {
             Some(Setting::Block) => Err(LoadError::InstanceMetadataBlock { key }),
             None => Ok(None),
         };
-        let timeout = integer(text(TIMEOUT, "metadata_service_timeout")?)?;
-        let num_attempts = integer(text(NUM_ATTEMPTS, "metadata_service_num_attempts")?)?;
-        let endpoint = text(ENDPOINT, "ec2_metadata_service_endpoint")?;
+        let timeout = integer(text(TIMEOUT, PROFILE_KEYS[4])?)?;
+        let num_attempts = integer(text(NUM_ATTEMPTS, PROFILE_KEYS[5])?)?;
+        let endpoint = text(ENDPOINT, PROFILE_KEYS[2])?;
         // botocore's `resolve_imds_endpoint_mode`.
-        let ipv6 = match text(ENDPOINT_MODE, "ec2_metadata_service_endpoint_mode")? {
+        let ipv6 = match text(ENDPOINT_MODE, PROFILE_KEYS[0])? {
             Some(mode) if mode.eq_ignore_ascii_case("ipv6") => true,
             Some(mode) if mode.eq_ignore_ascii_case("ipv4") => false,
             Some(mode) => {
                 let mode = mode.to_owned();
                 return Err(LoadError::InstanceMetadataEndpointMode { mode });
             }
-            None => enabled(setting(USE_IPV6, "imds_use_ipv6")),
+            None => enabled(setting(USE_IPV6, PROFILE_KEYS[1])),
         };
-        let v1_disabled = enabled(setting(V1_DISABLED, "ec2_metadata_v1_disabled"));
+        let v1_disabled = enabled(setting(V1_DISABLED, PROFILE_KEYS[3]));
         let base_url = match endpoint {
             // An empty endpoint is none (`IMDSFetcher._select_base_url`).
             Some("") | None => default_url(ipv6),

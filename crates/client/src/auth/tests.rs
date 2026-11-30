@@ -228,6 +228,16 @@ fn sigv4_refuses_an_anonymous_identity_or_a_missing_region() -> TestResult {
         .err()
         .ok_or("signed")?;
     assert!(matches!(error, CallError::Internal(_)), "{error:?}");
+    // No bearer signer exists, so SigV4 refuses a token as well.
+    let token = Identity::Token(crate::identity::Token {
+        token: "t".into(),
+        expiry: None,
+    });
+    let error = signer
+        .sign_http_request(&mut request()?, &token, &option, &rc)
+        .err()
+        .ok_or("signed with a token")?;
+    assert!(matches!(error, CallError::Internal(_)), "{error:?}");
     let identity = Identity::Credentials(keys());
     for option in [sigv4(None, Some("svcsign")), sigv4(Some("us-west-2"), None)] {
         let error = signer

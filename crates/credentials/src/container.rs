@@ -19,9 +19,10 @@
 //!   it cannot read fails as one urllib3 cannot.
 //! * A body that is not UTF-8 is read lossily, where botocore fails to
 //!   decode it.
-use crate::imds::{Location, Request, Response, Transport, TransportError, masked, raised};
+use crate::imds::{Request, masked, raised};
 use crate::{Credentials, LoadError, Loaded, Provider, Refreshable, expiry};
 use cli_core::EnvMap;
+use http_wire::{HttpResponse, Location, Transport, TransportError};
 use serde_json::Value;
 use std::fmt;
 use std::net::IpAddr;
@@ -248,7 +249,7 @@ impl ContainerFetcher {
         };
         let mut failure = String::new();
         for _ in 0..ATTEMPTS {
-            failure = match self.transport.send(&request, TIMEOUT) {
+            failure = match request.send(self.transport.as_ref(), TIMEOUT) {
                 Ok(response) => match document(response) {
                     Ok(document) => return Ok(document),
                     Err(failure) => failure,
@@ -269,7 +270,7 @@ impl ContainerFetcher {
 
 /// botocore's `_get_response` for a response: the
 /// document, or why the attempt failed.
-fn document(response: Response) -> Result<Value, String> {
+fn document(response: HttpResponse) -> Result<Value, String> {
     if response.status != 200 {
         let body = String::from_utf8_lossy(&response.body);
         return Err(format!(

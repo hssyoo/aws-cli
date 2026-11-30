@@ -12,6 +12,8 @@ const SECRET_KEY: &str = "aws_secret_access_key";
 /// botocore reads the legacy name first, which the CRT does not read at all.
 const TOKENS: [&str; 2] = ["aws_security_token", "aws_session_token"];
 const ACCOUNT_ID: &str = "aws_account_id";
+/// Every key either provider reads from its profile.
+pub(crate) const KEYS: [&str; 5] = [ACCESS_KEY, SECRET_KEY, TOKENS[0], TOKENS[1], ACCOUNT_ID];
 
 /// Credentials from the profile's section of the shared credentials file.
 pub struct SharedCredentialsProvider<'a> {
