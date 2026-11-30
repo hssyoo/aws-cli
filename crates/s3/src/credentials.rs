@@ -55,8 +55,7 @@
 //! answers, never wait for one. Each wait ends at the service's configured
 //! timeout: see [`crt::http`].
 use ::credentials::{
-    Credentials, InstanceMetadataSettings, LoadError, Loaded, Profile, RefreshError, Resolver,
-    Services, default_resolver,
+    Credentials, LoadError, Loaded, Profile, RefreshError, Resolver, Services, default_resolver,
 };
 use awscli_config::ParsedFiles;
 use cli_core::EnvMap;
@@ -189,13 +188,6 @@ pub fn services(trust: crt::runtime::Trust, env: &impl EnvMap, debug: bool) -> S
         ),
     };
     Services::new(Arc::new(connector))
-}
-
-/// What botocore raises for the instance metadata settings as the CLI's
-/// session starts ([`InstanceMetadataSettings::refusal`]), as the CLI
-/// prints it: `str()` of the exception.
-pub fn settings_refusal(env: &impl EnvMap, files: &ParsedFiles, profile: &str) -> Option<String> {
-    InstanceMetadataSettings::refusal(env, files, profile).map(|error| error.to_string())
 }
 
 impl Delegate for Chain {

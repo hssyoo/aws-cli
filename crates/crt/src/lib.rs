@@ -15,7 +15,6 @@ pub mod process_lock;
 pub mod runtime;
 pub mod s3;
 mod sequential_parts;
-pub mod shared_files;
 pub mod signal;
 pub mod source_pool;
 #[cfg(any(test, feature = "testing"))]

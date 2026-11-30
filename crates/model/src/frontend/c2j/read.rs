@@ -1,5 +1,5 @@
 //! Typed reads of the document's sections, `metadata`, `clientContextParams`
-//! and each operation's own keys, with the arena's errors in its order.
+//! and each operation's own keys, each error in a fixed order.
 use super::keys;
 use super::traits::truthy;
 use crate::schema::{
@@ -86,7 +86,7 @@ fn strings(value: &Json) -> Option<Box<[Box<str>]>> {
 }
 
 /// The service's `metadata`: what the schema holds of it, every key read
-/// with its type checked in the arena's order (the protocol, JSON version,
+/// with its type checked in a fixed order (the protocol, JSON version,
 /// target prefix, signature version and uid are botocore's alone).
 pub(super) fn metadata(
     metadata: Option<&Json>,
@@ -189,8 +189,8 @@ pub(super) fn client_context_params(
         .collect()
 }
 
-/// An operation's own keys, as `OperationModel` reads them, in the
-/// arena's order.
+/// An operation's own keys, as `OperationModel` reads them, in a fixed
+/// order.
 pub(super) fn operation(name: &str, object: &Object) -> Result<OperationData, ModelError> {
     let read = Fields {
         object,

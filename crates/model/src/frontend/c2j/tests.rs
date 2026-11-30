@@ -1,5 +1,5 @@
 //! What the C2J front-end reads of a description, through the schema: the
-//! fixture's every key (as the arena's own tests read it before), and the
+//! fixture's every key, and the
 //! descriptions botocore ships, fakes and the protocol suite build or are
 //! refused without a panic.
 use crate::schema::{

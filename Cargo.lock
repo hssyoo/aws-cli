@@ -143,6 +143,7 @@ dependencies = [
  "crt-sys",
  "http-wire",
  "libc",
+ "model",
  "numa",
  "sha256",
  "sigv4",
@@ -369,6 +370,7 @@ dependencies = [
  "numa",
  "pyload",
  "pytext",
+ "serde_json",
  "sigv4",
 ]
 

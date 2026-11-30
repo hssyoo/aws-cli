@@ -53,22 +53,26 @@ pub struct ListExecutionOptions<'a> {
     pub collect_stats: bool,
 }
 impl<'a> ListExecutionOptions<'a> {
-    /// The options of the admitted `args`, whose `paths` parsed as `target`.
-    #[expect(clippy::expect_used, reason = "router admission bounds the page size")]
-    pub fn new(args: &'a Args, target: uri::S3ListTarget<'a>, collect_stats: bool) -> Self {
-        Self {
+    /// The options of `args`, whose `paths` parsed as `target`.
+    ///
+    /// # Errors
+    /// A page size [`super::admit`] refuses.
+    pub fn new(
+        args: &'a Args,
+        target: uri::S3ListTarget<'a>,
+        collect_stats: bool,
+    ) -> Result<Self, crate::AdmissionReason> {
+        Ok(Self {
             target,
             recursive: args.dir_op,
             human_readable: args.human_readable,
             summarize: args.summarize,
             bucket_name_prefix: args.bucket_name_prefix.as_deref().and_then(OsStr::to_str),
             bucket_region: args.bucket_region.as_deref().and_then(OsStr::to_str),
-            page_size: args
-                .page_size
-                .map_or(0, |v| u32::try_from(v).expect("admitted page size")),
+            page_size: crate::page_size(args.page_size)?,
             request_payer: args.request_payer.as_deref(),
             collect_stats,
-        }
+        })
     }
     fn request(&self) -> Request<'a> {
         Request {

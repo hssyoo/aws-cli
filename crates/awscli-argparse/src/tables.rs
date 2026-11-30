@@ -1,6 +1,6 @@
 //! Complete pinned AWS CLI argument tables and command tree, and the
 //! lookup through which the parse finds every command below the globals.
-use crate::{Action, Argument, CliType, DefaultValue, Nargs};
+use crate::{Action, Argument, CliType, DefaultValue, Nargs, OsBytes};
 use std::borrow::Cow;
 /// The upstream class a command is, which decides how its level parses and
 /// which handler claims its leftovers.
@@ -433,8 +433,14 @@ const CHECKSUM_ALGORITHM: Argument = Argument {
     ],
     ..Argument::new("checksum-algorithm")
 };
-const BUCKET_NAME_PREFIX: Argument = Argument::new("bucket-name-prefix");
-const BUCKET_REGION: Argument = Argument::new("bucket-region");
+const BUCKET_NAME_PREFIX: Argument = Argument {
+    os_bytes: OsBytes::KeptUnlessParamfile,
+    ..Argument::new("bucket-name-prefix")
+};
+const BUCKET_REGION: Argument = Argument {
+    os_bytes: OsBytes::KeptUnlessParamfile,
+    ..Argument::new("bucket-region")
+};
 const NO_OVERWRITE: Argument = Argument {
     action: Action::StoreTrue,
     ..Argument::new("no-overwrite")
@@ -504,6 +510,7 @@ const COPY_USAGE: &str = "<LocalPath> <S3Uri> or <S3Uri> <LocalPath> or <S3Uri> 
 const PATHS: &[Argument] = &[Argument {
     positional: true,
     nargs: Some(Nargs::Count(2)),
+    os_bytes: OsBytes::Kept,
     ..Argument::new("paths")
 }];
 const fn concat_len(parts: &[&[Argument]]) -> usize {
@@ -544,6 +551,7 @@ pub const LS_ARGUMENTS: &[Argument] = &[
         positional: true,
         nargs: Some(Nargs::Optional),
         default: DefaultValue::String("s3://"),
+        os_bytes: OsBytes::KeptUnlessParamfile,
         ..Argument::new("paths")
     },
     RECURSIVE,

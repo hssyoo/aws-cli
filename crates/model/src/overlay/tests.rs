@@ -45,7 +45,6 @@ fn a_model_from_bytes_has_its_metadata_and_no_side_files() -> Result<()> {
     checks.eq("model metadata", model.metadata(), &expected);
     checks.eq("command name", &&*overlay.command_name, &"model");
     checks.eq("paginators", &overlay.paginators, &Paginators::default());
-    checks.eq("patches", &overlay.patches, &SchemaPatches::default());
     let source = service(&[("waiters-2", WAITERS)])?;
     let source = DirSource::new(source.path().to_path_buf());
     checks.is("no waiters probed", !overlay.has_waiters(&source));

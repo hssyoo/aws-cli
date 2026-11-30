@@ -1,7 +1,7 @@
 //! The components a client's calls run on, built once in `Client::new` so
 //! that every call and page of the client shares one retry quota.
 //!
-//! A slot with one implementation is a concrete type (decision D4: the
+//! A slot with one implementation is a concrete type (decision D4, docs/decisions: the
 //! standard retry strategy, the endpoint resolver, the auth option
 //! resolver); a trait object only where two or more exist (protocol, auth
 //! schemes, identity, transport, runtime).

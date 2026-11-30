@@ -91,22 +91,7 @@ impl Args {
 /// or object settings an upload could not send as upstream does. None
 /// admits the invocation.
 pub fn admit(args: &Args) -> Option<AdmissionReason> {
-    let Ok(settings) = ObjectSettings::from_args(args) else {
-        return Some(AdmissionReason::UnsupportedValue);
-    };
-    if args
-        .page_size
-        .is_some_and(|n| !(1..=i64::from(u32::MAX)).contains(&n))
-    {
-        return Some(AdmissionReason::UnsupportedValue);
-    }
-    let Some(operation) = copy_operation(&args.paths[0], &args.paths[1], args.dir_op) else {
-        return Some(AdmissionReason::UnsupportedOperand);
-    };
-    if operation.uploads() {
-        return settings.admit_upload();
-    }
-    None
+    copy_plan(args).err()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,18 +201,23 @@ pub struct CopyPlan<'a> {
     pub follow_symlinks: bool,
 }
 
-/// The plan of an invocation the router admitted.
+/// The plan of an invocation, or why it stays with Python: the one
+/// decision [`admit`] reports.
 ///
-/// # Panics
-/// Panics when `admit` would have handed the invocation to Python.
-#[expect(
-    clippy::expect_used,
-    reason = "router admission bounds the page size, settings, and operand shapes"
-)]
-pub fn make_copy_plan(args: &Args) -> CopyPlan<'_> {
+/// # Errors
+/// What [`admit`] returns.
+pub fn copy_plan(args: &Args) -> Result<CopyPlan<'_>, AdmissionReason> {
+    let settings =
+        ObjectSettings::from_args(args).map_err(|_| AdmissionReason::UnsupportedValue)?;
+    let page_size = crate::page_size(args.page_size)?;
     let operation = copy_operation(&args.paths[0], &args.paths[1], args.dir_op)
-        .expect("admitted copy operands");
-    CopyPlan {
+        .ok_or(AdmissionReason::UnsupportedOperand)?;
+    if operation.uploads()
+        && let Some(reason) = settings.admit_upload()
+    {
+        return Err(reason);
+    }
+    Ok(CopyPlan {
         source: &args.paths[0],
         destination: &args.paths[1],
         operation,
@@ -237,27 +227,30 @@ pub fn make_copy_plan(args: &Args) -> CopyPlan<'_> {
         ignore_glacier_warnings: args.ignore_glacier_warnings,
         force_glacier_transfer: args.force_glacier_transfer,
         no_overwrite: args.no_overwrite,
-        page_size: args
-            .page_size
-            .map_or(0, |n| u32::try_from(n).expect("admitted page size")),
-        settings: ObjectSettings::from_args(args).expect("admitted settings"),
+        page_size,
+        settings,
         guess_mime_type: args.guess_mime_type,
         selected_region: None,
         selected_profile: None,
         selected_endpoint_url: None,
         filters: &args.filters,
         follow_symlinks: args.follow_symlinks,
-    }
+    })
 }
-pub fn make_copy_plan_with_globals<'a>(
+/// [`copy_plan`] with the invocation's selected region, profile and
+/// endpoint.
+///
+/// # Errors
+/// What [`admit`] returns.
+pub fn copy_plan_with_globals<'a>(
     args: &'a Args,
     globals: &'a cli_core::command::Globals,
-) -> CopyPlan<'a> {
-    let mut plan = make_copy_plan(args);
+) -> Result<CopyPlan<'a>, AdmissionReason> {
+    let mut plan = copy_plan(args)?;
     plan.selected_region = globals.region.as_deref();
     plan.selected_profile = globals.profile.as_deref();
     plan.selected_endpoint_url = globals.endpoint_url.as_deref();
-    plan
+    Ok(plan)
 }
 
 /// Upstream's `create_filter` for `plan`, run in the working directory `cwd`.

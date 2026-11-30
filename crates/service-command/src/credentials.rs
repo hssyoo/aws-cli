@@ -18,8 +18,9 @@ use client::credentials::{
 use credentials::{Profile, Services};
 use std::sync::OnceLock;
 
-/// The selected profile's name, and whether `--profile` selected it,
-/// which skips the environment's keys.
+/// The selected profile's name, and whether `--profile` selected it
+/// ([`cli_core::aws_profile::is_explicit`]), which skips the environment's
+/// keys; a profile `AWS_PROFILE` names does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selected {
     pub name: String,

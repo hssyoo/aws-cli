@@ -428,3 +428,26 @@ fn a_variable_that_is_not_unicode_is_refused_by_name_or_is_not_true() -> TestRes
     );
     Ok(())
 }
+
+/// The refusal the router prints is `str()` of what botocore raises as the
+/// CLI's session starts, for the selected profile. The literal `int()`
+/// refuses is its `repr`.
+#[test]
+fn a_settings_refusal_is_the_text_python_prints() {
+    const INTEGER: &str = "invalid literal for int() with base 10: ";
+    let parsed = files("[default]\nmetadata_service_num_attempts = many\n", "");
+    let refusal = |timeout: &str, profile| {
+        let env = env(&[("AWS_METADATA_SERVICE_TIMEOUT", timeout)]);
+        InstanceMetadataSettings::refusal(&env, &parsed, profile).map(|error| error.to_string())
+    };
+    for (timeout, literal) in [("soon", "'soon'"), ("it's", "\"it's\"")] {
+        assert_eq!(
+            refusal(timeout, "default"),
+            Some(format!("{INTEGER}{literal}")),
+            "{timeout:?}"
+        );
+    }
+    // The profile's own setting is the next one botocore reads.
+    assert_eq!(refusal("1", "default"), Some(format!("{INTEGER}'many'")));
+    assert_eq!(refusal("1", "other"), None);
+}

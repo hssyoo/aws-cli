@@ -49,23 +49,6 @@ impl BotocoreMetadata {
     }
 }
 
-/// A shape or member name, as a patch names it.
-pub type Name = Box<str>;
-
-/// What a Smithy front-end changes in its reading to match botocore's,
-/// checked by `schema-diff`. Declared now; C2J needs none.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SchemaPatches {
-    /// A structure's members in botocore's order.
-    pub member_order: Vec<(Name, Vec<Name>)>,
-    /// A structure's `required` list in botocore's order.
-    pub required_order: Vec<(Name, Vec<Name>)>,
-    /// A member's `jsonName` (by `Shape$member`), or its absence.
-    pub json_names: Vec<(Name, Option<Name>)>,
-    /// An error shape's `awsQueryError` code, or its absence.
-    pub error_codes: Vec<(Name, Option<Name>)>,
-}
-
 /// The overlay of one service.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BotocoreOverlay {
@@ -77,7 +60,6 @@ pub struct BotocoreOverlay {
     pub paginators: Paginators,
     /// Whether the waiters file holds a waiter, once probed.
     has_waiters: OnceLock<bool>,
-    pub patches: SchemaPatches,
 }
 
 impl BotocoreOverlay {
@@ -89,7 +71,6 @@ impl BotocoreOverlay {
             metadata,
             paginators: Paginators::default(),
             has_waiters: OnceLock::from(false),
-            patches: SchemaPatches::default(),
         }
     }
 
@@ -107,7 +88,6 @@ impl BotocoreOverlay {
             metadata,
             paginators: Paginators::load(source, service)?,
             has_waiters: OnceLock::new(),
-            patches: SchemaPatches::default(),
         })
     }
 
