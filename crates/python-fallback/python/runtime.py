@@ -491,11 +491,6 @@ import awscli.handlers_registry as _handlers_registry
 _ZIPPY_HOOKS_MODULE = "_zippy_runtime_hooks"
 _replace_plugin_entry(
     _handlers_registry.PLUGIN_REGISTRY,
-    ("awscli.customizations.waiters", "register_add_waiters"),
-    (_ZIPPY_HOOKS_MODULE, "register_add_waiters"),
-)
-_replace_plugin_entry(
-    _handlers_registry.PLUGIN_REGISTRY,
     ("awscli.customizations.wizard.commands", "register_wizard_commands"),
     (_ZIPPY_HOOKS_MODULE, "register_wizard_commands"),
 )
@@ -506,6 +501,14 @@ _replace_plugin_entry(
 )
 
 
+# `awscli.help` stands in for upstream's module until a help command runs:
+# importing the real one at startup (docutils and the renderers) costs
+# every command about 16-20 ms on the Python route (a median of 30 runs
+# each of `sts get-caller-identity`, `ec2 describe-regions` and
+# `configure get region` against an eager import: 252.6 against 272.3,
+# 354.9 against 370.7, 219.6 against 237.9 ms), and help itself is no
+# slower. Its first use loads the real module and runs
+# _patch_help_modules(), which serves the payload's help files.
 _help_stub = _types.ModuleType("awscli.help")
 _real_help_module = None
 
@@ -935,22 +938,6 @@ def _zippy_register_wizard_commands(event_handlers):
     return _wizard_commands.register_wizard_commands(event_handlers)
 
 
-def _zippy_register_add_waiters(event_handlers):
-    def _lazy_add_waiters(command_table, session, command_object, **kwargs):
-        service_model = getattr(command_object, "service_model", None)
-        if service_model is None:
-            return
-        from awscli.customizations import waiters as _waiters
-        return _waiters.add_waiters(
-            command_table=command_table,
-            session=session,
-            command_object=command_object,
-            **kwargs,
-        )
-
-    event_handlers.register("building-command-table", _lazy_add_waiters)
-
-
 _ZIPPY_EXAMPLES_DIR = "__ZIPPY__/awscli/examples"
 _ZIPPY_TOPICS_DIR = "__ZIPPY__/awscli/topics"
 _help_modules_patched = False
@@ -1136,61 +1123,13 @@ def _zippy_register_docs_add_examples(event_emitter):
 
 _zippy_hooks = _types.ModuleType(_ZIPPY_HOOKS_MODULE)
 _zippy_hooks.register_wizard_commands = _zippy_register_wizard_commands
-_zippy_hooks.register_add_waiters = _zippy_register_add_waiters
 _zippy_hooks.register_docs_add_examples = _zippy_register_docs_add_examples
 sys.modules[_ZIPPY_HOOKS_MODULE] = _zippy_hooks
 
 
 import awscli.clidriver as _clidriver
-from awscli.botocore.compat import OrderedDict as _OrderedDict
 
 
-class _LazyServiceCommandTable(_OrderedDict):
-    _UNMATERIALIZED = object()
-
-    def __init__(self, session, service_names):
-        super().__init__(
-            (service_name, self._UNMATERIALIZED)
-            for service_name in service_names
-        )
-        self._session = session
-
-    def _materialize(self, service_name, value):
-        if value is self._UNMATERIALIZED:
-            value = _clidriver.ServiceCommand(
-                cli_name=service_name,
-                session=self._session,
-                service_name=service_name,
-            )
-            _OrderedDict.__setitem__(self, service_name, value)
-        return value
-
-    def __getitem__(self, service_name):
-        value = _OrderedDict.__getitem__(self, service_name)
-        return self._materialize(service_name, value)
-
-    def get(self, service_name, default=None):
-        if service_name not in self:
-            return default
-        return self[service_name]
-
-    def items(self):
-        for service_name in list(_OrderedDict.keys(self)):
-            yield service_name, self[service_name]
-
-    def values(self):
-        for service_name in list(_OrderedDict.keys(self)):
-            yield self[service_name]
-
-
-def _zippy_build_builtin_commands(self, session):
-    return _LazyServiceCommandTable(
-        self.session,
-        session.get_available_services(),
-    )
-
-
-_clidriver.CLIDriver._build_builtin_commands = _zippy_build_builtin_commands
 
 
 # ---- User-Agent version and metadata the host sets ----

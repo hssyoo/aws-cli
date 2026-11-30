@@ -79,6 +79,7 @@ fn the_committed_list_covers_what_redirects_or_silences_an_oracle() {
         "crates/model/src/frontend/c2j/keys/tests.rs",
         "crates/customizations/tests/parity/calls.rs",
         "crates/model/tests/fake_matrix/gaps.txt",
+        "crates/python-fallback/python/runtime.py",
         "AGENTS.md",
         "aws-cli/AGENTS.md",
     ] {
