@@ -43,7 +43,9 @@ def tables(
     names = list(operations) if choices is None else choices
     upstream = {
         "roots": ["svc"],
-        "services": {"svc": {"choices": names, "operations": operations}},
+        "services": {
+            "svc": {"choices": names, "operations": operations, "modeled": list(operations)}
+        },
     }
     native = {
         "roots": ["svc"],
@@ -55,6 +57,7 @@ def tables(
                     name: {"customized": False, "typed": True, "arguments": rows}
                     for name, rows in operations.items()
                 },
+                "routed": {},
             }
         },
     }
@@ -102,6 +105,52 @@ class CustomActions(unittest.TestCase):
             dict(ARGUMENT, action="class:elsewhere.Action")
         )
         self.assertEqual(len(argtables.compare_derived(upstream, native)), 1)
+
+
+
+class RoutedToPython(unittest.TestCase):
+    """A Python operation native does not derive passes only when native
+    routes it to Python by design, and says so."""
+
+    def setUp(self) -> None:
+        # Python's `replaced` is a customization's command (not modeled);
+        # native holds the name as a choice with no operation.
+        self.upstream, self.native = tables(
+            {"op": operation(ARGUMENT), "replaced": operation(ARGUMENT)}
+        )
+        self.upstream["services"]["svc"]["modeled"] = ["op"]
+        mine = self.native["services"]["svc"]
+        del mine["operations"]["replaced"]
+        mine["routed"] = {"replaced": "unsupported_command"}
+
+    def differences(self) -> list[str]:
+        return argtables.compare_derived(self.upstream, self.native)
+
+    def test_a_command_routed_by_design_passes(self) -> None:
+        self.assertEqual(self.differences(), [])
+
+    def test_a_command_neither_derived_nor_routed_fails(self) -> None:
+        del self.native["services"]["svc"]["routed"]
+        self.assertEqual(self.differences(), ["svc replaced: not derived"])
+
+    def test_a_routed_entry_for_another_name_does_not_cover_it(self) -> None:
+        self.native["services"]["svc"]["routed"] = {"other": "unsupported_command"}
+        self.assertEqual(self.differences(), ["svc replaced: not derived"])
+
+    def test_a_reason_that_is_no_design_fails(self) -> None:
+        for reason in ("model_source_unavailable", "unsupported_subcommand", "", None):
+            self.native["services"]["svc"]["routed"]["replaced"] = reason
+            self.assertEqual(self.differences(), ["svc replaced: not derived"], reason)
+
+    def test_a_routed_name_that_is_no_choice_of_native_s_table_fails(self) -> None:
+        mine = self.native["services"]["svc"]
+        mine["customized"] = True  # the choices themselves are then not compared
+        mine["choices"] = ["op"]
+        self.assertEqual(self.differences(), ["svc replaced: not derived"])
+
+    def test_a_modeled_operation_cannot_be_routed_away(self) -> None:
+        self.upstream["services"]["svc"]["modeled"] = ["op", "replaced"]
+        self.assertEqual(self.differences(), ["svc replaced: not derived"])
 
 
 if __name__ == "__main__":

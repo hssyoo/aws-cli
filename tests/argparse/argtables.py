@@ -195,6 +195,7 @@ def derived_tables(commands: list[str]) -> dict[str, Any]:
     called; the tables are built as a command's parse would build them."""
     from awscli.argparser import ArgTableArgParser
     from awscli.clidriver import ServiceCommand, ServiceOperation, create_clidriver
+    from botocore import xform_name
 
     driver = create_clidriver()
     table = driver._get_command_table()
@@ -209,6 +210,7 @@ def derived_tables(commands: list[str]) -> dict[str, Any]:
             continue
         children = command._get_command_table()
         operations = {}
+        modeled = []
         for operation_name, operation in list(children.items()):
             if not isinstance(operation, ServiceOperation):
                 continue
@@ -216,8 +218,40 @@ def derived_tables(commands: list[str]) -> dict[str, Any]:
             operations[operation_name] = describe_derived(
                 ArgTableArgParser(arguments), arguments
             )
-        services[name] = {"choices": list(children), "operations": operations}
+            # The table's own command for a model operation, as
+            # ServiceCommand._create_command_table builds it, which no
+            # customization has replaced.
+            if type(operation) is ServiceOperation and operation_name == xform_name(
+                operation._operation_model.name, "-"
+            ):
+                modeled.append(operation_name)
+        services[name] = {
+            "choices": list(children),
+            "operations": operations,
+            "modeled": modeled,
+        }
     return {"roots": roots, "services": services}
+
+
+# The router reasons that leave a command to Python by design: a name the
+# command table holds that the derivation gives no operation's table. Any
+# other (the models unavailable, say) is a failure to derive.
+ROUTED_ON_PURPOSE: Final = {"unsupported_command"}
+
+
+def routed(service: dict[str, Any], mine: dict[str, Any], operation: str) -> str | None:
+    """The reason native routes a Python operation it does not derive to
+    Python, when that is by design: a choice of native's table, with a
+    reason in ROUTED_ON_PURPOSE, and no command the table builds for a
+    model operation (one a customization replaced or added)."""
+    reason = mine.get("routed", {}).get(operation)
+    if (
+        reason in ROUTED_ON_PURPOSE
+        and operation in mine["choices"]
+        and operation not in service["modeled"]
+    ):
+        return reason
+    return None
 
 
 def compare_derived(upstream: dict[str, Any], native: dict[str, Any]) -> list[str]:
@@ -239,7 +273,10 @@ def compare_derived(upstream: dict[str, Any], native: dict[str, Any]) -> list[st
         for operation, arguments in service["operations"].items():
             derived = mine["operations"].get(operation)
             if derived is None:
-                lines.append(f"{name} {operation}: not derived")
+                if reason := routed(service, mine, operation):
+                    print(f"{name} {operation}: routed to Python ({reason})")
+                else:
+                    lines.append(f"{name} {operation}: not derived")
             elif derived["customized"]:
                 print(f"{name} {operation}: table customized; failures stay Python's")
             elif derived["arguments"] != arguments:
@@ -255,12 +292,17 @@ def diff_text(upstream: Any, native: Any) -> str:
 
 def run_self_tests() -> None:
     """Run the oracle's attack tests (test_argtables.py); exit on a failure."""
+    import contextlib
+    import io
     import unittest
 
     import test_argtables
 
     suite = unittest.defaultTestLoader.loadTestsFromModule(test_argtables)
-    if not unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(suite).wasSuccessful():
+    # The comparison's notes go to stdout; the tests read its result.
+    with contextlib.redirect_stdout(io.StringIO()):
+        result = unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(suite)
+    if not result.wasSuccessful():
         raise SystemExit("the derived-table oracle's self-tests failed")
 
 
