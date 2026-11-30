@@ -260,7 +260,10 @@ impl ClientConfig {
             Command::Ls => {
                 debug_assert!(!uploads, "a listing uploads nothing");
                 features.insert(Feature::Paginator);
-                features.extend(self.settings.credential_features().iter().copied());
+                if self.settings.signing.value {
+                    let method = self.settings.credential_source.method();
+                    features.extend(credentials::chain::features(method).iter().copied());
+                }
             }
             Command::Cp | Command::Mv | Command::Rm | Command::Sync => {
                 features.extend(self.transfer_features(uploads).iter());

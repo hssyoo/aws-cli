@@ -27,7 +27,7 @@ fn listing_and_transfer_headers_preserve_component_and_feature_order() -> Result
     assert_eq!(
         header(&resolved("", &[], Command::Ls)?, false),
         "aws-cli/2.37.2 md/awscrt#0.37.0 ua/2.1 os/linux#6.19.13-arch1-1 md/arch#x86_64 \
-            lang/rust#1.96.0 m/C,E,Z,b cfg/retry-mode#standard md/installer#other \
+            lang/rust#1.96.0 m/C,E,Z,b,0 cfg/retry-mode#standard md/installer#other \
             md/distrib#arch md/prompt#off md/command#s3.ls"
     );
     let config = resolved(
@@ -207,7 +207,7 @@ fn caller_features_use_exact_values_and_target_order() -> Result<(), PythonReaso
             .codes()
             .eq(["AN", "AP", "AU", "AW"])
     );
-    assert!(header(&config, false).contains("m/C,E,Z,b,AN,AP,AU,AW "));
+    assert!(header(&config, false).contains("m/C,E,Z,b,0,AN,AP,AU,AW "));
     Ok(())
 }
 #[test]
@@ -368,7 +368,7 @@ fn listing_features_name_the_credential_provider() -> Result<(), PythonReason> {
             "",
             &[][..],
             CredentialSource::DefaultChain,
-            " m/C,E,Z,b cfg/",
+            " m/C,E,Z,b,0 cfg/",
         ),
     ] {
         let config = resolved(text, entries, Command::Ls)?;
@@ -454,7 +454,11 @@ fn provider_cases() -> [(ProviderCase, CredentialSource, &'static str); 8] {
     };
     use CredentialSource::{DefaultChain, Environment, Process, SharedProfile};
     [
-        (case("", "", false, None, None), DefaultChain, " m/C,E,Z,b "),
+        (
+            case("", "", false, None, None),
+            DefaultChain,
+            " m/C,E,Z,b,0 ",
+        ),
         (
             case("", DEFAULT_PAIR, true, None, None),
             Environment,
@@ -488,7 +492,7 @@ fn provider_cases() -> [(ProviderCase, CredentialSource, &'static str); 8] {
         (
             case("[profile work]\n", "", true, None, Some("work")),
             DefaultChain,
-            " m/C,E,Z,b ",
+            " m/C,E,Z,b,0 ",
         ),
     ]
 }
