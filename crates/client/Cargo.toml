@@ -17,6 +17,8 @@ http-wire = { path = "../http-wire" }
 crt = { path = "../crt" }
 # The rules engine every endpoint resolves with.
 endpoint-rules = { path = "../endpoint-rules" }
+# The expat-compatible XML reader every XML protocol parses with.
+expat-xml = { path = "../expat-xml" }
 # The JMESPath engine operationContextParams paths evaluate with.
 jmespath = { path = "../jmespath" }
 model = { path = "../model" }

@@ -47,7 +47,8 @@ pub mod runtime_plugin;
 pub mod transport;
 pub mod useragent;
 pub mod waiter;
-pub mod xml;
+/// The expat-compatible XML reader, at its old path.
+pub use expat_xml as xml;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
