@@ -3,7 +3,8 @@
 //! declares and nothing else of what it is. It meets the stages the pinned
 //! `s3` commands meet, in their order: globals, completion, the session's
 //! start, binding, settings admission, the output format, and the endpoint
-//! checks. The prologue (session fallback, alias rule) ran in the caller.
+//! checks; a test (`tests/registry/tests/stages`) holds the two orders
+//! equal. The prologue (session fallback, alias rule) ran in the caller.
 use super::*;
 use ::command::Resolution;
 

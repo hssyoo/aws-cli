@@ -591,6 +591,7 @@ fn the_pinned_s3_commands_keep_their_native_verdicts_beside_a_source() {
 }
 
 mod settings;
+mod stages;
 
 /// A hand-written listing an entry puts in place of `sts
 /// get-federation-token`: the generic route judges its globals by its
