@@ -589,33 +589,37 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
     );
     Ok(())
 }
+/// The `--debug` credentials line names the provider the walk found, by
+/// its `METHOD`, not the one the inputs predict, and no secret: the
+/// environment's keys answer for the ambient profile, the config file for
+/// `--profile work`, which skips them.
 #[test]
-fn credential_diagnostics_follow_selection_without_secrets() {
+fn the_credentials_debug_line_names_the_walked_provider_without_secrets()
+-> Result<(), Box<dyn std::error::Error>> {
     let files = awscli_config::ParsedFiles::parse(awscli_config::Inputs {
         config: Some(awscli_config::Contents {
             source: "config",
-            bytes: concat!(
-                "[profile work]\naws_access_key_id = secret\n",
-                "[profile process]\ncredential_process = cmd"
-            )
-            .as_bytes(),
+            bytes:
+                b"[profile work]\naws_access_key_id = AKIDWORK\naws_secret_access_key = hidden\n",
         }),
         ..Default::default()
     });
     let env = SnapshotEnv::from_pairs([
-        ("AWS_ACCESS_KEY_ID", "key"),
-        ("AWS_SECRET_ACCESS_KEY", "secret"),
+        ("AWS_ACCESS_KEY_ID", "AKIDENV"),
+        ("AWS_SECRET_ACCESS_KEY", "hidden"),
     ]);
-    for (profile, source) in [
-        (None, "environment"),
-        (Some("work"), "shared profile"),
-        (Some("process"), "credential_process"),
-        (Some("missing"), "default provider chain"),
+    for (profile, line) in [
+        (None, "Credential source: env (profile: default)"),
+        (
+            Some("work"),
+            "Credential source: config-file (profile: work)",
+        ),
     ] {
         let globals = Globals {
             profile: profile.map(str::to_owned),
             ..Default::default()
         };
+        let client = ClientConfig::default();
         let ctx = CommandContext {
             services: crate::credentials::test_services,
             env: &env,
@@ -623,10 +627,18 @@ fn credential_diagnostics_follow_selection_without_secrets() {
             globals: &globals,
             directory: Path::new("."),
             payload: &[],
-            client: &ClientConfig::default(),
+            client: &client,
         };
-        assert_eq!(credential_source(&ctx), source);
+        let chain = signing_credentials(&ctx)?.ok_or("a signing client walks its chain")?;
+        let name = profile.unwrap_or("default");
+        assert_eq!(walked_line(chain.method(), name), line);
+        assert!(!line.contains("hidden"));
     }
+    assert_eq!(
+        walked_line(None, "default"),
+        "Credential source: none found (profile: default)"
+    );
+    Ok(())
 }
 
 #[test]
