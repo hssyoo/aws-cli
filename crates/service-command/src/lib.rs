@@ -18,8 +18,10 @@ pub mod invoke;
 pub mod query;
 pub mod runtime;
 pub mod source;
+pub mod wait;
 
 pub use source::ServiceSource;
+pub use wait::WaitCommands;
 
 #[cfg(test)]
 mod testing;
