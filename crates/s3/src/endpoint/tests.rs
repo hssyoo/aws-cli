@@ -1,27 +1,27 @@
 use super::*;
 mod native;
 #[test]
-fn first_signing_scheme_and_optional_region() {
-    assert_eq!(parse_signing_region(br#"{}"#).ok(), Some(None));
+fn first_signing_scheme_and_optional_region() -> Result<(), serde_json::Error> {
+    let parse = |text: &str| serde_json::from_str(text).map(|value| parse_signing_region(&value));
+    assert_eq!(parse(r#"{}"#)?.ok(), Some(None));
+    assert_eq!(parse(r#"{"authSchemes":[]}"#)?.ok(), Some(None));
     assert_eq!(
-        parse_signing_region(br#"{"authSchemes":[]}"#).ok(),
-        Some(None)
-    );
-    assert_eq!(
-        parse_signing_region(
-            br#"{
+        parse(
+            r#"{
             "authSchemes": [
                 {"name":"sigv4","signingRegion":"us-east-1"},
                 {"signingRegion":"ignored"}
             ]
         }"#
-        )
+        )?
         .ok(),
         Some(Some("us-east-1".into()))
     );
-    assert!(parse_signing_region(br#"{"authSchemes":4}"#).is_err());
-    assert!(parse_signing_region(br#"{"authSchemes":[{},4]}"#).is_err());
-    assert!(parse_signing_region(br#"{"authSchemes":[{},{"signingRegion":4}]}"#).is_err());
+    assert!(parse(r#"{"authSchemes":4}"#)?.is_err());
+    assert!(parse(r#"{"authSchemes":[{},4]}"#)?.is_err());
+    assert!(parse(r#"{"authSchemes":[{},{"signingRegion":4}]}"#)?.is_err());
+    assert!(parse(r#"[]"#)?.is_err());
+    Ok(())
 }
 /// The value `parameters` gives the rule parameter `name`, if any.
 fn parameter<'a>(

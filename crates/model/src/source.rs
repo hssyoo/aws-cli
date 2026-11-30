@@ -71,7 +71,7 @@ pub enum LoadError {
         name: String,
         error: serde_json::Error,
     },
-    /// A service model is not one the arena can hold.
+    /// A service model the schema cannot hold.
     Model(crate::shapes::ModelError),
 }
 

@@ -3,14 +3,12 @@
 //! ends a call with, the [`SettingDefault`]s they supply, and the
 //! [`Basis`] on which each stands in for a Python handler.
 //!
-//! The unit of registration is [`Customization`]
+//! The unit of registration is [`crate::runtime_plugin::Customization`]
 //! ([`crate::runtime_plugin`]), its hooks [`crate::interceptors::Intercept`]
 //! and its retry classifiers [`crate::runtime_components::ClassifyRetry`];
 //! a client picks those of its service once, when it is built
 //! ([`crate::runtime_plugin::ServicePlugins::for_service`]).
 use std::time::Duration;
-
-pub use crate::runtime_plugin::Customization;
 
 /// Which calls something applies to: a service, by its model directory
 /// name (botocore's `ServiceModel.service_name`, the name the loader finds

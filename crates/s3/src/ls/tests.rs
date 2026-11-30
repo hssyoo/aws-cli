@@ -82,7 +82,7 @@ fn entry(kind: EntryKind, name: &[u8], size: u64) -> Entry {
 }
 fn options(args: &Args, collect_stats: bool) -> ListExecutionOptions<'_> {
     let target = uri::parse_s3_list_target(Some(args.paths.as_encoded_bytes())).unwrap();
-    ListExecutionOptions::new(args, target, collect_stats)
+    ListExecutionOptions::new(args, target, collect_stats).unwrap()
 }
 fn list(
     backend: &mut FakeBackend,
@@ -185,7 +185,7 @@ fn absent_or_bare_target_lists_buckets() {
             ..Default::default()
         };
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let options = ListExecutionOptions::new(&input, target, false);
+        let options = ListExecutionOptions::new(&input, target, false).unwrap();
         assert_eq!(
             execute(&mut backend, options, &mut stdout, &mut stderr).unwrap(),
             0

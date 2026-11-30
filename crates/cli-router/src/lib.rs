@@ -301,7 +301,7 @@ fn session_start<E: EnvMap>(
         Some(name) => name.to_str()?,
         None => "default",
     };
-    let refusal = s3::credentials::settings_refusal(env, files, profile)?;
+    let refusal = credentials::InstanceMetadataSettings::refusal(env, files, profile)?.to_string();
     let kind = awscli_argparse::failure::FailureKind::SessionInitialized(refusal);
     Some(Verdict::Failure(Failure::new(kind)))
 }

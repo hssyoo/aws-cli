@@ -22,9 +22,7 @@ impl Args {
     }
 }
 pub fn admit(args: &Args) -> Option<AdmissionReason> {
-    if args
-        .page_size
-        .is_some_and(|n| !(1..=i64::from(u32::MAX)).contains(&n))
+    if crate::page_size(args.page_size).is_err()
         || [&args.bucket_name_prefix, &args.bucket_region]
             .into_iter()
             .flatten()

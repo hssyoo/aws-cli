@@ -1,5 +1,6 @@
 use super::*;
-use crate::interceptors::{InterceptorContext, Order};
+use crate::hooks::Order;
+use crate::interceptors::InterceptorContext;
 use crate::retry::{Attempt, RetryDecision};
 use std::time::Duration;
 

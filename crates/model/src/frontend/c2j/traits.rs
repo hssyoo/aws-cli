@@ -102,7 +102,7 @@ pub(super) struct C2jTraits<'a> {
 
 impl<'a> C2jTraits<'a> {
     /// Lays every trait key of `object` over the traits held; `shape`
-    /// names the shape in an error, as the arena names it.
+    /// names the shape in an error.
     pub(super) fn apply(
         &mut self,
         object: &'a Object,
