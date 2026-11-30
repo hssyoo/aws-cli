@@ -23,6 +23,7 @@ pub mod shapes;
 pub mod source;
 pub mod validate;
 pub mod value;
+pub mod waiters;
 pub mod xform;
 
 #[cfg(test)]

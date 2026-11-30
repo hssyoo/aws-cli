@@ -48,7 +48,9 @@ fn route_and_dispatch(env: &SnapshotEnv, arguments: &[OsString]) -> io::Result<O
         formatter_width: command::formatter_width(env, columns),
     };
     let source = crate::registry::source(env);
-    let registry = crate::registry::registry(source.as_ref());
+    let wait = source.as_ref().map(service_command::WaitCommands::new);
+    let entries = crate::registry::entries(wait.as_ref());
+    let registry = crate::registry::registry(source.as_ref(), &entries);
     let mut parsed = awscli_argparse::parse_os(argv, &options, &registry.tables());
     let files = shared_config::load(&awscli_config::StdFs, env).map_err(io::Error::other)?;
     let boto_config_credentials =

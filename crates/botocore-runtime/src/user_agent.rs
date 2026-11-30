@@ -55,6 +55,8 @@ pub const SUPPLIED_BYTES_MAX: usize = 2048;
 /// unspecified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feature {
+    /// `WAITER` (B): every call of a waiter's polls (`Waiter.wait`).
+    Waiter,
     /// `PAGINATOR` (C): `s3 ls` pages ListObjectsV2 and ListBuckets (`PageIterator`).
     Paginator,
     /// `RETRY_MODE_STANDARD` (E): the client's retry mode (`_register_retries`).
@@ -137,7 +139,8 @@ pub enum Feature {
 }
 impl Feature {
     /// Every feature in declaration order, which is the `m/` order.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
+        Self::Waiter,
         Self::Paginator,
         Self::RetryModeStandard,
         Self::RetryModeAdaptive,
@@ -173,6 +176,7 @@ impl Feature {
     /// The upstream code for the feature, as it appears in the `m/` component.
     pub const fn code(self) -> &'static str {
         match self {
+            Self::Waiter => "B",
             Self::Paginator => "C",
             Self::RetryModeStandard => "E",
             Self::RetryModeAdaptive => "F",

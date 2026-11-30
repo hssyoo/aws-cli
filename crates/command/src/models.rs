@@ -12,7 +12,7 @@ use crate::patterns::{
     self, Match, Patterns, Subject, TableEdit, TableOp, pattern_matches, root_table_event,
 };
 use crate::registry::OperationSource;
-use awscli_argparse::tables::RequiredOverride;
+use awscli_argparse::tables::{CommandKind, Node, RequiredOverride};
 use awscli_argparse::{Argument, CliType, DefaultValue, OsBytes};
 use model::paginators::Entry;
 use model::schema::OperationSchema;
@@ -60,6 +60,50 @@ pub struct Service {
     /// Each of `operations`' index in the model's operations.
     indices: Vec<usize>,
     tables: Vec<OnceCell<Table>>,
+    waiters: OnceCell<Option<ServiceWaiters>>,
+}
+
+/// The name `add_waiters` gives the command it adds.
+pub const WAIT: &str = "wait";
+
+/// A service's `wait` command: the waiters file, and its subcommands,
+/// `xform_name(name, '-')` of each waiter's name, in `waiter_names` order
+/// (`build_all_waiter_state_cmds`), each with the waiter it runs.
+#[derive(Debug)]
+pub struct ServiceWaiters {
+    pub model: model::waiters::Waiters,
+    /// Each subcommand's name and its waiter's, in table order.
+    pub names: Vec<(String, String)>,
+    /// A handler of the `wait` command's own events the derivation does
+    /// not reproduce edits its tables.
+    pub customized: bool,
+    tables: Vec<OnceCell<Table>>,
+}
+
+impl ServiceWaiters {
+    /// The subcommands' names, in table order.
+    pub fn choices(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(|(cli, _)| cli.as_str())
+    }
+    /// The waiter the subcommand `cli` runs, by the name the file gives it.
+    pub fn name(&self, cli: &str) -> Option<&str> {
+        let found = self.names.iter().find(|(held, _)| held == cli);
+        found.map(|(_, name)| name.as_str())
+    }
+    /// The waiter the subcommand `cli` runs, when the runner runs it.
+    pub fn waiter(&self, cli: &str) -> Option<&std::sync::Arc<model::waiters::Waiter>> {
+        self.model.get(self.name(cli)?)?.as_ref().ok()
+    }
+}
+
+/// The events of `command`'s `wait` command as it builds its table and
+/// parses (`BasicCommand.__call__`, `WaitCommand._build_subcommand_table`).
+fn wait_events(command: &str) -> [String; 3] {
+    [
+        format!("building-command-table.{command}_{WAIT}"),
+        format!("building-arg-table.{command}_{WAIT}"),
+        format!("before-building-argument-table-parser.{command}.{WAIT}"),
+    ]
 }
 
 impl Service {
@@ -183,6 +227,11 @@ impl<'a> ModelSource<'a> {
         }
     }
 
+    /// `xform_name(name, '-')`: the CLI name of the model name `name`.
+    pub fn cli_name(&self, name: &str) -> String {
+        xform_name(name, "-", &self.special)
+    }
+
     /// The search path the models come from.
     pub const fn search(&self) -> &SearchSource<'a> {
         &self.models
@@ -249,7 +298,7 @@ impl<'a> ModelSource<'a> {
             edit_table(&mut table, edit);
         }
         if model.overlay().has_waiters(&self.models) {
-            edit_table(&mut table, &TableEdit::Set("wait".into()));
+            edit_table(&mut table, &TableEdit::Set(WAIT.into()));
         }
         let choices = table.iter().map(|(name, _)| name.clone()).collect();
         let (operations, indices): (Vec<String>, Vec<usize>) = table
@@ -267,6 +316,7 @@ impl<'a> ModelSource<'a> {
             choices,
             indices,
             tables,
+            waiters: OnceCell::new(),
         })
     }
 
@@ -298,19 +348,158 @@ impl<'a> ModelSource<'a> {
     pub fn table(&self, command: &str, operation: &str) -> Option<&Table> {
         let service = self.service(command)?;
         let (index, model_operation) = service.position(operation)?;
-        Some(service.tables.get(index)?.get_or_init(|| {
-            let entry = service.paginator(model_operation.name());
-            let mut table = table::derive_edited(model_operation, entry, &self.special, |table| {
-                argedits::apply(table, model_operation, &self.patterns, command, operation);
+        Some(
+            service
+                .tables
+                .get(index)?
+                .get_or_init(|| self.derive(service, model_operation, &[command, operation])),
+        )
+    }
+
+    /// The argument table of the `ServiceOperation` `lineage` names, built
+    /// on `operation`: its members and the cross-cutting arguments, with
+    /// the reproduced edits its table events meet, customized when an
+    /// edit there is not reproduced.
+    fn derive(&self, service: &Service, operation: OperationSchema<'_>, lineage: &[&str]) -> Table {
+        let entry = service.paginator(operation.name());
+        let events = argedits::table_events(lineage);
+        let mut table = table::derive_edited(operation, entry, &self.special, |table| {
+            argedits::apply(table, operation, &self.patterns, &events);
+        });
+        table.customized |= self.edits(&events);
+        table
+    }
+
+    /// The `wait` command of the root `command`, when its table holds the
+    /// one `add_waiters` adds: the service's waiters, by CLI name.
+    pub fn waiters(&self, command: &str) -> Option<&ServiceWaiters> {
+        let service = self.service(command)?;
+        let wait = || {
+            let added = service.choices.iter().any(|name| name == WAIT);
+            if !added || service.operations.iter().any(|name| name == WAIT) {
+                return None;
+            }
+            let model = service.model.overlay().load_waiters(&self.models).ok()?;
+            // Python builds every waiter's command, and its description
+            // from its acceptors, as it builds the table: a waiter it cannot
+            // build fails them all, and one the runner refuses keeps them
+            // all Python's.
+            let operations: Vec<&str> = (service.model.schema().service())
+                .operations()
+                .map(|operation| operation.name())
+                .collect();
+            let runs = model.names().all(|name| {
+                matches!(model.get(name), Some(Ok(waiter))
+                    if operations.contains(&waiter.operation.as_str()))
             });
-            let events = [
-                format!("building-command-table.{command}_{operation}"),
-                format!("before-building-argument-table-parser.{command}.{operation}"),
-                format!("building-argument-table.{command}.{operation}"),
-            ];
-            table.customized |= self.edits(&events);
-            table
-        }))
+            if !runs {
+                return None;
+            }
+            let mut names: Vec<(String, String)> = Vec::new();
+            for name in model.names() {
+                let cli = xform_name(name, "-", &self.special);
+                match names.iter_mut().find(|(held, _)| *held == cli) {
+                    Some(entry) => entry.1 = name.to_owned(),
+                    None => names.push((cli, name.to_owned())),
+                }
+            }
+            let tables = names.iter().map(|_| OnceCell::new()).collect();
+            Some(ServiceWaiters {
+                model,
+                names,
+                tables,
+                customized: self.edits(&wait_events(command)),
+            })
+        };
+        service.waiters.get_or_init(wait).as_ref()
+    }
+
+    /// The argument table of `command wait waiter`: its operation's,
+    /// built under the waiter's own table events (`WaiterStateCommand`).
+    pub fn waiter_table(&self, command: &str, waiter: &str) -> Option<&Table> {
+        let service = self.service(command)?;
+        let waiters = self.waiters(command)?;
+        let index = waiters.names.iter().position(|(cli, _)| cli == waiter)?;
+        let operation = waiters.waiter(waiter)?.operation.as_str();
+        let model_operation = (service.model.schema().service())
+            .operations()
+            .find(|found| found.name() == operation)?;
+        let cell = waiters.tables.get(index)?;
+        Some(cell.get_or_init(|| self.derive(service, model_operation, &[command, WAIT, waiter])))
+    }
+
+    /// The node of `command`'s `wait`: a `BasicCommand` with no arguments
+    /// of its own, whose subcommands are the waiters. `None` for a service
+    /// without one, or whose `wait` a handler the derivation does not
+    /// reproduce edits.
+    pub fn wait_node(&self, command: &str) -> Option<Node<'_>> {
+        let waiters = self.waiters(command)?;
+        if waiters.customized || self.service(command)?.customized {
+            return None;
+        }
+        Some(Node {
+            name: Cow::Borrowed(WAIT),
+            kind: CommandKind::Basic,
+            arguments: Cow::Borrowed(&[]),
+            subcommands: Some(Cow::Owned(waiters.choices().collect())),
+            overrides: Cow::Borrowed(&[]),
+        })
+    }
+
+    /// The node of `command wait waiter`: a `ServiceOperation` over the
+    /// waiter's table. `None` for a table the derivation does not
+    /// reproduce.
+    pub fn waiter_node(&self, command: &str, waiter: &str) -> Option<Node<'_>> {
+        self.wait_node(command)?;
+        let table = self.waiter_table(command, waiter)?;
+        if table.customized {
+            return None;
+        }
+        let lifts = table
+            .overrides
+            .iter()
+            .map(|&(option, unless_next)| RequiredOverride {
+                option,
+                unless_next,
+            });
+        Some(Node {
+            name: Cow::Owned(waiter.to_owned()),
+            kind: CommandKind::Operation,
+            arguments: Cow::Owned(table.arguments.iter().map(argparse).collect()),
+            subcommands: None,
+            overrides: Cow::Owned(lifts.collect()),
+        })
+    }
+
+    /// Every pattern that matches the events of `command wait waiter`,
+    /// the CLI's for the waiter command and the client's for its
+    /// operation, with what it names ([`Patterns::matches`]).
+    pub fn waiter_matches(&self, command: &str, waiter: &str) -> Option<Vec<Match>> {
+        let service = self.service(command)?;
+        let operation = self.waiters(command)?.waiter(waiter)?.operation.clone();
+        let cli_operation = self.cli_name(&operation);
+        let table = self.waiter_table(command, waiter)?;
+        let arguments: Vec<&str> = table
+            .arguments
+            .iter()
+            .map(|argument| &*argument.name)
+            .collect();
+        let facts = service.model.facts();
+        let service_id = facts.hyphenized_service_id().unwrap_or_default();
+        let subject = Subject {
+            service: &service.name,
+            endpoint_prefix: facts.endpoint_prefix().unwrap_or_default(),
+            service_id: &service_id,
+            command,
+            operation: &operation,
+            cli_operation: &cli_operation,
+            arguments: &arguments,
+            packed: service.packed,
+        };
+        Some(
+            self.patterns
+                .matches_events(&subject, subject.waiter_events(waiter)),
+        )
     }
 
     /// Every pattern that matches `[command, operation]`'s events, with

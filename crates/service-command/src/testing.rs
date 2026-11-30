@@ -138,8 +138,8 @@ pub fn environment(env: &[(&str, &str)]) -> cli_core::SnapshotEnv {
     ]))
 }
 
-/// The router's verdict for `argv` over the fake models and the client's
-/// real customizations, with `env` (and a region, and a refused loopback
+/// The router's verdict for `argv` over the fake models, their `wait`
+/// commands and the client's real customizations, with `env` (and a region, and a refused loopback
 /// endpoint) and `files`. Nothing is sent.
 pub fn route(
     argv: &[&str],
@@ -148,7 +148,11 @@ pub fn route(
 ) -> Result<cli_router::Verdict> {
     with_models(|models| {
         let service = source(models, &customizations::TABLE);
-        let registry = Registry::new(&[], Some(service.models())).with_binder(&service);
+        let wait = crate::WaitCommands::new(&service);
+        let entries: [&dyn command::Entry; 1] = [&wait];
+        let registry = Registry::new(&[], Some(service.models()))
+            .with_binder(&service)
+            .with_entries(&entries);
         let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
         let mut parsed = awscli_argparse::parse(&argv, &Options::default(), &registry.tables());
         let env = environment(env);

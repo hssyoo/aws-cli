@@ -1,6 +1,6 @@
 //! Resolving a lineage to what binds it, and supplying the parse's
 //! command tables.
-use crate::spec::{Admission, Bound, StreamPolicy};
+use crate::spec::{Admission, Bound, Spec, StreamPolicy};
 use awscli_argparse::tables::{self, CommandKind, Node, RequiredOverride, Roots, Tables};
 use awscli_argparse::{Argument, ParseResult};
 use cli_core::cli_error::PythonReason;
@@ -39,40 +39,67 @@ pub trait Binder: std::fmt::Debug {
     fn precedes_unpack_failure(&self, parsed: &ParseResult<'_>) -> bool;
 }
 
-/// The root table: pinned grammars, then a model source, in that
-/// precedence, so a pinned grammar claims its root before the model does.
+/// A hand-written command, overlaid on the roots as Python's command
+/// table is: keyed by lineage at any depth, it supplies the node of a
+/// child its parent's table holds, adding one a table editor added (a
+/// model root keeps its operations) or replacing one, and binds the
+/// commands it declares. The registry resolves an entry's command as it
+/// resolves a model operation, and the router routes both through the
+/// same stages, reading only the [`Spec`].
+pub trait Entry: std::fmt::Debug {
+    /// The node of the child `name` of the command `lineage` names,
+    /// outermost first, when this entry supplies it.
+    fn subcommand(&self, lineage: &[&str], name: &str) -> Option<Node<'_>>;
+    /// What the command `lineage` names declares, when this entry binds it.
+    fn spec(&self, lineage: &[&str]) -> Option<Spec>;
+    /// Whether a parse failure at `lineage`, below a root, is one this
+    /// entry's tables reproduce byte for byte, so it renders natively.
+    fn reproduces_failures(&self, _lineage: &[&str]) -> bool {
+        false
+    }
+    /// What binds the completed parse of a command [`Entry::spec`]
+    /// declares.
+    fn binder(&self) -> &dyn Binder;
+}
+
+/// The root table: the entries, pinned grammars, then a model source, in
+/// that precedence, so an entry claims its lineage before a pinned grammar
+/// or the model does, and a pinned grammar claims its root before the
+/// model does.
 #[derive(Debug, Clone, Copy)]
 pub struct Registry<'s> {
     pinned: tables::Pinned<'static>,
     source: Option<&'s dyn OperationSource>,
     binder: Option<&'s dyn Binder>,
+    entries: &'s [&'s dyn Entry],
     models_unavailable: bool,
 }
 
 /// What a parsed lineage resolves to.
 #[derive(Debug, Clone, Copy)]
 pub enum Resolution<'r> {
-    /// An operation of a model source.
-    Operation(Operation<'r>),
+    /// A command the registry binds: an operation of a model source, or
+    /// an entry's command.
+    Command(Command<'r>),
     /// Nothing the registry binds: a pinned grammar, which the router's own
-    /// path binds, a source's root alone, or an unknown lineage.
+    /// path binds, a group alone, or an unknown lineage.
     Unknown,
 }
 
-/// One `[root, operation]` of a model source.
+/// A resolved command, whichever provider supplies it.
 #[derive(Debug, Clone, Copy)]
-pub struct Operation<'r> {
-    source: &'r dyn OperationSource,
+pub struct Command<'r> {
+    /// Its names, outermost first.
+    pub lineage: &'r [&'r str],
+    pub spec: Spec,
     binder: Option<&'r dyn Binder>,
-    pub root: &'r str,
-    pub name: &'r str,
 }
-impl Operation<'_> {
-    /// A model operation's response is formatted.
+impl Command<'_> {
+    /// How the command's streams are buffered.
     pub const fn streams(&self) -> StreamPolicy {
-        StreamPolicy::Formatted
+        self.spec.streams
     }
-    /// Bind the completed parse through the registry's binder. A registry
+    /// Bind the completed parse through the provider's binder. A registry
     /// without one (the derivation tool's) parses its source's commands and
     /// binds none.
     pub fn bind(&self, parsed: &ParseResult<'_>) -> Result<Bound, Admission> {
@@ -100,8 +127,13 @@ impl<'s> Registry<'s> {
             pinned: tables::Pinned(pinned),
             source,
             binder: None,
+            entries: &[],
             models_unavailable: false,
         }
+    }
+    /// This registry, overlaid with `entries`.
+    pub const fn with_entries(self, entries: &'s [&'s dyn Entry]) -> Self {
+        Self { entries, ..self }
     }
     /// This registry, recording that its model source could not be built:
     /// a word no pinned grammar claims may then be a model command.
@@ -140,7 +172,18 @@ impl<'s> Registry<'s> {
             || self.source.is_some_and(|source| source.is_root(name))
     }
     /// What `lineage`, outermost first, resolves to.
-    pub fn resolve<'r>(&'r self, lineage: &[&'r str]) -> Resolution<'r> {
+    pub fn resolve<'r>(&'r self, lineage: &'r [&'r str]) -> Resolution<'r> {
+        // The entry that supplies the command's node is the one that says
+        // what it is, a group it declares nothing for included.
+        if let Some(entry) = self.entry(lineage) {
+            return entry.spec(lineage).map_or(Resolution::Unknown, |spec| {
+                Resolution::Command(Command {
+                    lineage,
+                    spec,
+                    binder: Some(entry.binder()),
+                })
+            });
+        }
         let Some((root, rest)) = lineage.split_first() else {
             return Resolution::Unknown;
         };
@@ -149,34 +192,42 @@ impl<'s> Registry<'s> {
         }
         match (self.source, rest) {
             (Some(source), [name]) if source.arguments(root, name).is_some() => {
-                Resolution::Operation(Operation {
-                    source,
+                Resolution::Command(Command {
+                    lineage,
+                    spec: Spec::OPERATION,
                     binder: self.binder,
-                    root,
-                    name,
                 })
             }
             _ => Resolution::Unknown,
         }
     }
+    /// The entry that supplies the command `lineage` names, if any.
+    fn entry(&self, lineage: &[&str]) -> Option<&'s dyn Entry> {
+        let (name, parent) = lineage.split_last()?;
+        let mut entries = self.entries.iter().copied();
+        entries.find(|entry| entry.subcommand(parent, name).is_some())
+    }
     /// Whether a parse failure at `lineage` is one the registry's own
     /// tables reproduce, and so renders natively: at a source's root, whose
-    /// ServiceArgParser takes only the operation, or at one of its
-    /// operations. A pinned grammar's failures are the router's to judge.
+    /// ServiceArgParser takes only the operation, at one of its
+    /// operations, or where an entry says its tables reproduce it. A
+    /// pinned grammar's failures are the router's to judge.
     pub fn reproduces_failures(&self, lineage: &[&str]) -> bool {
-        match self.resolve(lineage) {
-            Resolution::Operation(operation) => operation
-                .source
-                .reproduces_failures(operation.root, Some(operation.name)),
-            Resolution::Unknown => match lineage {
-                [root] => {
-                    self.pinned.find(&[root]).is_none()
-                        && self.source.is_some_and(|source| {
-                            source.is_root(root) && source.reproduces_failures(root, None)
-                        })
-                }
-                _ => false,
-            },
+        if let Some(entry) = self.entry(lineage) {
+            return entry.reproduces_failures(lineage);
+        }
+        match (self.source, lineage) {
+            (Some(source), [root]) => {
+                self.pinned.find(&[root]).is_none()
+                    && source.is_root(root)
+                    && source.reproduces_failures(root, None)
+            }
+            (Some(source), [root, name]) => {
+                self.pinned.find(&[root]).is_none()
+                    && source.arguments(root, name).is_some()
+                    && source.reproduces_failures(root, Some(name))
+            }
+            _ => false,
         }
     }
 }
@@ -197,6 +248,10 @@ impl<'a, 's: 'a> Roots<'a> for Registry<'s> {
     }
     fn subcommand(&self, lineage: &[&str], name: &str) -> Option<Node<'a>> {
         let (root, rest) = lineage.split_first()?;
+        let mut entries = self.entries.iter();
+        if let Some(node) = entries.find_map(|entry| entry.subcommand(lineage, name)) {
+            return Some(node);
+        }
         if let Some(parent) = self.pinned.find(lineage) {
             return parent.subcommand(name).map(Node::pinned);
         }
