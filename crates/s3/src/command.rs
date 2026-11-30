@@ -1,4 +1,5 @@
 //! Shared endpoint and credential inputs for admitted native S3 commands.
+mod cacert;
 
 use crate::client_config::ClientConfig;
 use crate::credentials::Chain;
