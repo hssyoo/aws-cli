@@ -260,3 +260,57 @@ fn headers_and_bytes_read_as_botocore_reads_them() -> Result<(), Box<dyn std::er
     );
     Ok(())
 }
+
+/// `BaseJSONParser._do_error_parse` on any body: one that is not an object
+/// fails at `body.get`; a `null` `__type` leaves the code `''`; a code
+/// that is not a `str` goes through Python's `in` and `split`.
+#[test]
+fn an_error_body_of_any_shape_parses_as_botocore_s() -> Result<(), Box<dyn std::error::Error>> {
+    let model = model().ok_or("model")?;
+    let operation = first(&model).ok_or("operation")?;
+    let parse = |body: &str| {
+        AWS_JSON_1_0.parse_error(
+            operation,
+            &response(400, &[], body),
+            &ParseOptions::BOTOCORE,
+            model.schema().registry(),
+        )
+    };
+    for (body, message) in [
+        ("null", "'NoneType' object has no attribute 'get'"),
+        ("[1]", "'list' object has no attribute 'get'"),
+        ("\"text\"", "'str' object has no attribute 'get'"),
+        ("7", "'int' object has no attribute 'get'"),
+        (
+            r#"{"__type":5}"#,
+            "argument of type 'int' is not a container or iterable",
+        ),
+        (
+            r#"{"__type":true}"#,
+            "argument of type 'bool' is not a container or iterable",
+        ),
+        (
+            r#"{"__type":1.5}"#,
+            "argument of type 'float' is not a container or iterable",
+        ),
+        (
+            r#"{"__type":[":"]}"#,
+            "'list' object has no attribute 'split'",
+        ),
+        (
+            r##"{"__type":{"#":1}}"##,
+            "'dict' object has no attribute 'rsplit'",
+        ),
+    ] {
+        let failure = parse(body).err().ok_or(body)?;
+        assert_eq!(failure.to_string(), message, "{body}");
+    }
+    let null = parse(r#"{"__type":null,"message":"m"}"#)?;
+    assert_eq!((null.code(), null.message()), (Some(""), Some("m")));
+    let list = parse(r#"{"__type":["a"]}"#)?;
+    assert_eq!(
+        list.error.get("Code"),
+        Some(&Value::List(vec![Value::String("a".into())]))
+    );
+    Ok(())
+}

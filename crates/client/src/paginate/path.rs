@@ -49,9 +49,15 @@ impl Assign for Object {
 /// key, and anything else, the object itself, replaces what is there.
 ///
 /// # Errors
-/// The `TypeError` of a dict to merge into something other than a dict.
+/// The `TypeError` of a dict to merge into something other than a dict:
+/// `key in dict1` then `dict1[key]` for a dict value, else
+/// `dict1[key] = value`, as [`NotADict::type_error`] words them.
 pub(super) fn merge_dicts(dict1: &Object, dict2: &Object) -> Result<(), String> {
     for (key, value) in dict2.entries() {
+        if let Some(found) = dict1.not_a_dict() {
+            let more = matches!(value, Object::Dict(_));
+            return Err(found.type_error(key.as_bytes(), more));
+        }
         match (&value, dict1.get_key(&key)) {
             (Object::Dict(_), Some(existing)) => merge_dicts(&existing, &value)?,
             _ => dict1.insert_key(key, value)?,

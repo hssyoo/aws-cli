@@ -68,7 +68,8 @@ pub enum Outcome {
     /// globals only, so the router maps this outcome to a PythonReason and
     /// upstream runs the command, decoding the value with surrogate escapes.
     /// Also a typed argument's value that Python's `int()` or `float()`
-    /// reads through Unicode tables (`convert`), which native does not judge.
+    /// reads through Unicode tables (`convert`), which native does not judge,
+    /// and a timeout outside i64, which Python's `int` holds.
     UnsupportedOsValue,
     Unresolved {
         command: String,
@@ -164,6 +165,12 @@ pub fn parse_os<'a>(
     }
     let args = result.globals.remaining.clone();
     parse_command(&mut result, tables.roots, &args);
+    if result.outcome == Outcome::Parsed
+        && let Some(dest) = timeout_beyond_i64(&result)
+    {
+        result.outcome = Outcome::UnsupportedOsValue;
+        result.stopped_dest = Some(dest.into());
+    }
     result
 }
 /// Construct MainArgParser's conflict-resolving table: every global, the
@@ -437,6 +444,17 @@ fn operation_help(parsed: &mut Level<'_>, args: &[Token]) -> bool {
     }
     false
 }
+/// The timeout globals, which resolve_types converts with `int()`.
+const TIMEOUTS: [&str; 2] = ["read_timeout", "connect_timeout"];
+/// A timeout `int()` gave outside `i64`, which native does not hold:
+/// Python, whose `int` holds it, runs the command once the parse Python
+/// would also finish stands.
+fn timeout_beyond_i64(result: &ParseResult) -> Option<&'static str> {
+    let ns = &result.globals.namespace;
+    TIMEOUTS
+        .into_iter()
+        .find(|dest| ns.integer(dest).is_none() && matches!(ns.value(dest), Some(Value::Number(_))))
+}
 /// globalargs.resolve_types in upstream's order: the endpoint URL, then
 /// verify_ssl, then the timeouts, whose argv bytes render as stderr writes
 /// them when they fail. A global that is still not Unicode after these
@@ -455,25 +473,18 @@ fn resolve_globals(result: &mut ParseResult) -> bool {
             false,
         );
     }
-    for dest in ["read_timeout", "connect_timeout"] {
-        let value = match ns.os_string(dest).map(unpack::parse_int_os) {
+    for dest in TIMEOUTS {
+        let value = match ns.os_string(dest).map(unpack::int_value_os) {
+            Some(Ok(value)) if value.as_i64() == Some(0) => Value::Null,
             Some(Ok(value)) => value,
             Some(Err(failure)) => {
-                result.outcome = Outcome::Failure(failure);
+                result.outcome = failure.map_or(Outcome::UnsupportedOsValue, Outcome::Failure);
                 result.stopped_dest = Some(dest.into());
                 return false;
             }
-            None => 60,
+            None => 60.into(),
         };
-        ns.put(
-            dest,
-            if value == 0 {
-                Value::Null
-            } else {
-                value.into()
-            },
-            false,
-        );
+        ns.put(dest, value, false);
     }
     if ns
         .entries

@@ -46,6 +46,11 @@ pub enum Feature {
 pub struct Subset {
     pub features: &'static [Feature],
     pub functions: &'static [&'static str],
+    /// The function arguments, by function name and position, that may be
+    /// an expression reference whatever `features` says: one the function
+    /// evaluates as its argument, which a consumer can admit where it
+    /// refuses a reference held as a value.
+    pub expref_arguments: &'static [(&'static str, usize)],
 }
 
 /// Smithy's subset for `operationContextParams` paths: identifiers,
@@ -62,6 +67,7 @@ pub const OPERATION_CONTEXT_PARAMS: Subset = Subset {
         Feature::Function,
     ],
     functions: &["keys"],
+    expref_arguments: &[],
 };
 
 /// What a subset refuses in an expression.
@@ -119,7 +125,16 @@ pub(crate) fn check<V>(node: &Node<V>, subset: &Subset) -> Result<(), Outside> {
             {
                 return Err(Outside::Function(name.clone()));
             }
-            (Some(Feature::Function), args.iter().collect())
+            let mut children = Vec::with_capacity(args.len());
+            for (index, arg) in args.iter().enumerate() {
+                match arg {
+                    Node::Expref(child) if subset.expref_arguments.contains(&(&**name, index)) => {
+                        children.push(&**child);
+                    }
+                    arg => children.push(arg),
+                }
+            }
+            (Some(Feature::Function), children)
         }
     };
     if let Some(feature) = feature.filter(|feature| !subset.features.contains(feature)) {

@@ -116,7 +116,7 @@ fn one(dest: &str, value: impl Into<Value>) -> Namespace {
     ns
 }
 #[test]
-fn parse_int_accepts_int_ascii_policy() {
+fn parse_int_reads_as_cpython_s_int() {
     for (text, expected) in [
         ("10", 10),
         (" \t10\n", 10),
@@ -129,12 +129,16 @@ fn parse_int_accepts_int_ascii_policy() {
         ("-0", 0),
         ("9223372036854775807", i64::MAX),
         ("-9223372036854775808", i64::MIN),
+        // CPython maps Unicode digits and spaces to ASCII first.
+        ("１", 1),
+        ("\u{3000}-１_０\u{a0}", -10),
+        ("\u{663}", 3),
     ] {
         assert_eq!(parse_int(text), Ok(expected));
     }
     for text in [
-        "", " ", "+", "-", "_1", "1_", "1__0", "+_1", "abc", "1a", "1 0", "0x10", "1.0", "１",
-        "\u{1c}10", "10\u{1f}",
+        "", " ", "+", "-", "_1", "1_", "1__0", "+_1", "abc", "1a", "1 0", "0x10", "1.0", "１x",
+        "\u{1c}10", "10\u{1f}", "\u{2167}",
     ] {
         assert_eq!(parse_int(text), Err(ParseIntError::InvalidLiteral));
     }
@@ -143,7 +147,8 @@ fn parse_int_accepts_int_ascii_policy() {
         "-9223372036854775809",
         "99999999999999999999",
     ] {
-        assert_eq!(parse_int(text), Err(ParseIntError::OutOfRange));
+        let canonical = text.trim_start_matches('+').to_owned();
+        assert_eq!(parse_int(text), Err(ParseIntError::OutOfRange(canonical)));
     }
     let text = format!("{}7", " ".repeat(PARAMFILE_BYTES_MAX - 1));
     assert_eq!(parse_int(&text), Ok(7));
@@ -157,7 +162,7 @@ fn parse_int_applies_cpythons_digit_limit_after_the_syntax() {
         (format!(" \t-{}5\n", "0_".repeat(limit - 1)), Ok(-5)),
         (
             format!("-{}", "1".repeat(limit)),
-            Err(ParseIntError::OutOfRange),
+            Err(ParseIntError::OutOfRange(format!("-{}", "1".repeat(limit)))),
         ),
         (
             format!("0{at_limit}"),
@@ -439,13 +444,37 @@ fn maps_convert_shorthand_and_json() {
         &environment(&vars, &files),
     )
     .unwrap_err();
-    assert_eq!(error.failure.unwrap().kind, "invalid_json");
+    // `json.loads` reads `NaN`; the scanner does not, so Python decides.
+    assert_eq!((error.dest.as_str(), error.failure), ("metadata", None));
+    for text in [
+        "{bad",
+        r#"{"a": 1 "b": 2}"#,
+        "{\"a\":\"\\ud800\"}",
+        "{\"a\":\n\"b\"",
+        "\u{3000}{}",
+    ] {
+        let error = unpack(TABLE, &one("metadata", text), &environment(&vars, &files)).unwrap_err();
+        assert_eq!(
+            (error.dest.as_str(), error.failure),
+            ("metadata", None),
+            "{text}"
+        );
+    }
 }
 #[test]
-fn integer_tokens_keep_any_length_and_original_spelling() {
+fn integer_tokens_keep_their_spelling_and_past_int_s_limit_go_to_python() {
     let files = FakeFiles::fixtures();
     let vars = variables();
-    let digits = format!("1{}", "0".repeat(4400));
+    // `json.loads` raises `int()`'s digit-limit ValueError on these.
+    let over = format!("1{}", "0".repeat(PYTHON_INT_MAX_STR_DIGITS));
+    for text in [
+        format!("{{\"x\":{over},\"x\":\"ok\"}}"),
+        format!("{{\"x\":[{over}]}}"),
+    ] {
+        let error = unpack(TABLE, &one("metadata", text), &environment(&vars, &files)).unwrap_err();
+        assert_eq!(error.failure, None);
+    }
+    let digits = "1".repeat(PYTHON_INT_MAX_STR_DIGITS);
     let text = format!("{{\"x\":{digits},\"x\":\"ok\"}}");
     let values = unpack(TABLE, &one("metadata", text), &environment(&vars, &files)).unwrap();
     assert_eq!(
@@ -987,6 +1016,10 @@ fn model_integers_keep_any_magnitude_and_fail_as_int_does() {
         ("5", "5"),
         (" -0_7 ", "-7"),
         ("99999999999999999999999", "99999999999999999999999"),
+        (
+            "１２３４５６７８９０１２３４５６７８９０１",
+            "123456789012345678901",
+        ),
         ("file://ten.txt", "10"),
     ] {
         let values = unpack(MODEL_TABLE, &one("count", text), &environment).unwrap();
@@ -1001,6 +1034,27 @@ fn model_integers_keep_any_magnitude_and_fail_as_int_does() {
         error.failure.unwrap().error_text(Color::default()),
         "invalid literal for int() with base 10: 'x'"
     );
+}
+
+/// An s3 integer outside i64 is no failure: Python's `int` holds it, so
+/// the parse stops at its destination and Python runs the command.
+#[test]
+fn an_s3_integer_outside_i64_stops_for_python() {
+    let files = FakeFiles::fixtures();
+    let vars = variables();
+    let environment = environment(&vars, &files);
+    for text in [
+        "99999999999999999999",
+        "-9223372036854775809",
+        "９２２３３７２０３６８５４７７５８０８",
+    ] {
+        let error = unpack(TABLE, &one("page_size", text), &environment).unwrap_err();
+        assert_eq!(
+            (error.dest.as_str(), error.failure),
+            ("page_size", None),
+            "{text}"
+        );
+    }
 }
 
 /// A value only Python unpacks stops at its destination before its

@@ -15,11 +15,11 @@ use ::command::{
 };
 use awscli_argparse::ParseResult;
 use awscli_argparse::tables::{self, Node};
+use cli_core::SnapshotEnv;
 use cli_core::cli_error::{CommandFailure, PythonReason};
 use cli_core::client_config::ClientSettings;
 use cli_core::output::TextStream;
 use cli_core::startup::Descriptor;
-use cli_core::{EnvMap, SnapshotEnv};
 use model::search::{SearchError, SearchSource};
 use std::rc::Rc;
 
@@ -417,7 +417,6 @@ impl Invocation for S3Invocation {
         };
         let logger = crt::debug::Logger::new(cx.globals.debug);
         if cx.globals.debug {
-            log_credential_source(&logger, &context);
             client.log_resolved(cli_core::proxy::Environment::from_map(cx.env), |line| {
                 logger.record_bytes("awscli.native.config", line);
             });
@@ -439,29 +438,6 @@ impl Invocation for S3Invocation {
             Args::Sync(args) => sync::run(&context, args, stdout, stderr),
         }
     }
-}
-
-/// The `--debug` line that names where the client's credentials come
-/// from, or that its requests are unsigned.
-fn log_credential_source(logger: &crt::debug::Logger, context: &CommandContext<'_, impl EnvMap>) {
-    let signing = &context.client.settings.signing;
-    let credentials = if signing.value {
-        let profile = cli_core::aws_profile::select_or_default(
-            context.env,
-            context.globals.profile.as_deref(),
-        );
-        format!(
-            "Credential source: {} (profile: {})",
-            crate::command::credential_source(context),
-            profile.display()
-        )
-    } else {
-        format!(
-            "Credential source: none, requests are unsigned ({})",
-            signing.source
-        )
-    };
-    logger.record("awscli.native.credentials", &credentials);
 }
 
 #[cfg(test)]

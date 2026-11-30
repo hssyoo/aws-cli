@@ -1,7 +1,7 @@
 //! A model client's credentials: botocore's chain for the selected
 //! profile, walked the first time anything asks for credentials: the
-//! client when it signs the first attempt, or the run before it reports a
-//! failure the preflight settled. Every refusal that can hand the
+//! client before it sends a call, signed or not, or the run before it
+//! reports a failure the preflight settled. Every refusal that can hand the
 //! invocation to Python comes before that (`Client::prepare` asks for none),
 //! so a provider with side effects, a `credential_process` above all, runs
 //! once, as on the Python route.
@@ -83,6 +83,9 @@ impl LazyChain {
 impl CredentialSource for LazyChain {
     fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError> {
         self.walked().as_ref().map_err(Clone::clone)?.credentials()
+    }
+    fn load(&self) -> Result<(), CredentialError> {
+        self.walked().as_ref().map(|_| ()).map_err(Clone::clone)
     }
     /// The provider the walk found, once it has run.
     fn method(&self) -> Option<&'static str> {

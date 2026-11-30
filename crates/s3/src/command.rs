@@ -4,7 +4,7 @@ use crate::client_config::ClientConfig;
 use crate::credentials::Chain;
 use awscli_config::ParsedFiles;
 use cli_core::cli_error::{Category, CommandFailure, PythonReason};
-use cli_core::command::{CredentialSource, Globals};
+use cli_core::command::Globals;
 use cli_core::{EnvMap, aws_profile, region};
 use crt::redirect::Resolver;
 use crt::runtime::RuntimeOptions;
@@ -27,12 +27,6 @@ pub struct CommandContext<'a, E: EnvMap> {
     /// What builds the services the command's credential chain walks with,
     /// which the binary injects into both command stacks.
     pub services: ::credentials::Factory<crt::runtime::Trust, E>,
-}
-
-/// Describe selected credential inputs without including their secret values.
-pub fn credential_source<'a, E: EnvMap>(context: &CommandContext<'a, E>) -> &'static str {
-    let profile = aws_profile::chain_profile(context.env, context.globals.profile.as_deref());
-    CredentialSource::select(context.env, context.shared_files, profile).describe()
 }
 
 /// Captures runtime options before starting any CRT worker threads.
@@ -131,7 +125,14 @@ pub fn copy_runtime_options(
 fn signing_credentials(
     context: &CommandContext<'_, impl EnvMap>,
 ) -> Result<Option<Chain>, CommandFailure> {
-    if !context.client.settings.signing.value {
+    let logger = crt::debug::Logger::new(context.globals.debug);
+    let signing = &context.client.settings.signing;
+    if !signing.value {
+        let line = format!(
+            "Credential source: none, requests are unsigned ({})",
+            signing.source
+        );
+        logger.record(CREDENTIALS_LOGGER, &line);
         return Ok(None);
     }
     let selected = context.globals.profile.as_deref();
@@ -146,9 +147,22 @@ fn signing_credentials(
         ::credentials::Profile::Ambient(name)
     };
     let services = (context.services)(command_trust(context), context.env, context.globals.debug);
-    Chain::walk(context.env, context.shared_files, profile, &services)
-        .map(Some)
-        .map_err(|error| failure(error.to_string()))
+    let chain = Chain::walk(context.env, context.shared_files, profile, &services)
+        .map_err(|error| failure(error.to_string()))?;
+    logger.record(CREDENTIALS_LOGGER, &walked_line(chain.method(), name));
+    Ok(Some(chain))
+}
+
+/// The `--debug` logger of the credentials line.
+const CREDENTIALS_LOGGER: &str = "awscli.native.credentials";
+
+/// The `--debug` line naming the provider the walk found, by botocore's
+/// `METHOD`, as botocore logs the provider that answered (`Found
+/// credentials in ...`) rather than one predicted from the inputs. It
+/// names no secret.
+fn walked_line(method: Option<&str>, profile: &str) -> String {
+    let method = method.unwrap_or("none found");
+    format!("Credential source: {method} (profile: {profile})")
 }
 
 /// The trust the command's client has, which the metadata services'
