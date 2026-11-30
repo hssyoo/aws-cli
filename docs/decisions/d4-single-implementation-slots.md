@@ -1,7 +1,7 @@
 # D4. A slot with one implementation is a concrete type
 
-**Context.** The reference architecture puts a trait object in every
-runtime-component slot. Several slots have exactly one implementation here.
+**Context.** smithy-rs puts a trait object in every runtime-component slot
+(`RuntimeComponents`). Several slots have exactly one implementation here.
 
 **Decision.** Use a concrete type where one implementation exists (the
 standard retry strategy, the endpoint resolver, the auth option resolver)
