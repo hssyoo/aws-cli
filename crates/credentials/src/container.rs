@@ -21,6 +21,7 @@
 //!   decode it.
 use crate::imds::{Request, masked, raised};
 use crate::{Credentials, LoadError, Loaded, Provider, Refreshable, expiry};
+use botocore_runtime::exceptions;
 use cli_core::EnvMap;
 use http_wire::{HttpResponse, Location, Transport, TransportError};
 use serde_json::Value;
@@ -290,15 +291,10 @@ fn retried(error: &TransportError, url: &str) -> Option<String> {
     let text = match error {
         // `NoRoute` is no error of botocore's; a container's transport has
         // a route.
-        TransportError::Connect | TransportError::NoRoute => {
-            format!("Could not connect to the endpoint URL: \"{url}\"")
-        }
-        TransportError::ConnectTimeout => format!("Connect timeout on endpoint URL: \"{url}\""),
-        TransportError::ReadTimeout => format!("Read timeout on endpoint URL: \"{url}\""),
-        TransportError::ConnectionClosed => format!(
-            "Connection was closed before we received a valid response from endpoint URL: \
-             \"{url}\"."
-        ),
+        TransportError::Connect | TransportError::NoRoute => exceptions::endpoint_connection(&url),
+        TransportError::ConnectTimeout => exceptions::connect_timeout(&url),
+        TransportError::ReadTimeout => exceptions::read_timeout(&url),
+        TransportError::ConnectionClosed => exceptions::connection_closed(&url),
         _ => return None,
     };
     Some(format!(

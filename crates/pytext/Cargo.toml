@@ -10,5 +10,8 @@ publish.workspace = true
 # The toolchain CPython as an oracle, for the tests of crates built on this.
 testing = []
 
+[dependencies]
+serde_json = { workspace = true, optional = true }
+
 [lints]
 workspace = true

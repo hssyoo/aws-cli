@@ -7,6 +7,7 @@ use crate::error::{ParseError, ServiceError};
 use crate::http::{Headers, HttpResponse};
 use model::schema::{Flag, OperationSchema, Schema, TypeRegistry, traits};
 use model::value::{Map, Value};
+use pytext::http::reason_phrase;
 
 /// Where a protocol instance departs from Smithy's protocol tests as
 /// botocore does, fixed where the instance is built. Each field names the
@@ -186,25 +187,6 @@ fn generic_error(status: u16) -> Map {
     parsed.insert("Error".into(), Value::Map(error));
     parsed.insert("ResponseMetadata".into(), Value::Map(Map::new()));
     parsed
-}
-
-/// `http.client.responses` for the statuses the generic path reads (5xx),
-/// in CPython 3.14.
-fn reason_phrase(status: u16) -> &'static str {
-    match status {
-        500 => "Internal Server Error",
-        501 => "Not Implemented",
-        502 => "Bad Gateway",
-        503 => "Service Unavailable",
-        504 => "Gateway Timeout",
-        505 => "HTTP Version Not Supported",
-        506 => "Variant Also Negotiates",
-        507 => "Insufficient Storage",
-        508 => "Loop Detected",
-        510 => "Not Extended",
-        511 => "Network Authentication Required",
-        _ => "",
-    }
 }
 
 /// `botocore.utils.lowercase_dict` of the response headers: names

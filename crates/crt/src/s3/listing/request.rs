@@ -44,7 +44,7 @@ impl Query<'_> {
             path.extend_from_slice(name);
             path.push(b'=');
             // botocore quotes each query value with no character safe.
-            path.extend_from_slice(sigv4::quote_bytes(value, "").as_bytes());
+            path.extend_from_slice(pytext::urllib::quote_bytes(value, "").as_bytes());
         };
         if self.operation == Operation::ListObjectsV2 {
             param(b"list-type", b"2", true);

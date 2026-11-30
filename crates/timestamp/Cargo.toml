@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 pytext = { path = "../pytext" }
 
+[dev-dependencies]
+pytext = { path = "../pytext", features = ["testing"] }
+
 [features]
 testing = []
 

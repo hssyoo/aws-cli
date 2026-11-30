@@ -16,6 +16,7 @@ use model::pyjson::{Options, dumps};
 use model::pyrepr::py_str;
 use model::schema::{Flag, OperationSchema, Schema, ShapeType};
 use model::value::{Key, Map, Value};
+use pytext::urllib::quote_bytes;
 
 /// `BaseRestSerializer.serialize_to_request` with `RestJSONSerializer`'s
 /// body: `requestUri` with its labels filled in, the query string after
@@ -301,9 +302,9 @@ pub(in crate::protocol) fn render_uri_template(
     {
         rendered.push_str(&rest[..start]);
         let label = &rest[start + 1..start + length];
-        let (name, safe): (&str, &[u8]) = match label.strip_suffix('+') {
-            Some(name) => (name, b"/~"),
-            None => (label, b""),
+        let (name, safe): (&str, &str) = match label.strip_suffix('+') {
+            Some(name) => (name, "/~"),
+            None => (label, ""),
         };
         let value = labels
             .get(name)
@@ -351,14 +352,14 @@ pub(in crate::protocol) fn joined_query(
 fn percent_encode_sequence(query: &Map) -> Result<String, SerializeError> {
     let mut pairs = Vec::new();
     for (name, value) in query.iter() {
-        let name = percent_encode(&name.to_value(), b"")?;
+        let name = percent_encode(&name.to_value(), "")?;
         match value {
             Value::List(items) => {
                 for item in items {
-                    pairs.push(format!("{name}={}", percent_encode(item, b"")?));
+                    pairs.push(format!("{name}={}", percent_encode(item, "")?));
                 }
             }
-            other => pairs.push(format!("{name}={}", percent_encode(other, b"")?)),
+            other => pairs.push(format!("{name}={}", percent_encode(other, "")?)),
         }
     }
     Ok(pairs.join("&"))
@@ -370,31 +371,17 @@ fn percent_encode_sequence(query: &Map) -> Result<String, SerializeError> {
 /// # Errors
 /// `str.encode('utf-8')`'s `UnicodeEncodeError` for text with a lone
 /// surrogate, its position within that text.
-fn percent_encode(value: &Value, safe: &[u8]) -> Result<String, SerializeError> {
+fn percent_encode(value: &Value, safe: &str) -> Result<String, SerializeError> {
     Ok(match value {
-        Value::Blob(bytes) => encode_bytes(bytes, safe),
-        Value::String(text) => encode_bytes(text.as_bytes(), safe),
+        Value::Blob(bytes) => quote_bytes(bytes, safe),
+        Value::String(text) => quote_bytes(text.as_bytes(), safe),
         Value::PyString(text) => {
             let bytes = pytext::codec::encode_utf8(text.as_bytes(), pytext::codec::Errors::Strict)
                 .map_err(|error| SerializeError::new(error.to_string()))?;
-            encode_bytes(&bytes, safe)
+            quote_bytes(&bytes, safe)
         }
-        other => encode_bytes(py_str(other).as_bytes(), safe),
+        other => quote_bytes(py_str(other).as_bytes(), safe),
     })
-}
-
-/// `urllib.parse.quote(bytes, safe)`: every byte but letters, digits,
-/// `_.-~` and those in `safe` as `%XX`.
-fn encode_bytes(bytes: &[u8], safe: &[u8]) -> String {
-    let mut encoded = String::with_capacity(bytes.len());
-    for &byte in bytes {
-        if byte.is_ascii_alphanumeric() || b"_.-~".contains(&byte) || safe.contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
 }
 
 /// The input's `payload` member, if it names one.

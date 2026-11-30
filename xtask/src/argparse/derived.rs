@@ -7,8 +7,12 @@ use super::*;
 /// sample covering the query, json, rest-json, rest-xml and ec2 protocols, a
 /// renamed root, paginators on each implemented protocol (lambda's and
 /// zrestjson's on rest-json) and the table editors' removals and `wizard`
-/// (lambda's table).
-pub const DEFAULT_COMMANDS: &[&str] = &[
+/// (lambda's table); then every root a command adder edits
+/// ([`ADDERS`]); then every other root whose `wait` native derives
+/// ([`WAITERS`]).
+pub const DEFAULT_COMMANDS: &[&[&str]] = &[SAMPLE, ADDERS, WAITERS];
+
+const SAMPLE: &[&str] = &[
     "zquery",
     "zjson",
     "zrestjson",
@@ -20,12 +24,110 @@ pub const DEFAULT_COMMANDS: &[&str] = &[
     "ec2",
 ];
 
+/// The roots whose tables the awscli command adders edit
+/// (`tests/diff/gen_corpus.py` `ADDERS`): their replaced and added
+/// commands are routed to Python, the rest derived.
+const ADDERS: &[&str] = &[
+    "cloudformation",
+    "cloudfront",
+    "cloudtrail",
+    "codeartifact",
+    "codecommit",
+    "configservice",
+    "datapipeline",
+    "deploy",
+    "dlm",
+    "dsql",
+    "ec2-instance-connect",
+    "ecr",
+    "ecr-public",
+    "ecs",
+    "eks",
+    "emr",
+    "emr-containers",
+    "gamelift",
+    "lambda-web",
+    "lightsail",
+    "logs",
+    "rds",
+    "servicecatalog",
+    "ssm",
+];
+
+/// The other roots with waiters, so each `wait` table and waiter table is
+/// compared. cloudwatch is left out: its payload model's operations are
+/// not the in-tree CLI's (the otel-enrichment commands).
+const WAITERS: &[&str] = &[
+    "account-access",
+    "acm",
+    "acm-pca",
+    "agent-registry-control",
+    "amp",
+    "appconfig",
+    "appstream",
+    "arc-region-switch",
+    "b2bi",
+    "bedrock-agentcore-control",
+    "cloudcontrol",
+    "codeguru-reviewer",
+    "continuum",
+    "deadline",
+    "dms",
+    "docdb",
+    "ds",
+    "elasticache",
+    "elasticbeanstalk",
+    "elb",
+    "elbv2",
+    "elementalinference",
+    "endusermessaging",
+    "eventsv2",
+    "gameliftstreams",
+    "glacier",
+    "groundstation",
+    "healthlake",
+    "iam",
+    "inspector2",
+    "interconnect",
+    "iotsitewise",
+    "kinesis",
+    "lexv2-models",
+    "location",
+    "machinelearning",
+    "macie2",
+    "mediaconnect",
+    "medialive",
+    "mediapackagev2",
+    "neptune",
+    "neptune-graph",
+    "network-firewall",
+    "omics",
+    "proton",
+    "redshift",
+    "rekognition",
+    "repostspace",
+    "resiliencehubv2",
+    "route53",
+    "route53-recovery-control-config",
+    "rtbfabric",
+    "sagemaker",
+    "schemas",
+    "ses",
+    "signer",
+    "simpledbv2",
+    "ssm-incidents",
+    "transcribe",
+    "transfer",
+    "zpages",
+];
+
 /// Derive the tables of `commands` (the default set when empty) and diff
 /// them with Python's.
 pub fn check(root: &Path, commands: &[String]) -> Result<(), TaskError> {
     let commands: Vec<String> = if commands.is_empty() {
         DEFAULT_COMMANDS
             .iter()
+            .flat_map(|names| names.iter())
             .map(|&name| name.to_owned())
             .collect()
     } else {

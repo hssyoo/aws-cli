@@ -440,3 +440,46 @@ fn an_instant_in_a_fixed_zone_prints_its_wall_time() -> TestResult {
     assert_eq!(Timestamp::MAX.zoned(3_600), None);
     Ok(())
 }
+
+/// Every day of a 400-year era survives the trip to a civil date and back,
+/// and only dates that exist have days: around each kind of leap year, as
+/// `datetime.date` counts them in the toolchain CPython.
+#[test]
+fn civil_days_are_python_s_ordinals() -> TestResult {
+    let first = days_from_civil(2000, 1, 1);
+    assert_eq!(first, 10_957);
+    for days in first..first + 146_097 {
+        let (year, month, day) = civil_from_days(days);
+        assert_eq!(
+            checked_days_from_civil(year, month, day),
+            Some(days),
+            "{days}"
+        );
+    }
+    let script = r"
+import datetime
+for y in (1, 1000, 1600, 1700, 1900, 1969, 2000, 2023, 2024, 2100, 9999):
+    for m in range(0, 14):
+        for d in range(0, 33):
+            try:
+                print(datetime.date(y, m, d).toordinal() - 719163)
+            except ValueError:
+                print('-')
+";
+    let expected = pytext::testing::python(script, b"")?;
+    let mut got = String::new();
+    for year in [
+        1, 1000, 1600, 1700, 1900, 1969, 2000, 2023, 2024, 2100, 9999,
+    ] {
+        for month in 0..14 {
+            for day in 0..33 {
+                let line = checked_days_from_civil(year, month, day)
+                    .map_or_else(|| "-".to_owned(), |days| days.to_string());
+                got.push_str(&line);
+                got.push('\n');
+            }
+        }
+    }
+    assert_eq!(String::from_utf8_lossy(&expected), got);
+    Ok(())
+}
