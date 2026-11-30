@@ -537,6 +537,22 @@ pub static CLI: &[Row] = &[
         "awscli.customizations.sessionmanager.register_ssm_session",
         "ssm's start-session in place of the operation",
     ),
+    // The renamers: each reads its own table, which then holds only its
+    // model's operations, and gives some of them new names (the pack
+    // records each as the operation it runs).
+    sets_commands(
+        "awscli.customizations.agenttoolkit.register_agent_toolkit_commands",
+        "agent-toolkit's three kept operations, two renamed, and its six hand-written commands",
+    ),
+    sets_commands(
+        "awscli.customizations.cloudwatch.register_rename_otel_commands",
+        "cloudwatch's otel names for the o-tel operations, which stay as hidden aliases",
+    ),
+    sets_commands(
+        "awscli.customizations.signin.register_rename_signin_commands",
+        "signin's oauth2 names for the o-auth2 operations; create-o-auth2-token stays as a \
+         hidden alias",
+    ),
 ];
 
 /// The initializers whose table edits the derived tables reproduce, which

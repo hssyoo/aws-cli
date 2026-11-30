@@ -560,3 +560,117 @@ fn a_replaced_operation_keeps_its_place_and_is_no_operation() -> Result<()> {
         );
     })
 }
+
+/// A name set to a model operation runs that operation under the new name,
+/// in the new name's place: cloudwatch's otel names after its operations,
+/// the o-tel ones kept; signin's oauth2 names, the renamed o-auth2 ones
+/// gone; agent-toolkit's three kept operations, two renamed, then its
+/// hand-written commands, which are no operation.
+#[test]
+fn a_renamed_operation_runs_under_its_new_name() -> Result<()> {
+    with_source(None, |source| {
+        let service = |command| {
+            source
+                .service(command)
+                .unwrap_or_else(|| panic!("{command}"))
+        };
+        let model_name = |command, operation| {
+            let found = service(command).operation(operation);
+            found.map(|found| found.name().to_owned())
+        };
+        let cloudwatch = service("cloudwatch");
+        let tail = &cloudwatch.choices[cloudwatch.choices.len() - 4..];
+        assert_eq!(
+            tail,
+            [
+                "get-otel-enrichment",
+                "start-otel-enrichment",
+                "stop-otel-enrichment",
+                "wait"
+            ]
+        );
+        for name in ["get-otel-enrichment", "get-o-tel-enrichment"] {
+            let found = model_name("cloudwatch", name);
+            assert_eq!(found.as_deref(), Some("GetOTelEnrichment"), "{name}");
+            assert!(source.table("cloudwatch", name).is_some(), "{name}");
+        }
+        let found = model_name("cloudwatch", "update-otel-enrichment");
+        assert_eq!(found.as_deref(), Some("UpdateOTelEnrichment"));
+        assert_eq!(
+            model_name("signin", "create-oauth2-token-with-iam").as_deref(),
+            Some("CreateOAuth2TokenWithIAM")
+        );
+        assert_eq!(
+            model_name("signin", "create-o-auth2-token").as_deref(),
+            Some("CreateOAuth2Token")
+        );
+        let signin = service("signin");
+        assert!(
+            !signin
+                .choices
+                .contains(&"create-o-auth2-token-with-iam".to_owned())
+        );
+        assert!(
+            source
+                .table("signin", "create-o-auth2-token-with-iam")
+                .is_none()
+        );
+        let toolkit = service("agent-toolkit");
+        assert_eq!(
+            toolkit.choices,
+            [
+                "search-skills",
+                "get-skill-metadata",
+                "list-available-skills",
+                "get-skill-file",
+                "add-skill",
+                "list-installed-skills",
+                "remove-skill",
+                "update-skill",
+                "check-skill-updates"
+            ]
+        );
+        assert_eq!(
+            toolkit.operations,
+            [
+                "search-skills",
+                "get-skill-metadata",
+                "list-available-skills"
+            ]
+        );
+        assert_eq!(
+            model_name("agent-toolkit", "list-available-skills").as_deref(),
+            Some("ListSkills")
+        );
+        assert!(source.table("agent-toolkit", "get-skill-file").is_none());
+    })
+}
+
+/// An edit is a dict assignment: a name set again keeps its place, to an
+/// operation or to a hand-written command. One naming an operation the
+/// model lacks was recorded over another model, so it fails and edits
+/// nothing.
+#[test]
+fn an_operation_edit_names_an_operation_of_this_model() {
+    let modeled = ["a".to_owned(), "b".to_owned()];
+    let mut table = vec![("a".to_owned(), Some(0)), ("b".to_owned(), Some(1))];
+    let operation = |name: &str, operation: &str| TableEdit::Operation {
+        name: name.into(),
+        operation: operation.into(),
+    };
+    assert!(edit_table(&mut table, &modeled, &operation("c", "a")));
+    assert!(edit_table(&mut table, &modeled, &operation("a", "b")));
+    assert!(edit_table(
+        &mut table,
+        &modeled,
+        &TableEdit::Set("b".into())
+    ));
+    let expected = [("a", Some(1)), ("b", None), ("c", Some(0))];
+    let held: Vec<(&str, Option<usize>)> = table
+        .iter()
+        .map(|(name, index)| (name.as_str(), *index))
+        .collect();
+    assert_eq!(held, expected);
+    assert!(!edit_table(&mut table, &modeled, &operation("d", "gone")));
+    assert_eq!(table.len(), 3);
+}
