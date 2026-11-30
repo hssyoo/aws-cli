@@ -1,7 +1,9 @@
 # D1. The per-call state bag stays small
 
-**Context.** The Smithy reference architecture keeps client and operation
-configuration in a layered, type-keyed bag that every interceptor can read.
+**Context.** smithy-rs keeps client and operation configuration in a
+layered, type-keyed bag (`ConfigBag`) that every interceptor can read. The
+Smithy client guidance (smithy.io) asks less: typed client configuration and
+a typed-key context per call, which is close to what follows.
 The port needed somewhere for a call's hooks to keep state between hook
 points (checksums, feature ids), and for customizations to supply setting
 defaults. No caller yet reads layered configuration at call time.
