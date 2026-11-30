@@ -25,7 +25,10 @@ from localstub import AsyncHTTPTestServer
 from credhelpers import credential_runtime, run_command
 from harness_plugin import BUILD
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.native_only]
+pytestmark = [
+    pytest.mark.asyncio,
+    pytest.mark.native_only(route="the built executable's layout and interpreter"),
+]
 
 STATIC_BUILD: Final = BUILD.link_mode == "static"
 # The checkout the binary was built in, which no search path may name.

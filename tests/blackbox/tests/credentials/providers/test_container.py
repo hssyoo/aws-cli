@@ -798,7 +798,7 @@ async def test_container_credentials_sign_a_model_operation(
     )
 
 
-@pytest.mark.native_only
+@pytest.mark.native_only(route="the credentials leave a model operation native")
 async def test_container_credentials_leave_a_model_operation_native(
     scenario: Scenario,
 ) -> None:

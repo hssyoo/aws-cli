@@ -5,8 +5,9 @@ Upstream's blackbox tests run unmodified, with the environment upstream's
 every command the OS plumbing a Windows child needs, the variables run.py's
 `--env` sets, and the default signal state a POSIX child expects, folds
 Windows line endings back to the LF the tests assert on, skips the tests
-upstream skips on Windows and the `native_only` tests when the binary is
-another AWS CLI or `--env` forces the Python route, marks the entries of the
+upstream skips on Windows, and the `native_only` route checks and the
+known-gap ledger's native divergences when the binary is another AWS CLI or
+`--env` forces the Python route, marks the entries of the
 ledgers the runner applies as strict expected failures on the route they
 fail on, and ends the run with their summary, which warns when another
 process held the CRT process lock as it started. It also gives the tests
@@ -34,9 +35,11 @@ import tests.blackbox.utils
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from expectations import (
+    NATIVE_ONLY_CATEGORIES,
     ExpectationKind,
     ExpectedResult,
     counted_tests,
+    native_only_marker_valid,
     python_router_forced,
     read_combined_expectations,
 )
@@ -53,6 +56,9 @@ _NATIVE_ONLY_SKIP_REASON: Final = (
 _PYTHON_ROUTE_SKIP_REASON: Final = (
     "native_only: asserts the native route, and --env forces the Python one"
 )
+# The ledger whose native divergences every run reads, whatever ledgers
+# the runner applies, so `--run-all` and another AWS CLI skip them too.
+_NATIVE_DIVERGENCES: Final = Path(__file__).resolve().parent / "failures.txt"
 # The variable that selects the built binary's route.
 _ROUTER_ENV_VAR: Final = "AWS_CLI_NATIVE_ROUTER"
 _SELECTED_EXPECTATIONS_KEY: Final = pytest.StashKey[
@@ -303,6 +309,27 @@ def _reset_inherited_signal_state() -> None:
 _reset_inherited_signal_state()
 
 
+def _native_only_valid(item: pytest.Item) -> bool:
+    """Whether every `native_only` marker on `item` names one category."""
+    return all(
+        native_only_marker_valid(marker.args, marker.kwargs)
+        for marker in item.iter_markers("native_only")
+    )
+
+
+def _native_divergences() -> dict[str, ExpectedResult]:
+    """The known-gap ledger's native divergences that hold here."""
+    try:
+        parsed = read_combined_expectations([_NATIVE_DIVERGENCES])
+    except SystemExit as error:
+        raise pytest.UsageError(str(error)) from error
+    return {
+        entry.node_id: entry
+        for entry in parsed
+        if entry.skips_off_native(sys.platform)
+    }
+
+
 def _select_expectations(
     node_ids: Iterable[str],
 ) -> dict[str, ExpectedResult] | None:
@@ -349,10 +376,9 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "slow: marks tests as slow")
     config.addinivalue_line(
         "markers",
-        "native_only(condition): asserts behavior only the built binary "
-        "has, such as an error for an invalid native setting, everywhere "
-        "or where the optional condition holds; a run against another AWS "
-        "CLI skips it there",
+        "native_only(route=what): checks which route ran, which only the "
+        "built binary has; a run against another AWS CLI, or on the Python "
+        "route, skips it",
     )
     config.stash[_SELECTED_EXPECTATIONS_KEY] = {}
     # A pytest-xdist worker starts while its siblings run commands that hold
@@ -371,15 +397,29 @@ def pytest_collection_modifyitems(
         for item in items:
             if item.nodeid in _WINDOWS_SKIPS:
                 item.add_marker(pytest.mark.skip(reason=_WINDOWS_SKIP_REASON))
+    uncategorized = [item.nodeid for item in items if not _native_only_valid(item)]
+    if uncategorized:
+        raise pytest.UsageError(
+            "a native_only marker names one category, "
+            f"{' or '.join(f'{c}=...' for c in sorted(NATIVE_ONLY_CATEGORIES))}"
+            ", with no condition: " + ", ".join(uncategorized)
+        )
     native_only_skip = None
     if os.environ.get(_BINARY_KIND_ENV_VAR) == "external":
         native_only_skip = _NATIVE_ONLY_SKIP_REASON
     elif PYTHON_ROUTE:
         native_only_skip = _PYTHON_ROUTE_SKIP_REASON
     if native_only_skip is not None:
+        divergences = _native_divergences()
         for item in items:
-            marker = item.get_closest_marker("native_only")
-            if marker is not None and all(marker.args):
+            divergence = divergences.get(item.nodeid)
+            if divergence is not None:
+                item.add_marker(
+                    pytest.mark.skip(
+                        reason=f"native-divergence: {divergence.reason}"
+                    )
+                )
+            elif item.get_closest_marker("native_only") is not None:
                 item.add_marker(pytest.mark.skip(reason=native_only_skip))
     selected = _select_expectations(item.nodeid for item in items)
     if selected is None:

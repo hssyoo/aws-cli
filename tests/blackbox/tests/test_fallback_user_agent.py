@@ -22,7 +22,10 @@ import pytest
 from credhelpers import run_command
 from s3store import InMemoryS3, pattern_bytes, s3_runtime
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.native_only]
+pytestmark = [
+    pytest.mark.asyncio,
+    pytest.mark.native_only(route="the fallback names its reason in the User-Agent"),
+]
 
 ROUTER: Final = "AWS_CLI_NATIVE_ROUTER"
 FALLBACK: Final = "md/fallback#"
