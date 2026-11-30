@@ -201,7 +201,9 @@ pub fn generated(listing: &str, directory: &Path) -> Result<Vec<(String, PathBuf
         corpora.push((name.to_owned(), path));
     }
     if corpora.is_empty() {
-        return Err(deps::error(format!("diff: {GENERATOR} --list names no corpus")));
+        return Err(deps::error(format!(
+            "diff: {GENERATOR} --list names no corpus"
+        )));
     }
     Ok(corpora)
 }

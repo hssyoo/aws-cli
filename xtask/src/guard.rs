@@ -40,7 +40,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::TaskError;
+use crate::{TaskError, process};
 
 mod attrs;
 mod diff;
@@ -157,7 +157,7 @@ impl Git<'_> {
     }
 
     fn read(&self, args: &[&str]) -> Result<String, TaskError> {
-        let output = self.command().args(args).output()?;
+        let output = process::output_unchecked(self.command().args(args))?;
         if output.status.success() {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }

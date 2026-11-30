@@ -207,7 +207,7 @@ fn prefix(root: &Path, options: &Options, inputs: &Inputs) -> Result<PathBuf, Ta
     // The bundled awscrt objects are compiled with `CC`, so its identity, not
     // only its name, keys them.
     if options.awscrt_source.is_some() {
-        digest.update(Command::new(&inputs.cc).arg("--version").output()?.stdout);
+        digest.update(process::output_unchecked(Command::new(&inputs.cc).arg("--version"))?.stdout);
     }
     digest.update(fs::read(
         Path::new(fact(&inputs.facts, "libdir")?).join(fact(&inputs.facts, "ldlibrary")?),
