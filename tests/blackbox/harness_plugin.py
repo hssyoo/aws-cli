@@ -75,8 +75,16 @@ _SUMMARY_LINES: Final = (
         "Upstream issues: {} failed (the public AWS CLI fails them too)",
     ),
     (
-        ExpectationKind.PARITY_GAP,
-        "Known native gaps: {} failed (the public AWS CLI passes them)",
+        ExpectationKind.UNPORTED,
+        "Unported native gaps: {} failed (the public AWS CLI passes them)",
+    ),
+    (
+        ExpectationKind.DEFECT,
+        "Native defects: {} failed (the public AWS CLI passes them)",
+    ),
+    (
+        ExpectationKind.ACCEPTED_DIVERGENCE,
+        "Accepted divergences: {} failed (the public AWS CLI passes them)",
     ),
     (
         ExpectationKind.LAUNCHER_DIFFERENCE,

@@ -37,23 +37,12 @@ pub const FLAG_NAMES: [&str; 17] = [
     "deprecated",
 ];
 
-/// The slot flags by their C2J key.
-const SLOT_FLAGS: [(&str, Flag); 14] = [
-    ("flattened", Flag::XmlFlattened),
-    ("streaming", Flag::Streaming),
-    ("xmlAttribute", Flag::XmlAttribute),
-    ("eventstream", Flag::EventStream),
-    ("eventheader", Flag::EventHeader),
-    ("eventpayload", Flag::EventPayload),
-    ("jsonvalue", Flag::JsonValue),
-    ("hostLabel", Flag::HostLabel),
-    ("sensitive", Flag::Sensitive),
-    ("idempotencyToken", Flag::IdempotencyToken),
-    ("exception", Flag::Error),
-    ("endpointdiscoveryid", Flag::EndpointDiscoveryId),
-    ("requiresLength", Flag::RequiresLength),
-    ("deprecated", Flag::Deprecated),
-];
+/// The slot flags by their C2J key, from their [`super::KNOWN`] rows.
+fn slot_flags() -> impl Iterator<Item = (&'static str, Flag)> {
+    super::KNOWN
+        .iter()
+        .filter_map(|known| Some((*known.c2j.first()?, known.flag?)))
+}
 
 /// What botocore reads of `metadata` beside the schema: the overlay's.
 #[derive(Clone, Copy, Debug, Default)]
@@ -127,8 +116,6 @@ pub struct TraitsView<'a> {
     pub flags: Vec<&'static str>,
     pub location: Option<&'a str>,
     pub location_name: Option<&'a str>,
-    pub json_name: Option<&'a str>,
-    pub xml_name: Option<&'a str>,
     pub ec2_query_name: Option<&'a str>,
     pub payload: Option<&'a str>,
     pub timestamp_format: Option<&'a str>,
@@ -274,8 +261,11 @@ impl TraitsView<'_> {
         let single = [
             ("location", self.location),
             ("locationName", self.location_name),
-            ("jsonName", self.json_name),
-            ("xmlName", self.xml_name),
+            // The IR holds one body name, botocore's; the frozen digests
+            // were taken when it was also kept as `jsonName` and `xmlName`,
+            // so the line repeats it under both (a re-bless drops them).
+            ("jsonName", self.location_name),
+            ("xmlName", self.location_name),
             ("queryName", self.ec2_query_name),
             ("payload", self.payload),
             ("timestampFormat", self.timestamp_format),
@@ -451,8 +441,7 @@ const COLD_FLAGS: [(&str, TraitId); 3] = [
 ];
 
 fn traits_view(schema: Schema<'_>) -> TraitsView<'_> {
-    let mut flags: Vec<&'static str> = SLOT_FLAGS
-        .into_iter()
+    let mut flags: Vec<&'static str> = slot_flags()
         .filter(|(_, flag)| schema.flag(*flag))
         .map(|(name, _)| name)
         .collect();
@@ -481,8 +470,6 @@ fn traits_view(schema: Schema<'_>) -> TraitsView<'_> {
         flags,
         location: schema.location(),
         location_name: schema.location_name(),
-        json_name: schema.json_name(),
-        xml_name: schema.xml_name(),
         ec2_query_name: schema.ec2_query_name(),
         payload: schema.payload(),
         timestamp_format: schema.timestamp_format_text(),

@@ -8,7 +8,13 @@ from typing import Any
 
 
 class ExpectationKind(Enum):
-    PARITY_GAP = "parity-gap"
+    # The native gaps: the built binary fails the test on its native route
+    # and passes it on the Python one. The native route lacks the behavior,
+    UNPORTED = "unported"
+    # has it and gets it wrong,
+    DEFECT = "defect"
+    # or differs on purpose, with the reason it is accepted recorded.
+    ACCEPTED_DIVERGENCE = "accepted-divergence"
     SHARED_HARNESS_FAILURE = "shared-harness-failure"
     PYTHON_ONLY_HARNESS_FAILURE = "python-only-harness-failure"
     HARNESS_INCONCLUSIVE = "harness-inconclusive"
@@ -18,6 +24,18 @@ class ExpectationKind(Enum):
     LAUNCHER_DIFFERENCE = "launcher-difference"
 
 
+NATIVE_GAPS = frozenset(
+    {
+        ExpectationKind.UNPORTED,
+        ExpectationKind.DEFECT,
+        ExpectationKind.ACCEPTED_DIVERGENCE,
+    }
+)
+
+# What an accepted divergence's reason holds after its difference.
+ACCEPTED_MARKER = "; accepted: "
+
+
 @dataclass(frozen=True)
 class ExpectedResult:
     node_id: str
@@ -25,7 +43,7 @@ class ExpectedResult:
     reason: str
 
     def expects_failure(self, *, python_router: bool) -> bool:
-        if self.kind is ExpectationKind.PARITY_GAP:
+        if self.kind in NATIVE_GAPS:
             return not python_router
         if self.kind is ExpectationKind.PYTHON_ONLY_HARNESS_FAILURE:
             return python_router
@@ -65,6 +83,13 @@ def read_expectations(manifest: Path) -> list[ExpectedResult]:
                 f"{manifest}:{line_number}: unknown category: "
                 f"{category.strip()}"
             ) from error
+        if kind is ExpectationKind.ACCEPTED_DIVERGENCE:
+            _, marker, why = reason.partition(ACCEPTED_MARKER)
+            if not marker or not why.strip():
+                raise SystemExit(
+                    f"{manifest}:{line_number}: an accepted divergence "
+                    f"records why after '{ACCEPTED_MARKER.strip()}'"
+                )
         if node_id in seen:
             raise SystemExit(
                 f"{manifest}:{line_number}: duplicate node id: {node_id}"
@@ -110,7 +135,11 @@ def parity_summary_lines(
     stats: Mapping[str, Sequence[Any]],
 ) -> list[str]:
     """Render the classified parity summary from pytest's report stats."""
-    parity = _expectations_of_kind(selected, ExpectationKind.PARITY_GAP)
+    parity = {
+        node_id
+        for node_id, expectation in selected.items()
+        if expectation.kind in NATIVE_GAPS
+    }
     shared = _expectations_of_kind(
         selected,
         ExpectationKind.SHARED_HARNESS_FAILURE,

@@ -220,3 +220,80 @@ fn old_list_cases_take_bare_values() {
     assert_eq!(old_list_case("elb", "remove-tags", "tags"), Some("Key"));
     assert_eq!(old_list_case("elb", "remove-tags", "keys"), None);
 }
+
+/// The leaves of the Python dict literal `name` assigns in `source`, in
+/// order: each value's keys joined by `.`, with the value. Only nested
+/// dicts of quoted keys and quoted values are read; anything else fails.
+fn dict_leaves(source: &str, name: &str) -> Result<Vec<(String, String)>, String> {
+    let start = source
+        .find(&format!("{name} = {{"))
+        .ok_or(format!("no {name}"))?;
+    let text = &source[start + name.len() + 3..];
+    let (mut keys, mut leaves, mut pending) = (Vec::<String>::new(), Vec::new(), None);
+    let mut chars = text.char_indices();
+    while let Some((at, character)) = chars.next() {
+        match character {
+            '{' => keys.extend(pending.take()),
+            '}' if keys.is_empty() => return Ok(leaves),
+            '}' => drop(keys.pop()),
+            '\'' => {
+                let end = text[at + 1..].find('\'').ok_or("an open quote")?;
+                let quoted = text[at + 1..at + 1 + end].to_owned();
+                chars.nth(end);
+                let rest = text[at + end + 2..].trim_start();
+                if rest.starts_with(':') {
+                    pending = Some(quoted);
+                } else {
+                    let key = pending
+                        .take()
+                        .ok_or(format!("a value with no key: {quoted}"))?;
+                    let path = keys.iter().chain([&key]).cloned().collect::<Vec<_>>();
+                    leaves.push((path.join("."), quoted));
+                }
+            }
+            ':' | ',' => {}
+            other if other.is_whitespace() => {}
+            other => return Err(format!("unread {other:?} in {name}")),
+        }
+    }
+    Err(format!("{name} never closes"))
+}
+
+/// `OLD_LIST_CASES` is botocore's `_OLD_LIST_CASES`, entry for entry and
+/// in order: an upstream change fails here instead of silently leaving the
+/// native unpacker on the old table.
+#[test]
+fn the_old_list_cases_are_argprocess_s() -> Result<(), Box<dyn std::error::Error>> {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../aws-cli/awscli/argprocess.py");
+    let upstream = dict_leaves(&std::fs::read_to_string(path)?, "_OLD_LIST_CASES")?;
+    let ours: Vec<(String, String)> = (OLD_LIST_CASES.iter())
+        .map(|(key, member)| ((*key).to_owned(), (*member).to_owned()))
+        .collect();
+    assert_eq!(ours, upstream);
+    Ok(())
+}
+
+/// The drift check's reader fails closed: a changed member, an added
+/// entry, a value it cannot read and an unclosed dict all show.
+#[test]
+fn the_dict_reader_reads_only_what_it_understands() {
+    let source = "X = {\n  'a': {'b': {'c': 'D'}},\n  'e': {'f': {'g': 'H'}},\n}\n";
+    let leaves = dict_leaves(source, "X");
+    let expected =
+        [("a.b.c", "D"), ("e.f.g", "H")].map(|(key, value)| (key.to_owned(), value.to_owned()));
+    assert_eq!(leaves, Ok(expected.to_vec()));
+    assert_ne!(
+        dict_leaves(&source.replace("'H'", "'I'"), "X"),
+        Ok(expected.to_vec())
+    );
+    for broken in [
+        "X = {'a': {'b': 1}}",
+        "X = {'a': {'b': \"c\"}}",
+        "X = {'a': {'b': 'c'}",
+        "Y = {}",
+        "X = {'a': 'b' 'c'}",
+    ] {
+        assert!(dict_leaves(broken, "X").is_err(), "{broken}");
+    }
+}

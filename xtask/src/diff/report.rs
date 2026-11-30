@@ -40,6 +40,13 @@ pub struct Known {
     pub cases: Cases,
     pub mode: String,
     pub reason: String,
+    /// Who removes a `temporary` entry, which needs one.
+    #[serde(default)]
+    pub owner: Option<String>,
+    /// The day, `YYYY-MM-DD`, after which a `temporary` entry, which needs
+    /// one, fails the run until it is removed or renewed.
+    #[serde(default)]
+    pub expires: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -99,6 +106,7 @@ pub fn known(text: &str) -> Result<Vec<Known>, TaskError> {
             entry.fingerprint
         )));
     }
+    temporary_entries(&known, today())?;
     let modes = ["oracle", "baseline", "determinism"];
     if let Some(entry) = known
         .iter()
@@ -128,6 +136,84 @@ pub fn known(text: &str) -> Result<Vec<Known>, TaskError> {
         )));
     }
     Ok(known)
+}
+
+/// A `temporary` entry names its owner and an expiry not yet past; any
+/// entry's expiry is a real date. `today` is days since 1970-01-01.
+fn temporary_entries(known: &[Known], today: i64) -> Result<(), TaskError> {
+    for entry in known {
+        let fingerprint = &entry.fingerprint;
+        let owner = entry
+            .owner
+            .as_deref()
+            .is_some_and(|owner| !owner.trim().is_empty());
+        if entry.reason.trim_start().starts_with("temporary") && !(owner && entry.expires.is_some())
+        {
+            return Err(deps::error(format!(
+                "the temporary known difference {fingerprint} needs an owner and an expiry"
+            )));
+        }
+        let Some(expires) = &entry.expires else {
+            continue;
+        };
+        let day = epoch_day(expires).ok_or_else(|| {
+            deps::error(format!(
+                "the known difference {fingerprint} expires on {expires:?}, not a YYYY-MM-DD date"
+            ))
+        })?;
+        if day < today {
+            return Err(deps::error(format!(
+                "the known difference {fingerprint} expired on {expires}: remove it, or renew it \
+                 with its owner's sign-off"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Days since 1970-01-01 of a `YYYY-MM-DD` date (Howard Hinnant's
+/// `days_from_civil`).
+fn epoch_day(text: &str) -> Option<i64> {
+    let mut parts = text.splitn(3, '-');
+    let mut next = |len: usize| {
+        let part = parts
+            .next()
+            .filter(|part| part.len() == len && part.bytes().all(|b| b.is_ascii_digit()))?;
+        part.parse::<i64>().ok()
+    };
+    let (year, month, day) = (next(4)?, next(2)?, next(2)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let month_days = *days_in.get(usize::try_from(month).ok()?.checked_sub(1)?)?;
+    if !(1..=month_days).contains(&day) {
+        return None;
+    }
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    Some(era * 146_097 + of_cycle - 719_468)
+}
+
+fn today() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |since| {
+        i64::try_from(since.as_secs() / 86_400).unwrap_or(i64::MAX)
+    })
 }
 
 #[derive(Debug, Serialize)]

@@ -17,7 +17,7 @@ type Object = Map<String, Json>;
 /// [`C2jTraits`] keeps their values for the cold map and the type. A
 /// `match`, which compiles to a switch on the length, where a table is a
 /// search.
-const fn flag(key: &str) -> Option<Flag> {
+pub(super) const fn flag(key: &str) -> Option<Flag> {
     Some(match key.as_bytes() {
         b"flattened" => Flag::XmlFlattened,
         b"streaming" => Flag::Streaming,
@@ -39,7 +39,7 @@ const fn flag(key: &str) -> Option<Flag> {
 
 /// The C2J trait keys of a shape or reference, as `match` runs them for
 /// every key of every reference at no measurable cost (the tests keep it
-/// and [`C2jTraits::apply`]'s keys in step).
+/// and the C2J keys of [`crate::schema::KNOWN`] in step).
 pub(super) fn is_trait_key(key: &str) -> bool {
     matches!(
         key,
@@ -142,8 +142,7 @@ impl<'a> C2jTraits<'a> {
             "document" => self.document = Some(value),
             "union" => self.union = Some(value),
             "locationName" => {
-                let name = text("locationName")?;
-                (known.location_name, known.json_name, known.xml_name) = (name, name, name);
+                known.location_name = text("locationName")?;
             }
             "queryName" => known.ec2_query_name = text("queryName")?,
             "location" => known.location = text("location")?,
@@ -320,40 +319,3 @@ fn retryable(object: &Object) -> Retryable {
         throttling: object.get("throttling").is_some_and(truthy),
     }
 }
-
-/// Every key [`C2jTraits::apply`] reads.
-#[cfg(test)]
-pub(super) const TRAIT_KEYS: [&str; 32] = [
-    "flattened",
-    "streaming",
-    "xmlAttribute",
-    "eventstream",
-    "event",
-    "eventheader",
-    "eventpayload",
-    "jsonvalue",
-    "hostLabel",
-    "sensitive",
-    "idempotencyToken",
-    "exception",
-    "endpointdiscoveryid",
-    "document",
-    "union",
-    "requiresLength",
-    "deprecated",
-    "locationName",
-    "queryName",
-    "location",
-    "payload",
-    "timestampFormat",
-    "resultWrapper",
-    "pattern",
-    "required",
-    "enum",
-    "min",
-    "max",
-    "xmlNamespace",
-    "error",
-    "retryable",
-    "contextParam",
-];

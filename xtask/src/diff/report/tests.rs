@@ -215,6 +215,50 @@ fn the_known_differences_need_cases_a_mode_and_a_reason() {
     }
 }
 
+/// A temporary entry needs an owner and an expiry, and fails once that day
+/// is past; the evasions (no owner, a blank one, no expiry, a malformed or
+/// impossible date, a past one) all fail.
+#[test]
+fn temporary_known_differences_name_an_owner_and_expire() -> Result<(), TaskError> {
+    let entry = |reason: &str, owner: Option<&str>, expires: Option<&str>| {
+        let mut value =
+            json!({"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": reason});
+        if let Some(owner) = owner {
+            value["owner"] = json!(owner);
+        }
+        if let Some(expires) = expires {
+            value["expires"] = json!(expires);
+        }
+        let known: Vec<Known> = serde_json::from_value(json!([value]))
+            .map_err(|error| deps::error(error.to_string()))?;
+        Ok::<_, TaskError>(known)
+    };
+    let today = epoch_day("2026-11-29").ok_or_else(|| deps::error("date"))?;
+    assert_eq!(epoch_day("1970-01-01"), Some(0));
+    assert_eq!(epoch_day("2000-03-01"), Some(11_017));
+    let passes = [
+        entry("temporary: x", Some("me"), Some("2026-11-29"))?,
+        entry("temporary: x", Some("me"), Some("2027-02-28"))?,
+        entry("lasting", None, None)?,
+    ];
+    for known in passes {
+        assert!(temporary_entries(&known, today).is_ok(), "{known:?}");
+    }
+    let fails = [
+        entry("temporary: x", None, Some("2027-01-01"))?,
+        entry("temporary: x", Some(" "), Some("2027-01-01"))?,
+        entry(" temporary: x", Some("me"), None)?,
+        entry("temporary: x", Some("me"), Some("2027-1-01"))?,
+        entry("temporary: x", Some("me"), Some("2027-02-29"))?,
+        entry("temporary: x", Some("me"), Some("2026-11-28"))?,
+        entry("lasting", Some("me"), Some("2026-13-01"))?,
+    ];
+    for known in fails {
+        assert!(temporary_entries(&known, today).is_err(), "{known:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn the_report_is_json() -> Result<(), TaskError> {
     let value: Value = serde_json::from_str(&report(Route::Native)?.json()?)
@@ -830,5 +874,14 @@ fn a_run_that_compares_no_row_says_so() -> Result<(), TaskError> {
     assert!(none.summary().contains("warning: no row was compared"));
     let compared = report(Route::Native)?;
     assert!(!compared.summary().contains("warning"));
+    Ok(())
+}
+
+#[test]
+fn the_committed_known_differences_read() -> Result<(), TaskError> {
+    let known = known(include_str!(
+        "../../../../tests/diff/known-differences.json"
+    ))?;
+    assert!(!known.is_empty());
     Ok(())
 }
