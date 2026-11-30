@@ -64,7 +64,7 @@ async def assert_refused(
 
 
 # The command line's own verdicts, before any configuration is read.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="a refusal forced native prints")
 @pytest.mark.parametrize(
     "arguments,reason",
     [
@@ -130,7 +130,7 @@ async def test_forced_native_refuses_a_python_command_line(
 # The environment, shared files, and globals the router hands to Python
 # once it reads the configuration. A None variable is unset: botocore reads
 # REQUESTS_CA_BUNDLE only without AWS_CA_BUNDLE.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="a refusal forced native prints")
 @pytest.mark.parametrize(
     "variables,config,arguments,reason",
     [
@@ -256,7 +256,7 @@ async def test_forced_native_refuses_a_python_setting(
 
 # An alias file that names a root replaces or extends its grammar before
 # Python parses argv, so the root's commands are Python's.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="a refusal forced native prints")
 @pytest.mark.parametrize(
     "alias",
     ["[toplevel]\ns3 = !echo replaced\n", "[command s3]\nlisting = ls\n"],
@@ -277,7 +277,7 @@ async def test_forced_native_refuses_an_alias_of_a_native_root(
 
 # Python honors a mixed-case spelling in `os.environ` order, which the
 # native reader does not model. Windows names have no case.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="a refusal forced native prints")
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Windows environment names ignore case"
 )
@@ -295,7 +295,7 @@ async def test_forced_native_refuses_a_mixed_case_proxy_variable(
 
 # botocore expands a variable reference in either shared file's path
 # (configloader.py:142-143); the native reader of the same files does not.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="a refusal forced native prints")
 @pytest.mark.parametrize(
     "key", ["AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"]
 )
@@ -316,7 +316,7 @@ async def test_forced_native_refuses_a_variable_in_a_shared_file_path(
 # native chain's, which asks it before the config file's keys as botocore
 # does (credentials.py:135-149): a helper that cannot be started fails the
 # command before any request.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="a refusal forced native prints")
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -353,7 +353,7 @@ async def test_forced_native_runs_a_credential_process_before_config_keys(
 # While another AWS CLI holds the CRT process lock, upstream resolves
 # `auto` to its classic client (customizations/s3/factory.py:198-211,
 # 328-335), which only the Python route has.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="a refusal forced native prints")
 async def test_forced_native_refuses_while_another_crt_client_runs(
     aws_cli: str,
     routing_runtime: tuple[AsyncHTTPTestServer, dict[str, str]],

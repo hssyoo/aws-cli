@@ -33,6 +33,11 @@
 //!   statement at head, unless a commit touching the file has a `Retires:`
 //!   or `Asserts-changed:` trailer for it.
 //!
+//! - `marker`: a skip, skipif, xfail, importorskip or `native_only`
+//!   marker new in a `tests/**/*.py` file, unless a commit touching the
+//!   file has an `Asserts-changed:` trailer for it, and a `native_only`
+//!   marker with no category whatever the trailers say ([`markers`]).
+//!
 //! Trailer values are exact paths, separated by commas or spaces, read from
 //! the trailer block of a commit that changes the path. The guard counts
 //! and compares text: a test emptied of its checks, or one whose checks
@@ -52,6 +57,7 @@ mod diff;
 mod evasions;
 mod gates;
 mod lex;
+pub(crate) mod markers;
 mod rules;
 
 use diff::{Change, Commit, FileLines};

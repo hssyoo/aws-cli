@@ -121,9 +121,10 @@ pub enum PythonReason {
     /// A standard S3 transfer setting the native transfer path does not read
     /// is configured, the `s3` block selects the classic transfer client,
     /// upstream's transfer configuration rejects a value the native path
-    /// reads, or botocore's client rejects a checksum setting (a value other
+    /// reads, botocore's client rejects a checksum setting (a value other
     /// than `when_supported` or `when_required` in any case, or a nested
-    /// block).
+    /// block), or a key only native reads, such as `max_in_flight`, holds a
+    /// value native refuses, which upstream ignores with the key.
     TransferSetting,
     /// `s3 cp` would run the CRT client under `auto`, but another AWS CLI
     /// process holds the CRT process lock, so upstream resolves `auto` to its

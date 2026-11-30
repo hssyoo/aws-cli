@@ -14,8 +14,9 @@ from s3store import (
 )
 
 # ZS3_TRANSFER_STATS is native's own diagnostic: when a command ends, it
-# adds one line of `key=value` fields to stderr describing the run.
-pytestmark = [pytest.mark.asyncio, pytest.mark.native_only]
+# adds one line of `key=value` fields to stderr describing the run. Each
+# test is a native divergence in failures.txt.
+pytestmark = [pytest.mark.asyncio]
 
 BUCKET: Final = "bucket"
 UPLOAD_FILE: Final = pattern_bytes("upload", 14)

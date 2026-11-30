@@ -40,13 +40,15 @@ pub struct Known {
     pub cases: Cases,
     pub mode: String,
     pub reason: String,
-    /// Who removes a `temporary` entry, which needs one.
-    #[serde(default)]
-    pub owner: Option<String>,
-    /// The day, `YYYY-MM-DD`, after which a `temporary` entry, which needs
-    /// one, fails the run until it is removed or renewed.
-    #[serde(default)]
-    pub expires: Option<String>,
+    /// The area that answers for the entry: it removes a temporary one and
+    /// renews or removes a permanent one when it expires.
+    pub owner: String,
+    /// Whether the entry is a gap to close, not a difference kept on
+    /// purpose.
+    pub temporary: bool,
+    /// The day, `YYYY-MM-DD`, after which the entry fails the run until it
+    /// is removed or renewed with its owner's sign-off.
+    pub expires: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -106,7 +108,7 @@ pub fn known(text: &str) -> Result<Vec<Known>, TaskError> {
             entry.fingerprint
         )));
     }
-    temporary_entries(&known, today())?;
+    dated_entries(&known, today())?;
     let modes = ["oracle", "baseline", "determinism"];
     if let Some(entry) = known
         .iter()
@@ -138,24 +140,17 @@ pub fn known(text: &str) -> Result<Vec<Known>, TaskError> {
     Ok(known)
 }
 
-/// A `temporary` entry names its owner and an expiry not yet past; any
-/// entry's expiry is a real date. `today` is days since 1970-01-01.
-fn temporary_entries(known: &[Known], today: i64) -> Result<(), TaskError> {
+/// Every entry names its owner and an expiry, a real date not yet past.
+/// `today` is days since 1970-01-01.
+fn dated_entries(known: &[Known], today: i64) -> Result<(), TaskError> {
     for entry in known {
         let fingerprint = &entry.fingerprint;
-        let owner = entry
-            .owner
-            .as_deref()
-            .is_some_and(|owner| !owner.trim().is_empty());
-        if entry.reason.trim_start().starts_with("temporary") && !(owner && entry.expires.is_some())
-        {
+        if entry.owner.trim().is_empty() {
             return Err(deps::error(format!(
-                "the temporary known difference {fingerprint} needs an owner and an expiry"
+                "the known difference {fingerprint} needs an owner"
             )));
         }
-        let Some(expires) = &entry.expires else {
-            continue;
-        };
+        let expires = &entry.expires;
         let day = epoch_day(expires).ok_or_else(|| {
             deps::error(format!(
                 "the known difference {fingerprint} expires on {expires:?}, not a YYYY-MM-DD date"
@@ -234,6 +229,9 @@ pub struct Report {
     pub groups: Vec<Group>,
     proposed: Vec<Proposal>,
     unused_known: Vec<String>,
+    /// The entries of the run's mode that covered no row.
+    #[serde(skip)]
+    unused_here: Vec<String>,
 }
 
 /// A side's request signatures by verdict.
@@ -357,6 +355,7 @@ pub fn build(run: &Run, rows: &[Row], pairs: &[(Capture, Capture)], known: &[Kno
         groups: Vec::new(),
         proposed: Vec::new(),
         unused_known: Vec::new(),
+        unused_here: Vec::new(),
     };
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
     let mut used = BTreeSet::new();
@@ -398,11 +397,18 @@ pub fn build(run: &Run, rows: &[Row], pairs: &[(Capture, Capture)], known: &[Kno
     }
     report.groups = ordered(groups);
     report.proposed = proposals(&report.groups, mode);
-    report.unused_known = (0..known.len())
-        .filter(|index| !used.contains(index))
-        .map(|index| known[index].fingerprint.clone())
-        .collect();
+    report.unused_known = unused(known, &used, None);
+    report.unused_here = unused(known, &used, Some(mode));
     report
+}
+
+/// The fingerprints of the entries no row used, of `mode` alone if given.
+fn unused(known: &[Known], used: &BTreeSet<usize>, mode: Option<&str>) -> Vec<String> {
+    (0..known.len())
+        .filter(|index| !used.contains(index))
+        .filter(|index| mode.is_none_or(|mode| known[*index].mode == mode))
+        .map(|index| known[index].fingerprint.clone())
+        .collect()
 }
 
 /// A run that ends having sent no request, its row not declaring
@@ -595,6 +601,18 @@ impl Report {
             );
         }
         text
+    }
+
+    /// Over the whole corpus, an entry of the run's mode that covered no
+    /// row fails the run, as a closed gap must leave its list.
+    pub fn unused_verdict(&self) -> Result<(), TaskError> {
+        if self.unused_here.is_empty() {
+            return Ok(());
+        }
+        Err(deps::error(format!(
+            "known differences no row of the whole corpus shows: {}; remove them",
+            self.unused_here.join(", ")
+        )))
     }
 
     pub fn verdict(&self) -> Result<(), TaskError> {

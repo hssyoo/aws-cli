@@ -302,7 +302,7 @@ fn normalize_local_operand(cwd: &Path, plan: &CopyPlan<'_>) -> OsString {
         absolute.into_os_string()
     }
 }
-fn config_operation(operation: Operation<'_>) -> config::Operation {
+pub(crate) fn config_operation(operation: Operation<'_>) -> config::Operation {
     match operation {
         Operation::SingleDownload(_) => config::Operation::SingleDownload,
         Operation::SingleUpload(_) => config::Operation::SingleUpload,

@@ -7,8 +7,9 @@ tuning, `max_in_flight`, `io_workers`, and `download_numa_pool`, which picks
 the CRT client's buffer pool. Upstream ignores them all
 (transferconfig.py:107-118 reads only the keys it knows), so whatever a
 valid value selects, a download must leave the same bytes and print the same
-lines. An invalid value is native's own error, so those tests are
-`native_only`. `target_bandwidth` is a key both read.
+lines. A value native refuses leaves the command to Python, which ignores
+it, so the download is the same again. `target_bandwidth` is a key both
+read.
 
 Each object of the ranged downloads is above the 8 MiB multipart threshold,
 and one recursive object crosses the 64 MiB size below which native hands
@@ -247,27 +248,21 @@ async def test_cp_small_download_is_exact_under_each_valid_setting(
     assert run.store.operations() == ["HeadObject", "GetObject"]
 
 
-# Native refuses an invalid value of its own settings before any request,
-# naming the setting, the profile, and the values it accepts.
-@pytest.mark.native_only
+# Upstream ignores every key only native reads, so a value native refuses,
+# alone or beside another key, leaves the command to Python, which ignores
+# it: the download runs as under no setting.
 @pytest.mark.parametrize(
-    "key,value,expected",
+    "settings",
     [
-        ("max_in_flight", "0", "a positive integer"),
-        ("io_workers", "0", "a positive integer"),
-        ("download_writer", "other", "'pwrite', 'mmap', 'direct', or 'crt'"),
-        ("download_writer_copy", "other", "'memcpy', 'nt', or 'rep'"),
-        ("download_writer_prefault", "yes", "'enabled' or 'disabled'"),
-        (
-            "download_writer_numa",
-            "other",
-            "'disabled', 'same-node', or 'all-nodes'",
-        ),
-        (
-            "download_writer_node",
-            "bad",
-            "'auto' or a node list like '0', '0,2', or '0-3'",
-        ),
+        ["max_in_flight = 0"],
+        ["io_workers = 0"],
+        ["download_writer = other"],
+        ["download_writer_copy = other"],
+        ["download_writer_prefault = yes"],
+        ["download_writer_numa = other"],
+        ["download_writer_node = bad"],
+        ["download_numa_pool = other"],
+        ["download_writer = crt", "io_workers = 2"],
     ],
     ids=[
         "max_in_flight",
@@ -277,19 +272,19 @@ async def test_cp_small_download_is_exact_under_each_valid_setting(
         "download_writer_prefault",
         "download_writer_numa",
         "download_writer_node",
+        "download_numa_pool",
+        "io_workers-with-crt-writer",
     ],
 )
-async def test_cp_download_refuses_invalid_native_setting(
-    aws_cli: str, tmp_path: Path, key: str, value: str, expected: str
+async def test_cp_download_ignores_invalid_native_setting(
+    aws_cli: str, tmp_path: Path, settings: list[str]
 ) -> None:
-    run = await download_small_object(aws_cli, tmp_path, [f"{key} = {value}"])
-    assert (run.returncode, run.stdout) == (1, b""), run.stderr
-    assert run.stderr.decode() == (
-        f'error: invalid s3.{key} in AWS config profile "default": '
-        f"expected {expected}\n"
-    )
-    assert run.local_files == {}
-    assert run.store.received == []
+    run = await download_small_object(aws_cli, tmp_path, settings)
+    assert (run.returncode, run.stderr) == (0, b""), run.stderr
+    assert run.stdout.decode() == SMALL_DOWNLOAD
+    assert run.local_files == {"output": SMALL_OBJECT}
+    assert run.store.failures == []
+    assert run.store.operations() == ["HeadObject", "GetObject"]
 
 
 # The transfer client parses target_bandwidth as it is built, before any

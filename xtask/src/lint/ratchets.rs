@@ -6,8 +6,11 @@
 //! primitive copies, the carve-outs (a comment or reason that says a
 //! structure "stays only while", "stays until", "stay empty until", "until
 //! s3 joins", is "transitional", or is so "for now"), and the global
-//! options only the Python route runs, and the forbidden crate edges still
-//! reached through other crates (`layers::REACHED`). A phrase is matched across a
+//! options only the Python route runs, the forbidden crate edges still
+//! reached through other crates (`layers::REACHED`), and the blackbox route
+//! checks (`native_only(route=...)` markers in the repo's blackbox tests),
+//! beside which a `native_only` marker that names no category fails
+//! outright (`guard::markers`). A phrase is matched across a
 //! comment's line breaks, and overlapping phrases count once.
 //!
 //! Bare "until", "temporary" and "temporarily" are not phrases: nearly
@@ -15,6 +18,7 @@
 //! temporary file or `EAGAIN`'s text.
 use super::services::is_product_source;
 use super::{Diagnostic, Report, Rule, TaskError, read_source};
+use crate::guard::markers;
 use std::path::{Path, PathBuf};
 
 const RECORD: &str = "xtask/lint/ratchets.txt";
@@ -34,6 +38,8 @@ const CARVE_OUTS: [&str; 8] = [
 
 /// The table of global options and what marks one the Python route alone runs.
 const GLOBALS: &str = "crates/cli-router/src/globals.rs";
+/// The repo's blackbox tests, whose `native_only` markers are counted.
+const BLACKBOX_TESTS: &str = "tests/blackbox/tests";
 const PYTHON_ONLY: &str = "GlobalSupport::PythonOnly)";
 
 /// Each ratchet's name and its count in the tree under `root`.
@@ -59,13 +65,62 @@ fn counts(root: &Path, sources: &[PathBuf]) -> Result<Vec<(&'static str, usize)>
         }
     }
     let globals = read_source(&root.join(GLOBALS))?;
+    let mut routes = 0;
+    for path in python_files(&root.join(BLACKBOX_TESTS))? {
+        routes += markers::route_markers(&read_source(&path)?);
+    }
     Ok(vec![
         ("service-name-exemptions", rows(super::services::EXEMPTIONS)),
         ("primitive-copies", rows(super::concepts::COPIES)),
         ("carve-outs", carve_outs),
         ("python-only-globals", globals.matches(PYTHON_ONLY).count()),
         ("never-reached", super::layers::REACHED.len()),
+        ("native-only-routes", routes),
     ])
+}
+
+/// The `.py` files under `directory`, sorted; none when it is absent.
+fn python_files(directory: &Path) -> Result<Vec<PathBuf>, TaskError> {
+    let mut found = Vec::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = match std::fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "py") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// A `native_only` marker in the blackbox tests that names no category.
+fn uncategorized(root: &Path) -> Result<Vec<Diagnostic>, TaskError> {
+    let mut report = Report::default();
+    for path in python_files(&root.join(BLACKBOX_TESTS))? {
+        for marker in markers::markers(&read_source(&path)?) {
+            if marker.uncategorized {
+                report.add(
+                    &path,
+                    marker.line,
+                    Rule::Ratchet,
+                    "a native_only marker names its category, `native_only(route=\"...\")`; \
+                     a native difference users see is a failures.txt native-divergence"
+                        .into(),
+                )?;
+            }
+        }
+    }
+    Ok(report.diagnostics)
 }
 
 /// The carve-out phrases in a table's rows.
@@ -162,11 +217,13 @@ fn compare(
 
 /// The ratchet diagnostics of the tree under `root`.
 pub(super) fn check(root: &Path, sources: &[PathBuf]) -> Result<Vec<Diagnostic>, TaskError> {
-    compare(
+    let mut diagnostics = compare(
         &counts(root, sources)?,
         &recorded(RECORDED)?,
         &root.join(RECORD),
-    )
+    )?;
+    diagnostics.extend(uncategorized(root)?);
+    Ok(diagnostics)
 }
 
 #[cfg(test)]

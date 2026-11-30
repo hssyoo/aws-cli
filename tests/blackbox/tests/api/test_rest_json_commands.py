@@ -525,7 +525,7 @@ ROUTES: Final = {
 }
 
 
-@pytest.mark.native_only
+@pytest.mark.native_only(route="which route each command runs")
 @pytest.mark.parametrize("case", ROUTES)
 async def test_each_command_s_route(restjson: ApiSession, case: str) -> None:
     command, fallback = ROUTES[case]
