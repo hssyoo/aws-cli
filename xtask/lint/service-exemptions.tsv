@@ -32,6 +32,7 @@ crates/awscli-argparse/src/tables.rs	s3	S3	the pinned s3 command table's name; s
 crates/awscli-argparse/src/tool.rs	s3	dump_tables	the pinned s3 command table's key in the table dump
 crates/command/src/models/argedits.rs	*	ARGUMENT_RENAMES	argrename.py's ARGUMENT_RENAMES, copied and held to the source by a test
 crates/command/src/models/argedits.rs	*	HIDDEN_ALIASES	argrename.py's HIDDEN_ALIASES, copied and held to the source by a test
+crates/command/src/models/unpack.rs	*	OLD_LIST_CASES	argprocess.py's _OLD_LIST_CASES, copied and held to the source by a test
 crates/command/src/models/argedits.rs	building-argument-table.ec2.*	TOPLEVELBOOL_EVENT	the event toplevelbool.py registers on
 crates/service-command/src/coverage.rs	*	CLI	the coverage ledger names each Python initializer by its module path
 crates/s3/src/endpoint.rs	s3	resolve	the s3 commands' own rule set, which the S3 client loads
