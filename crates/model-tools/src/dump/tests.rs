@@ -2,9 +2,10 @@ use super::*;
 
 type Result<T> = std::result::Result<T, crate::Error>;
 
+/// A home directory that does not exist, so no `~/.aws/models` joins the
+/// shipped ones. It is never created, so nothing outlives the test.
 fn empty_home() -> Result<std::ffi::OsString> {
     let home = std::env::temp_dir().join(format!("model-tools-dump-{}", std::process::id()));
-    std::fs::create_dir_all(&home)?;
     Ok(home.into_os_string())
 }
 
