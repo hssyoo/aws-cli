@@ -157,8 +157,10 @@ fn the_default_derived_set_names_each_root_once_and_every_command_adder() {
     assert_eq!(names.len(), count);
     // The corpus generator's list of the command adders' roots.
     let generator = include_str!("../../../tests/diff/gen_corpus.py");
-    let start = generator.find("ADDERS: Final = [").expect("ADDERS") + "ADDERS: Final = [".len();
-    let listed = &generator[start..start + generator[start..].find(']').expect("end")];
+    let listed = generator
+        .split_once("ADDERS: Final = [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map_or("", |(listed, _)| listed);
     let adders: Vec<&str> = listed
         .split(',')
         .map(|name| name.trim().trim_matches('"'))
