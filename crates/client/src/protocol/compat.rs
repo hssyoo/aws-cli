@@ -122,8 +122,13 @@ pub fn parse_error<P: ClientProtocol + ?Sized>(
     registry: TypeRegistry<'_>,
 ) -> Result<ServiceError, ParseError> {
     let output = operation.output();
+    // `parsed_response.update(...)` in `Endpoint._do_get_response` runs on
+    // every response before the status is read: a parse to `None` (a
+    // `null` body below 301 takes the success path) raises there.
     let Value::Map(mut parsed) = parse(protocol, operation, output, response, options)? else {
-        return Err(ParseError::new("'NoneType' object has no attribute 'get'"));
+        return Err(ParseError::new(
+            "'NoneType' object has no attribute 'update'",
+        ));
     };
     let code = match parsed.get("Error") {
         Some(Value::Map(error)) => error.get("Code").and_then(Value::as_str).map(str::to_owned),
@@ -171,7 +176,7 @@ fn is_generic_error(response: &HttpResponse) -> bool {
     if response.status < 500 {
         return false;
     }
-    let body = response.body.trim_ascii();
+    let body = pytext::text::strip_bytes(&response.body);
     body.is_empty() || body.starts_with(b"<html>")
 }
 

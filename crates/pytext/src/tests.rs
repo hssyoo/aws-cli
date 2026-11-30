@@ -25,6 +25,9 @@ fn ints_read_as_int_reads_them() {
     assert_eq!(number::digit_count("-00_12"), 4);
     assert_eq!(" \t1\r".trim_matches(C_SPACE), "1");
     assert_eq!("\u{1c}1".trim_matches(C_SPACE), "\u{1c}1");
+    assert_eq!(crate::text::strip_bytes(b"\x0b\x0c 1\t\r\n"), b"1");
+    assert_eq!(crate::text::strip_bytes(b"\x1c1\x1f"), b"\x1c1\x1f");
+    assert_eq!(crate::text::strip_bytes(b" \x0b "), b"");
 }
 
 #[test]

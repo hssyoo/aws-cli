@@ -17,9 +17,13 @@ use model::pyrepr::{py_repr, py_short_type_name, py_str};
 use model::value::{Key, Map, Value};
 
 /// The deepest nesting of arrays, maps and tags read, counting the
-/// outermost. Python's own recursion limit stops botocore's reader a
-/// little deeper (about 330 maps or 490 arrays from a bare interpreter,
-/// fewer under the CLI), so every body read here botocore reads too.
+/// outermost. Python's recursion limit stops botocore's reader deeper: on
+/// the pinned CPython 3.14.8 with no frames above it, at 332 maps or 498
+/// arrays (three and two frames a level of the limit's 1000), fewer under
+/// the CLI by the frames above the parser, which native cannot count. So
+/// every body read here botocore reads too, and a body nested past this
+/// and within Python's limit is a known difference: native fails, naming
+/// its limit, where Python prints the output.
 pub const MAX_DEPTH: usize = 200;
 
 /// A decoded data item, as `parse_data_item` returns it.

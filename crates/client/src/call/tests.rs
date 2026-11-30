@@ -1209,6 +1209,78 @@ fn the_answering_provider_s_features_join_the_user_agent() -> TestResult {
     Ok(())
 }
 
+/// A chain walked by `load`, as the CLI's is: `fails` makes the walk
+/// raise; once walked, it names `custom-process`.
+#[derive(Debug, Default)]
+struct Walked {
+    fails: bool,
+    loads: std::sync::atomic::AtomicUsize,
+    walked: std::sync::atomic::AtomicBool,
+}
+
+impl CredentialSource for Walked {
+    fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError> {
+        self.load()?;
+        FromProcess.credentials()
+    }
+    fn load(&self) -> Result<(), CredentialError> {
+        self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.fails {
+            return Err(CredentialError("Error when retrieving credentials".into()));
+        }
+        self.walked.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn method(&self) -> Option<&'static str> {
+        (self.walked.load(std::sync::atomic::Ordering::SeqCst)).then_some("custom-process")
+    }
+}
+
+/// botocore's `create_client` walks the chain before an unsigned
+/// operation too: a failing chain ends the `smithy.api#noAuth` call with
+/// its error and sends nothing, and a working one's feature ids join the
+/// unsigned request's `User-Agent`. `--no-sign-request` walks nothing.
+#[test]
+fn an_unsigned_operation_walks_the_chain_first() -> TestResult {
+    let failing = Arc::new(Walked {
+        fails: true,
+        ..Walked::default()
+    });
+    let f = fixture(settings(), failing.clone(), &[])?;
+    let prepared = f.client.prepare("Open", Value::Map(Map::new()))?;
+    assert_eq!(failing.loads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    f.transport.respond(ok("{}"));
+    let error = f.client.send(prepared).err().ok_or("no error")?;
+    assert!(
+        matches!(&error, CallError::Credentials(text) if text.starts_with("Error when")),
+        "{error:?}"
+    );
+    assert!(f.transport.sent().is_empty());
+
+    let working = Arc::new(Walked::default());
+    let f = fixture(settings(), working.clone(), &[])?;
+    f.transport.respond(ok("{}"));
+    f.client.call("Open", Value::Map(Map::new()))?;
+    let sent = f.transport.sent();
+    assert!(!sent[0].0.headers.contains("Authorization"));
+    let agent = sent[0].0.headers.get("User-Agent").unwrap_or_default();
+    let codes: Vec<_> = agent
+        .split(' ')
+        .find_map(|part| part.strip_prefix("m/"))
+        .unwrap_or("")
+        .split(',')
+        .collect();
+    assert!(codes.contains(&"v") && codes.contains(&"w"), "{agent}");
+
+    let mut unsigned = settings();
+    unsigned.signing = false;
+    let f = fixture(unsigned, failing.clone(), &[])?;
+    f.transport.respond(ok("{}"));
+    f.client.call("Open", Value::Map(Map::new()))?;
+    assert_eq!(failing.loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    Ok(())
+}
+
 /// Credentials from the provider whose `METHOD` is the field.
 #[derive(Debug)]
 struct FromProvider(&'static str);

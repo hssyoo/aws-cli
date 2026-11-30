@@ -45,19 +45,6 @@
     "expires": "2027-02-28"
   },
   {
-    "fingerprint": "request[*].header:user-agent:m",
-    "cases": [
-      "fakes-zjson2-ping",
-      "fakes-zjson2-pong",
-      "fakes-zquery2-idle"
-    ],
-    "mode": "oracle",
-    "reason": "for unsigned operations botocore records the environment-credentials feature id g, which native omits; user-agent work is deferred",
-    "owner": "user-agent features (client)",
-    "temporary": true,
-    "expires": "2027-02-28"
-  },
-  {
     "fingerprint": "metadata[*].header:user-agent:extra",
     "cases": [
       "metadata-container-sts-get-caller-identity",
