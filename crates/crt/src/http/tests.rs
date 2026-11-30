@@ -396,12 +396,20 @@ fn a_chunked_body_is_read_whole() -> TestResult {
     Ok(())
 }
 
-/// Nothing listens on the port once the listener is gone. Windows refuses
-/// a loopback connect only after it has sent the SYN again, about two
-/// seconds on, so the connect timeout is the long one.
+/// Nothing listens on the port. Windows refuses a loopback connect only
+/// after it has sent the SYN again, about two seconds on, so the connect
+/// timeout is the long one.
+///
+/// The port is the local end of a connection this test holds open, not
+/// one a listener let go: a freed port can be taken by another test's
+/// listener before the request reaches it, which then accepts the request
+/// and leaves it unanswered. A connection's own port takes no connections,
+/// and while the connection lives no listener can be bound to it.
 #[test]
 fn a_refused_connection_is_a_connect_error() -> TestResult {
-    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let held = TcpStream::connect(listener.local_addr()?)?;
+    let port = held.local_addr()?.port();
     let runtime = runtime(true)?;
     let refused = runtime.http_client().send(&Request {
         connect_timeout: PATIENCE,
@@ -411,6 +419,7 @@ fn a_refused_connection_is_a_connect_error() -> TestResult {
         refused,
         Err(Error::Connect(crt_sys::AWS_IO_SOCKET_CONNECTION_REFUSED))
     );
+    drop((held, listener));
     Ok(())
 }
 
