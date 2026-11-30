@@ -343,7 +343,7 @@ fn module_removals(inputs: &Inputs) -> Vec<String> {
                 .iter()
                 .any(|path| trailer(&inputs.commits, "Retires", path));
             let tests = holds_tests(&inputs.base_files, &inputs.base_sources, &target);
-            if tests && !kept && !retired {
+            if tests && !kept && !retired && !module_moved(inputs, &target) {
                 violations.push(format!(
                     "guard: test-module: {old}:{line}: `{}` was removed, which stops the tests \
                      in {target} compiling; restore it, or add a `Retires: {target}` trailer \
@@ -354,6 +354,65 @@ fn module_removals(inputs: &Inputs) -> Vec<String> {
         }
     }
     violations
+}
+
+/// Where git moved `path` (a rename scored at least [`super::diff::MOVED`]).
+fn moved_to<'a>(inputs: &'a Inputs, path: &str) -> Option<&'a str> {
+    inputs
+        .moves
+        .iter()
+        .find(|(old, _)| old == path)
+        .map(|(_, new)| new.as_str())
+}
+
+/// Whether the module a `mod` loaded from `target` moved whole: its file
+/// (`target` or the `mod.rs` form) and every test file below its directory
+/// moved, the test files to test paths, and a declaration at head loads
+/// its file at the new place.
+fn module_moved(inputs: &Inputs, target: &str) -> bool {
+    let directory = target.strip_suffix(".rs").unwrap_or(target);
+    let mod_rs = format!("{directory}/mod.rs");
+    let Some(file) = [target, mod_rs.as_str()]
+        .into_iter()
+        .find(|file| inputs.base_files.iter().any(|base| base == file))
+    else {
+        return false;
+    };
+    let below = format!("{directory}/");
+    let tests_moved = inputs
+        .base_files
+        .iter()
+        .filter(|path| path.starts_with(&below) && is_test_file(path))
+        .all(|path| moved_to(inputs, path).is_some_and(is_test_file));
+    tests_moved && moved_to(inputs, file).is_some_and(|new| declared(inputs, new))
+}
+
+/// Whether a `mod` without `#[path]` in a head source loads `file`, from a
+/// parent that is compiled: a crate root of a head crate, or a file the
+/// base had (at its path or before a rename).
+fn declared(inputs: &Inputs, file: &str) -> bool {
+    inputs.head_sources.iter().any(|(parent, text)| {
+        let root = inputs.head_crates.iter().any(|directory| {
+            let prefix = if directory.is_empty() {
+                String::new()
+            } else {
+                format!("{directory}/")
+            };
+            [
+                format!("{prefix}src/lib.rs"),
+                format!("{prefix}src/main.rs"),
+            ]
+            .contains(parent)
+        });
+        let based =
+            inputs.base_files.contains(parent) || inputs.moves.iter().any(|(_, new)| new == parent);
+        (root || based)
+            && gates::modules(&Source::rust(text)).iter().any(|module| {
+                let loaded = module_target(parent, &module.name, None);
+                let directory = loaded.strip_suffix(".rs").unwrap_or(&loaded);
+                module.path.is_none() && (loaded == file || format!("{directory}/mod.rs") == file)
+            })
+    })
 }
 
 /// The module files the `mod name;` declarations of the changed Rust
