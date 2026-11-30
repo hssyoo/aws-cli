@@ -152,7 +152,7 @@ fn client(case: &Json) -> Result<(Client, Arc<InMemoryTransport>)> {
             use_dual_stack: Some(settings["dualstack"].as_bool().unwrap_or(false)),
             endpoint_url: endpoint_url.map(str::to_owned),
         },
-        settings: client_settings,
+        settings: service_command::client_config(&client_settings),
         credentials: keys(settings),
         transport: transport.clone(),
         now: Timestamp::from_unix_seconds(PINNED).ok_or("pinned instant")?,

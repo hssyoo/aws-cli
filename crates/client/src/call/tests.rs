@@ -1,6 +1,7 @@
 //! The call loop against the in-memory transport, the fixed runtime and a
 //! fake protocol.
 use super::*;
+use crate::config::ClientConfig;
 use crate::credentials::{CredentialError, CredentialSource, SigningCredentials};
 use crate::endpoint::{Builtins, EndpointConfig, EndpointData, EndpointInputs};
 use crate::error::{CallError, ParseError, SerializeError, ServiceError};
@@ -14,8 +15,6 @@ use crate::runtime_plugin::Customization;
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use crate::transport::TransportError;
 use botocore_runtime::user_agent::{Feature, Host, Versions};
-use cli_core::client_config::ClientSettings;
-use cli_core::client_config::{Resolved, Source};
 use model::schema::OperationSchema;
 use model::shapes::Model;
 use model::value::{Map, Value};
@@ -193,7 +192,7 @@ struct Fixture {
 }
 
 fn fixture(
-    settings: ClientSettings,
+    settings: ClientConfig,
     credentials: Arc<dyn CredentialSource>,
     customizations: &'static [&'static Customization],
 ) -> TestResult<Fixture> {
@@ -202,7 +201,7 @@ fn fixture(
 
 fn fixture_with(
     rules: &str,
-    settings: ClientSettings,
+    settings: ClientConfig,
     credentials: Arc<dyn CredentialSource>,
     customizations: &'static [&'static Customization],
 ) -> TestResult<Fixture> {
@@ -212,7 +211,7 @@ fn fixture_with(
 fn fixture_of(
     service: &str,
     rules: &str,
-    settings: ClientSettings,
+    settings: ClientConfig,
     credentials: Arc<dyn CredentialSource>,
     customizations: &'static [&'static Customization],
 ) -> TestResult<Fixture> {
@@ -224,7 +223,7 @@ fn fixture_of(
     )?;
     let transport = Arc::new(InMemoryTransport::new());
     let runtime = Arc::new(FixedRuntime::new(clock(), 0.0));
-    let signing = settings.signing.value;
+    let signing = settings.signing;
     let client = Client::with_protocol(
         ClientParts {
             service: "zfake".into(),
@@ -235,7 +234,7 @@ fn fixture_of(
                 signing,
                 ..EndpointInputs::default()
             }),
-            config: settings.into(),
+            config: settings,
             credentials,
             transport: transport.clone(),
             runtime: runtime.clone(),
@@ -269,8 +268,8 @@ fn fixture_of(
     })
 }
 
-fn settings() -> ClientSettings {
-    ClientSettings::new("zfake.op")
+fn settings() -> ClientConfig {
+    ClientConfig::default()
 }
 
 fn ok(body: &str) -> HttpResponse {
@@ -507,7 +506,7 @@ fn a_host_prefix_goes_before_the_endpoint_s_host() -> TestResult {
 #[test]
 fn an_exhausted_quota_stops_retries() -> TestResult {
     let mut settings = settings();
-    settings.max_attempts = Some(Resolved::new(100, Source::Env("AWS_MAX_ATTEMPTS")));
+    settings.max_attempts = Some(100);
     let f = fixture(settings, keys(), &[])?;
     for _ in 0..40 {
         f.transport.respond(status(500, "InternalError"));
@@ -549,7 +548,7 @@ fn max_attempts_come_from_the_user_then_a_customization() -> TestResult {
     };
     assert_eq!(header(settings(), &TABLE)?, "attempt=1; max=4");
     let mut two = settings();
-    two.max_attempts = Some(Resolved::new(2, Source::Profile("max_attempts")));
+    two.max_attempts = Some(2);
     assert_eq!(header(two, &TABLE)?, "attempt=1; max=2");
     assert_eq!(header(settings(), &[])?, "attempt=1; max=3");
     Ok(())
@@ -610,7 +609,7 @@ fn a_streaming_input_s_retry_carries_a_ttl_too() -> TestResult {
 #[test]
 fn unsigned_calls_and_missing_credentials() -> TestResult {
     let mut unsigned = settings();
-    unsigned.signing = Resolved::new(false, Source::Flag("--no-sign-request"));
+    unsigned.signing = false;
     let f = fixture(unsigned, keys(), &[])?;
     f.transport.respond(ok("{}"));
     f.client.call("Op", input("a"))?;
@@ -1196,7 +1195,7 @@ fn the_answering_provider_s_features_join_the_user_agent() -> TestResult {
     assert!(codes.split(',').any(|code| code == "v"), "{agent}");
     assert!(codes.split(',').any(|code| code == "w"), "{agent}");
     let mut unsigned = settings();
-    unsigned.signing = Resolved::new(false, Source::Flag("--no-sign-request"));
+    unsigned.signing = false;
     let f = fixture(unsigned, Arc::new(FromProcess), &[])?;
     f.transport.respond(ok("{}"));
     f.client.call("Op", input("a"))?;
@@ -1273,7 +1272,7 @@ static LONG_POLLS: [&Customization; 1] = [&LONG_POLL];
 fn a_long_polling_operation_sleeps_when_the_quota_runs_out() -> TestResult {
     for (customizations, sleeps) in [(&LONG_POLLS[..], true), (&[][..], false)] {
         let mut settings = settings();
-        settings.max_attempts = Some(Resolved::new(100, Source::Env("AWS_MAX_ATTEMPTS")));
+        settings.max_attempts = Some(100);
         let f = fixture(settings, keys(), customizations)?;
         for _ in 0..40 {
             f.transport.respond(status(500, "InternalError"));
@@ -1302,8 +1301,7 @@ fn an_s3_signed_call_honours_the_configured_payload_signing() -> TestResult {
         (None, None),
     ] {
         let mut settings = settings();
-        settings.payload_signing =
-            configured.map(|value| Resolved::new(value, Source::S3("payload_signing_enabled")));
+        settings.payload_signing = configured;
         let f = fixture_with(S3_RULES, settings, keys(), &[])?;
         f.transport.respond(ok("{}"));
         f.client.call("Op", input("a"))?;
@@ -1335,7 +1333,7 @@ fn a_retry_mode_the_client_does_not_implement_refuses_the_client() -> TestResult
     use botocore_runtime::retry::RetryMode;
     for mode in [RetryMode::Standard, RetryMode::Adaptive] {
         let mut settings = settings();
-        settings.retry_mode = Some(Resolved::new(mode, Source::Env("AWS_RETRY_MODE")));
+        settings.retry_mode = mode;
         let built = fixture(settings, keys(), &[]);
         let refused = built
             .as_ref()

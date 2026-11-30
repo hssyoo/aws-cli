@@ -29,7 +29,7 @@ const TIMEOUT_SECONDS_MAX: i64 = i64::MAX / 1_000_000_000;
 /// The connect and read timeouts when `--cli-connect-timeout` and
 /// `--cli-read-timeout` are unset: botocore's `DEFAULT_TIMEOUT` of 60 s,
 /// which globalargs.py `_resolve_timeout` applies.
-const TIMEOUT_MS_DEFAULT: u32 = 60_000;
+const TIMEOUT_MS_DEFAULT: u32 = botocore_runtime::config::DEFAULT_TIMEOUT_MS;
 const MEMORY_LIMIT_MIB: u64 = 1 << 20;
 const MEMORY_LIMIT_GIB: u64 = 1 << 30;
 const TRUST_PATH_BYTES_MAX: usize = if cfg!(target_vendor = "apple") {

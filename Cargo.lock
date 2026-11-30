@@ -199,6 +199,7 @@ dependencies = [
  "model",
  "pytext",
  "serde_json",
+ "service-command",
  "timestamp",
 ]
 
@@ -503,6 +504,7 @@ dependencies = [
  "credentials",
  "format",
  "model",
+ "service-command",
  "timestamp",
 ]
 
