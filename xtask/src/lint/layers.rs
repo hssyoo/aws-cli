@@ -11,7 +11,8 @@
 //! so an allowance outlives no dependency. The table itself is checked:
 //! each row carries its layer, a row may name only lower layers, or a
 //! sibling in its own layer that [`SIBLINGS`] lists with why, and no row
-//! may name an edge [`NEVER`] forbids, whatever the layers allow.
+//! may name an edge [`NEVER`] forbids, whatever the layers allow, nor reach
+//! one through other rows unless [`REACHED`] lists it.
 //!
 //! Dev-dependencies are not checked: a crate's tests may assemble layers
 //! above it (the parity test renders `client`'s results with `format`).
@@ -180,6 +181,21 @@ const NEVER: &[(&str, &str, &str)] = &[
         "the client knows no CLI: it is built from a plain ClientConfig",
     ),
     (
+        "client",
+        "awscli-argparse",
+        "the client knows no CLI, so not its argument parser",
+    ),
+    (
+        "client",
+        "crt",
+        "the client sends through the transport its caller gives it",
+    ),
+    (
+        "client",
+        "pyload",
+        "the client knows no payload: the CLI loads the models it is built from",
+    ),
+    (
         "command",
         "client",
         "the command API never reaches the network client",
@@ -226,6 +242,17 @@ const NEVER: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The [`NEVER`] edges a crate still reaches through other crates, each
+/// with the path and why it stays. The list only shrinks: its length is a
+/// ratchet (`never-reached` in `xtask/lint/ratchets.txt`), an entry whose
+/// edge is no longer reached fails until it is dropped, and an entry names
+/// a [`NEVER`] edge, never a direct one.
+pub(super) const REACHED: &[(&str, &str, &str)] = &[(
+    "client",
+    "pyload",
+    "through model, whose payload source (`model::payload`) reads the embedded models",
+)];
+
 /// What is wrong with `table`'s order: a row naming a crate with no row, a
 /// higher layer, an unlisted sibling or a forbidden edge, and a sibling or
 /// forbidden edge that is not a same-layer pair or names no crate.
@@ -266,6 +293,83 @@ fn order_problems(
         }
     }
     problems
+}
+
+/// What is wrong with `table`'s closure: a [`NEVER`] edge one crate
+/// reaches through others, which `reached` does not list, and a `reached`
+/// entry that is no [`NEVER`] edge or that the table no longer reaches.
+/// Every normal and build dependency appears in its crate's row and every
+/// row's entry is a dependency ([`check_package`]), so the table's closure
+/// is the workspace's.
+fn transitive_problems(
+    table: &[(&str, u8, &'static [&str])],
+    never: Edges<'_>,
+    reached: Edges<'_>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (from, to, _) in never {
+        let Some(path) = path_between(table, from, to) else {
+            continue;
+        };
+        let listed = reached.iter().any(|row| (row.0, row.1) == (*from, *to));
+        if path.len() > 2 && !listed {
+            problems.push(format!(
+                "{from} may never depend on {to}, which it reaches through {}",
+                path.join(" -> ")
+            ));
+        }
+    }
+    for (from, to, _) in reached {
+        let forbidden = never.iter().any(|row| (row.0, row.1) == (*from, *to));
+        match path_between(table, from, to) {
+            _ if !forbidden => problems.push(format!(
+                "REACHED lists {from} -> {to}, which is no NEVER edge"
+            )),
+            Some(path) if path.len() > 2 => {}
+            Some(_) => problems.push(format!(
+                "REACHED lists {from} -> {to}, a direct edge it cannot excuse"
+            )),
+            None => problems.push(format!(
+                "{from} no longer reaches {to}; drop the entry from REACHED and lower \
+                 never-reached in xtask/lint/ratchets.txt"
+            )),
+        }
+    }
+    problems
+}
+
+/// The shortest chain of rows from `from` to `to`, both ends included, or
+/// `None` when `to` is out of reach.
+fn path_between<'a>(
+    table: &[(&'a str, u8, &'a [&'a str])],
+    from: &'a str,
+    to: &str,
+) -> Option<Vec<&'a str>> {
+    // Each crate seen, with the crate whose row first named it.
+    let mut parents: Vec<(&'a str, &'a str)> = vec![(from, from)];
+    let mut queue = std::collections::VecDeque::from([from]);
+    while let Some(name) = queue.pop_front() {
+        let row = table.iter().find(|row| row.0 == name);
+        for &on in row.map_or(&[][..], |row| row.2) {
+            if parents.iter().any(|(seen, _)| *seen == on) {
+                continue;
+            }
+            parents.push((on, name));
+            if on == to {
+                let mut path = vec![on];
+                let mut at = name;
+                while at != from {
+                    path.push(at);
+                    at = parents.iter().find(|(seen, _)| *seen == at)?.1;
+                }
+                path.push(from);
+                path.reverse();
+                return Some(path);
+            }
+            queue.push_back(on);
+        }
+    }
+    None
 }
 
 const CLIENT: &[&str] = &[
@@ -357,7 +461,11 @@ const BINARY: &[&str] = &[
 /// The layering diagnostics for `cargo metadata`'s workspace `packages`.
 pub(super) fn check(metadata: &serde_json::Value) -> Result<Vec<Diagnostic>, TaskError> {
     let mut report = Report::default();
-    for problem in order_problems(ALLOWED, SIBLINGS, NEVER) {
+    let problems = order_problems(ALLOWED, SIBLINGS, NEVER);
+    for problem in problems
+        .into_iter()
+        .chain(transitive_problems(ALLOWED, NEVER, REACHED))
+    {
         report.add(
             Path::new("xtask/src/lint/layers.rs"),
             0,
