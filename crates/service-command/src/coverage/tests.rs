@@ -38,6 +38,7 @@ fn every_row_is_a_registry_entry_under_its_pattern() -> Result<()> {
 const ADDED_TO: &[(&str, &str)] = &[
     ("cloudformation", "list-stacks"),
     ("cloudfront", "list-distributions"),
+    ("cloudwatch", "list-metrics"),
     ("cloudtrail", "describe-trails"),
     ("codeartifact", "list-domains"),
     ("codecommit", "list-repositories"),
@@ -58,15 +59,20 @@ const ADDED_TO: &[(&str, &str)] = &[
     ("logs", "describe-log-groups"),
     ("rds", "describe-db-instances"),
     ("servicecatalog", "list-portfolios"),
+    ("signin", "create-oauth2-token-with-iam"),
     ("ssm", "describe-parameters"),
 ];
 const EMR: (&str, &str) = ("emr", "list-instances");
 const EMR_PARSER: &str = "before-building-argument-table-parser.emr.*";
+/// An agent-toolkit operation, which also meets the request signer its
+/// initializer registers, which nothing covers.
+const AGENT_TOOLKIT: (&str, &str) = ("agent-toolkit", "list-available-skills");
+const AGENT_TOOLKIT_SIGN: &str = "before-sign.agenttoolkit.*";
 
 /// sts, lambda (whose table both editors edit), ec2 (argrename and
 /// toplevelbool), the fake models and an operation of each command adder's
 /// service meet only covered initializers, and every row is met by one of
-/// them or by [`EMR`]: the table is the cross-cutting set and the command
+/// them or by [`EMR`] or [`AGENT_TOOLKIT`]: the table is the cross-cutting set and the command
 /// adders, no more.
 #[test]
 fn the_cross_cutting_initializers_are_covered_and_all_are_met() -> Result<()> {
@@ -93,17 +99,21 @@ fn the_cross_cutting_initializers_are_covered_and_all_are_met() -> Result<()> {
                     .filter(|found| found.kind == MatchKind::Registry),
             );
         }
-        let (command, operation) = EMR;
-        let found = matches(&models, command, operation);
-        let everything = replacing_all(&models, command, operation);
-        let missing = uncovered(&found, everything, command, "ListInstances")
-            .unwrap_or_else(|| panic!("emr is covered"));
-        assert_eq!(missing.pattern, EMR_PARSER);
-        met.extend(
-            found
-                .into_iter()
-                .filter(|found| found.kind == MatchKind::Registry && found.pattern != EMR_PARSER),
-        );
+        for ((command, operation), model, other) in [
+            (EMR, "ListInstances", EMR_PARSER),
+            (AGENT_TOOLKIT, "ListSkills", AGENT_TOOLKIT_SIGN),
+        ] {
+            let found = matches(&models, command, operation);
+            let everything = replacing_all(&models, command, operation);
+            let missing = uncovered(&found, everything, command, model)
+                .unwrap_or_else(|| panic!("{command} is covered"));
+            assert_eq!(missing.pattern, other);
+            met.extend(
+                found
+                    .into_iter()
+                    .filter(|found| found.kind == MatchKind::Registry && found.pattern != other),
+            );
+        }
         for row in CLI {
             let reached = met
                 .iter()
@@ -188,6 +198,10 @@ const WIZARDS: &str = "awscli.customizations.wizard.commands.register_wizard_com
 /// table events, with exactly those patterns: what each registers there is
 /// not recorded, and no row reaches it through them.
 const MIXED: &[(&str, &[&str])] = &[
+    (
+        "awscli.customizations.agenttoolkit.register_agent_toolkit_commands",
+        &[AGENT_TOOLKIT_SIGN],
+    ),
     (
         "awscli.customizations.cloudfront.register",
         &[
@@ -524,9 +538,11 @@ fn the_command_adders_leave_only_their_other_tables_to_python() -> Result<()> {
                 "cloudfront.register edits {operation}'s table"
             );
         }
+        let (command, operation) = AGENT_TOOLKIT;
+        assert!(models.reproduces_failures(command, None), "{command}");
         assert!(
-            !models.reproduces_failures("agent-toolkit", None),
-            "register_agent_toolkit_commands reads its table, so is no recorded editor"
+            models.reproduces_failures(command, Some(operation)),
+            "{command} {operation}"
         );
     })
 }
@@ -739,10 +755,10 @@ fn an_editor_through_any_other_pattern_is_uncovered() {
         );
     }
     let other = [registry(
-        "building-command-table.agent-toolkit",
-        "awscli.customizations.agenttoolkit.register_agent_toolkit_commands",
+        "building-command-table.sso",
+        "awscli.customizations.sso.register_sso_commands",
     )];
-    assert!(uncovered(&other, &[], "agent-toolkit", "Op").is_some());
+    assert!(uncovered(&other, &[], "sso", "Op").is_some());
     for (entry, patterns) in MIXED {
         for pattern in *patterns {
             let found = [registry(pattern, entry)];

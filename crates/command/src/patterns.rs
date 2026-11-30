@@ -87,6 +87,13 @@ pub struct ClientHandlers {
 pub enum TableEdit {
     Set(Box<str>),
     Delete(Box<str>),
+    /// `name` set to the model operation the model names `operation`
+    /// (`xform_name`), under its new name: a rename or a hidden alias
+    /// (`utils.rename_command`, `alias_command`).
+    Operation {
+        name: Box<str>,
+        operation: Box<str>,
+    },
 }
 
 /// One handler a table editor registers: the root command table event it
@@ -102,8 +109,10 @@ pub struct TableHandler {
 /// but edit them, with the handlers the pack saw it register there: by
 /// event, and each event's in the order it registered them, which is the
 /// order they run in (the order across events decides nothing, and is not
-/// kept). The pack refuses one that reads its table, and one the registry
-/// lists under any pattern but a root's table event
+/// kept). The pack refuses one that reads its table, unless the registry
+/// lists it alone under a model root's event, where the table it reads is
+/// that model's operations, so its edits hold for that model; and it
+/// refuses one the registry lists under any pattern but a root's table event
 /// (`building-command-table.<command>`), or that registers anywhere else,
 /// unless the pack names it as also registering handlers on the other
 /// patterns it is listed under; those are not recorded, and nothing here
@@ -464,6 +473,10 @@ fn table_edit(edit: &Json) -> Result<TableEdit, PatternError> {
     match array(edit, "table edit")? {
         [kind, name] if kind == "set" => Ok(TableEdit::Set(text(name, "set name")?)),
         [kind, name] if kind == "del" => Ok(TableEdit::Delete(text(name, "deleted name")?)),
+        [kind, name, operation] if kind == "op" => Ok(TableEdit::Operation {
+            name: text(name, "operation's name")?,
+            operation: text(operation, "operation")?,
+        }),
         _ => Err(PatternError::Shape("table edit")),
     }
 }

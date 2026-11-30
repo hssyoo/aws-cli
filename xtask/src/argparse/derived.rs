@@ -55,8 +55,8 @@ const ADDERS: &[&str] = &[
 ];
 
 /// The other roots with waiters, so each `wait` table and waiter table is
-/// compared. cloudwatch is left out: its payload model's operations are
-/// not the in-tree CLI's (the otel-enrichment commands).
+/// compared. cloudwatch's table also renames three operations
+/// (`register_rename_otel_commands`).
 const WAITERS: &[&str] = &[
     "account-access",
     "acm",
@@ -69,6 +69,7 @@ const WAITERS: &[&str] = &[
     "b2bi",
     "bedrock-agentcore-control",
     "cloudcontrol",
+    "cloudwatch",
     "codeguru-reviewer",
     "continuum",
     "deadline",
@@ -121,23 +122,36 @@ const WAITERS: &[&str] = &[
     "zpages",
 ];
 
-/// Derive the tables of `commands` (the default set when empty) and diff
-/// them with Python's.
+/// The argument that names every model root instead of a list.
+pub const ALL: &str = "--all";
+
+/// Derive the tables of `commands` (the default set when empty, every
+/// model root for [`ALL`]) and diff them with Python's.
 pub fn check(root: &Path, commands: &[String]) -> Result<(), TaskError> {
-    let commands: Vec<String> = if commands.is_empty() {
-        DEFAULT_COMMANDS
-            .iter()
-            .flat_map(|names| names.iter())
-            .map(|&name| name.to_owned())
-            .collect()
-    } else {
-        commands.to_vec()
-    };
+    if commands.len() > 1 && commands.iter().any(|name| name == ALL) {
+        return Err(TaskError::Message(format!("{ALL} names no other command")));
+    }
     let environment = deps::native_environment(root, false)?;
     let tool = build_tool(root, &environment)?;
     let directory = root.join("target/argtables/derived");
     let home = directory.join("home");
     fs::create_dir_all(&home)?;
+    let commands: Vec<String> = match commands {
+        [] => DEFAULT_COMMANDS
+            .iter()
+            .flat_map(|names| names.iter())
+            .map(|&name| name.to_owned())
+            .collect(),
+        [all] if all == ALL => {
+            // Native's roots; the oracle fails when they are not Python's.
+            let mut list = Command::new(&tool);
+            list.arg("--home").arg(&home);
+            environment.apply(&mut list);
+            isolate(&mut list, root);
+            roots(&process::output(&mut list)?.stdout)?
+        }
+        _ => commands.to_vec(),
+    };
     let mut derive = Command::new(tool);
     derive.arg("--home").arg(&home).args(&commands);
     environment.apply(&mut derive);
@@ -271,4 +285,22 @@ fn isolate(command: &mut Command, root: &Path) {
         }
     }
     command.env("AWS_DATA_PATH", root.join("tests/models"));
+}
+
+/// The `roots` of a `derive-tables` dump.
+pub fn roots(dump: &[u8]) -> Result<Vec<String>, TaskError> {
+    let dump: serde_json::Value = serde_json::from_slice(dump)
+        .map_err(|error| TaskError::Message(format!("derive-tables wrote no JSON: {error}")))?;
+    let roots = dump["roots"]
+        .as_array()
+        .filter(|roots| !roots.is_empty())
+        .ok_or_else(|| TaskError::Message("derive-tables listed no roots".into()))?;
+    roots
+        .iter()
+        .map(|root| {
+            root.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| TaskError::Message("a root that is no string".into()))
+        })
+        .collect()
 }
