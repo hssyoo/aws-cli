@@ -361,7 +361,7 @@ fn deep_huge_and_truncated_documents_fail_cleanly() {
 }
 
 /// What expat reads and this reader refuses, by name: the subset
-/// declarations it does not model (decision D10).
+/// declarations it does not model, refused by name rather than misread.
 #[test]
 fn subset_declarations_it_does_not_model_are_refused_by_name() {
     for (document, column) in [
