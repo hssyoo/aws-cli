@@ -1,7 +1,9 @@
 use super::Args;
-use crate::text as output;
 use crate::{list_stats, request_failure, uri};
-use cli_core::cli_error::{Category, CommandFailure};
+use cli_core::{
+    cli_error::{Category, CommandFailure},
+    output,
+};
 use crt::s3::{ListResult, ListStats};
 use std::ffi::OsStr;
 use std::io::{self, Write};

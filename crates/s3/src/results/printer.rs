@@ -424,7 +424,7 @@ fn progress_text(r: &Recorder) -> String {
                 true
             ),
             crate::text::format_size(r.expected_bytes_transferred, true),
-            crate::text::format_human_readable_rate(r.bytes_transfer_speed)
+            cli_core::output::format_human_readable_rate(r.bytes_transfer_speed)
         )
     } else {
         format!("{} file(s) with ", r.files_transferred)

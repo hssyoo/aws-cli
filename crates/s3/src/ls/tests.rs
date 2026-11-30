@@ -1,7 +1,9 @@
 #![expect(clippy::unwrap_used, reason = "fixed parity fixtures and assertions")]
 use super::*;
-use crate::text::EntryDate;
-use cli_core::cli_error::{Category, ErrorFormat, exit_status, render_command_failure};
+use cli_core::{
+    cli_error::{Category, ErrorFormat, exit_status, render_command_failure},
+    output::EntryDate,
+};
 use crt::s3::{BoundedText, ListResult, TransferResult};
 use std::ffi::OsString;
 use std::io::{self, Write};
