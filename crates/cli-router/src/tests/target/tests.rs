@@ -38,10 +38,7 @@ fn proxy_case_bypass_and_cgi_rules_apply_to_both_s3_commands() {
             if *python {
                 assert_eq!(actual, Verdict::Python(PythonReason::NetworkSetting));
             } else {
-                assert!(
-                    matches!(actual, Verdict::Native(_)),
-                    "{entries:?} {actual:?}"
-                );
+                assert!(is_native(&actual), "{entries:?} {actual:?}");
             }
         }
     }
@@ -150,7 +147,7 @@ fn region_validation_applies_to_every_source_and_preserves_empty_flag_errors() {
             let arguments = [&[flag, value][..], command].concat();
             let result = evaluate(&arguments, &BTreeMap::new(), &shared);
             if native {
-                assert!(matches!(result, Verdict::Native(_)));
+                assert!(is_native(&result));
             } else {
                 assert_eq!(result, Verdict::Python(PythonReason::EndpointSetting));
             }
@@ -181,17 +178,14 @@ fn record_sources_and_command_scopes_survive_the_routing_boundary() {
         ("AWS_CRT_S3_MEMORY_LIMIT_IN_MB".into(), "512".into()),
     ]);
     for command in [&["s3", "ls"][..], &["s3", "cp", "file", "s3://b/key"]] {
-        let Verdict::Native(native) = evaluate(command, &env, &configured) else {
+        let Some(native) = native_of(&evaluate(command, &env, &configured)) else {
             panic!("valid resolved record")
         };
         assert_common_record(&native.client);
         assert_command_record(&native.client, command[1] == "cp");
     }
     let env = BTreeMap::from([("AWS_CRT_S3_MEMORY_LIMIT_IN_MB".into(), "255".into())]);
-    assert!(matches!(
-        evaluate(&["s3", "ls"], &env, &files("")),
-        Verdict::Native(_)
-    ));
+    assert!(is_native(&evaluate(&["s3", "ls"], &env, &files(""))));
     assert_eq!(
         evaluate(&["s3", "cp", "file", "s3://b/key"], &env, &files("")),
         Verdict::Python(PythonReason::TransferSetting)
@@ -249,10 +243,10 @@ fn copy_output_flags_retain_bound_values_and_integer_errors() {
         ),
     ] {
         let argv = [&["s3", "cp"][..], &options, &["file", "s3://bucket/key"]].concat();
-        let Verdict::Native(native) = evaluate(&argv, &BTreeMap::new(), &files("")) else {
+        let Some(native) = native_of(&evaluate(&argv, &BTreeMap::new(), &files(""))) else {
             panic!("copy options {argv:?}")
         };
-        let Command::S3Cp(args) = native.command else {
+        let Args::Cp(args) = native.command else {
             panic!("copy command")
         };
         assert_eq!(
@@ -349,7 +343,7 @@ fn transfer_and_endpoint_records_reject_invalid_values_in_their_command_scope() 
         );
         let listing = evaluate(&["s3", "ls"], &env, &files);
         if cp_only {
-            assert!(matches!(listing, Verdict::Native(_)));
+            assert!(is_native(&listing));
         } else {
             assert_eq!(listing, Verdict::Python(reason));
         }
@@ -367,8 +361,11 @@ fn client_record_retains_chain_and_nested_sources_after_routing() {
         "AWS_REQUEST_CHECKSUM_CALCULATION".into(),
         "WHEN_SUPPORTED".into(),
     )]);
-    let Verdict::Native(native) = evaluate(&["s3", "cp", "file", "s3://b/key"], &env, &configured)
-    else {
+    let Some(native) = native_of(&evaluate(
+        &["s3", "cp", "file", "s3://b/key"],
+        &env,
+        &configured,
+    )) else {
         panic!("native record")
     };
     assert_eq!(
@@ -408,7 +405,7 @@ fn new_global_support_binds_sources_and_checks_invalid_values() {
         &["--no-sign-request", "s3", "ls"][..],
         &["s3", "cp", "a", "s3://b/k", "--no-sign-request"],
     ] {
-        let Verdict::Native(native) = evaluate(argv, &BTreeMap::new(), &files("")) else {
+        let Some(native) = native_of(&evaluate(argv, &BTreeMap::new(), &files(""))) else {
             panic!("{argv:?}")
         };
         assert!(!native.client.settings.signing.value);
@@ -419,7 +416,7 @@ fn new_global_support_binds_sources_and_checks_invalid_values() {
     }
     for (value, millis) in [("0", u32::MAX), ("5", 5000), ("4294968", u32::MAX)] {
         let argv = ["--cli-connect-timeout", value, "s3", "ls"];
-        let Verdict::Native(native) = evaluate(&argv, &BTreeMap::new(), &files("")) else {
+        let Some(native) = native_of(&evaluate(&argv, &BTreeMap::new(), &files(""))) else {
             panic!("{argv:?}")
         };
         assert_eq!(native.client.settings.connect_timeout_ms.value, millis);
@@ -513,10 +510,7 @@ fn aliases_replace_or_extend_s3_before_parameter_files_are_read() {
             ..Default::default()
         });
         assert!(
-            matches!(
-                evaluate(&["s3", "ls"], &BTreeMap::new(), &shared),
-                Verdict::Native(_)
-            ),
+            is_native(&evaluate(&["s3", "ls"], &BTreeMap::new(), &shared)),
             "{alias:?}"
         );
     }
@@ -621,7 +615,11 @@ fn injected_platform_selects_tuned_transfer_persona() {
     let mut parsed = awscli_argparse::parse(&argv, &Options::default(), &tables::TABLES_DEFAULT);
     let env = BTreeMap::new();
     let files = files("");
-    let verdict = route_with_platform(
+    let platform = s3::client_config::Platform {
+        optimized: true,
+        recommended_gbps: Some(100.0),
+    };
+    let verdict = route(
         &mut parsed,
         &unpack::Environment {
             directory: Path::new("."),
@@ -634,14 +632,10 @@ fn injected_platform_selects_tuned_transfer_persona() {
             shared_files: &files,
             boto_config_credentials: false,
             embedded_trust: true,
-            registry: &PINNED_REGISTRY,
-        },
-        s3::client_config::Platform {
-            optimized: true,
-            recommended_gbps: Some(100.0),
+            registry: &s3_registry_on(host_on(platform, || true)),
         },
     );
-    let Verdict::Native(native) = verdict else {
+    let Some(native) = native_of(&verdict) else {
         panic!("{verdict:?}")
     };
     assert_eq!(
@@ -677,8 +671,16 @@ fn platform_probe_waits_for_route_and_transfer_admission() {
             awscli_argparse::parse(&argv, &Options::default(), &tables::TABLES_DEFAULT);
         let env = BTreeMap::new();
         let shared = files(text);
-        let calls = std::cell::Cell::new(0);
-        let _ = route_with_probe(
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = std::rc::Rc::clone(&calls);
+        let host = Host {
+            probe: std::rc::Rc::new(move || {
+                counted.set(counted.get() + 1);
+                s3::client_config::Platform::default()
+            }),
+            ..Host::detached()
+        };
+        let _ = route(
             &mut parsed,
             &unpack::Environment {
                 directory: Path::new("."),
@@ -691,11 +693,7 @@ fn platform_probe_waits_for_route_and_transfer_admission() {
                 shared_files: &shared,
                 boto_config_credentials: false,
                 embedded_trust: true,
-                registry: &PINNED_REGISTRY,
-            },
-            || {
-                calls.set(calls.get() + 1);
-                s3::client_config::Platform::default()
+                registry: &s3_registry_on(host),
             },
         );
         assert_eq!(calls.get(), expected_calls, "{argv:?} {text:?}");

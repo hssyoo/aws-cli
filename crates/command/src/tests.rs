@@ -8,7 +8,6 @@ use awscli_argparse::tables::{CommandKind, Node, Roots};
 use awscli_argparse::{Argument, Options, ParseResult};
 use cli_core::cli_error::{Category, CommandFailure, PythonReason};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 /// An invocation that writes its bound text, so a test can tell which
@@ -32,8 +31,7 @@ const THING_ARGUMENTS: &[Argument] = &[Argument {
 struct Fake;
 impl OperationSource for Fake {
     fn is_root(&self, name: &str) -> bool {
-        // A source that also claims a pinned root's or a spec's name never
-        // shadows it.
+        // A source that also claims an entry's root never shadows it.
         matches!(name, "zsvc" | "s3")
     }
     fn operations(&self, root: &str) -> Option<Cow<'_, [&str]>> {
@@ -72,16 +70,52 @@ impl Binder for Fake {
             invocation: Box::new(echo),
             needs: Needs {
                 service: "zsvc".into(),
-                reads_s3_settings: false,
             },
         })
     }
 }
 
-static PINNED: [&awscli_argparse::tables::Command<'static>; 1] = [&awscli_argparse::tables::S3];
+/// An entry that supplies a root, `s3`, a group with the children `ls`
+/// and `mb`, and declares none of them.
+#[derive(Debug)]
+struct Group;
+const GROUP_CHILDREN: &[&str] = &["ls", "mb"];
+impl Entry for Group {
+    fn subcommand(&self, lineage: &[&str], name: &str) -> Option<Node<'_>> {
+        let node = |subcommands: Option<&'static [&'static str]>| Node {
+            name: Cow::Owned(name.to_owned()),
+            kind: CommandKind::Basic,
+            arguments: Cow::Borrowed(&[]),
+            subcommands: subcommands.map(Cow::Borrowed),
+            overrides: Cow::Borrowed(&[]),
+        };
+        match (lineage, name) {
+            ([], "s3") => Some(node(Some(GROUP_CHILDREN))),
+            (["s3"], child) if GROUP_CHILDREN.contains(&child) => Some(node(None)),
+            _ => None,
+        }
+    }
+    fn spec(&self, _lineage: &[&str]) -> Option<Spec> {
+        None
+    }
+    fn binder(&self) -> &dyn Binder {
+        self
+    }
+}
+impl Binder for Group {
+    fn precedes_unpack_failure(&self, _parsed: &ParseResult<'_>) -> bool {
+        false
+    }
+    fn bind(&self, _parsed: &ParseResult<'_>) -> Result<Bound, Admission> {
+        Err(Admission::Python(PythonReason::UnsupportedSubcommand))
+    }
+}
+const GROUP: &[&dyn Entry] = &[&Group];
 
 fn registry(source: &Fake) -> Registry<'_> {
-    Registry::new(&PINNED, Some(source)).with_binder(source)
+    Registry::new(Some(source))
+        .with_binder(source)
+        .with_entries(GROUP)
 }
 
 #[test]
@@ -96,7 +130,7 @@ fn a_source_operation_resolves_to_its_operation() {
 }
 
 #[test]
-fn pinned_partial_and_unknown_lineages_resolve_to_nothing() {
+fn group_partial_and_unknown_lineages_resolve_to_nothing() {
     let source = Fake;
     let registry = registry(&source);
     for lineage in [
@@ -122,19 +156,16 @@ fn root<'a>(registry: &Registry<'a>, name: &str) -> Node<'a> {
 }
 
 #[test]
-fn roots_are_pinned_then_the_source() {
+fn roots_are_entries_then_the_source() {
     let source = Fake;
     let registry = registry(&source);
     for name in ["s3", "zsvc"] {
         assert!(registry.is_root(name), "{name}");
     }
     assert!(!registry.is_root("ec2"));
-    let pinned = root(&registry, "s3");
-    assert_eq!(pinned.kind, CommandKind::Basic);
-    assert_eq!(
-        pinned.subcommands.as_deref().map(<[&str]>::len),
-        awscli_argparse::tables::S3.subcommands.map(<[_]>::len)
-    );
+    let group = root(&registry, "s3");
+    assert_eq!(group.kind, CommandKind::Basic);
+    assert_eq!(group.subcommands.as_deref(), Some(GROUP_CHILDREN));
     let service = root(&registry, "zsvc");
     assert_eq!(service.kind, CommandKind::Service);
     let operations = ["get-thing", "list-things"];
@@ -155,6 +186,8 @@ fn children_come_from_the_tree_that_owns_the_root() {
     assert_eq!(&*operation.arguments, THING_ARGUMENTS);
     assert!(operation.subcommands.is_none());
     assert_eq!(child(&["s3"], "ls").kind, CommandKind::Basic);
+    // The model source also claims `s3`, but derives nothing below it.
+    assert!(registry.subcommand(&["s3"], "get-thing").is_none());
     assert!(registry.subcommand(&["zsvc"], "nosuch").is_none());
     assert!(
         registry
@@ -195,7 +228,7 @@ fn parse<'a>(registry: &'a Registry<'_>, args: &[&str]) -> ParseResult<'a> {
 fn run(invocation: &dyn Invocation) -> (Result<u8, CommandFailure>, Vec<u8>) {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let mut cx = Context {
-        env: &BTreeMap::<String, String>::new(),
+        env: &cli_core::SnapshotEnv::default(),
         shared_files: &awscli_config::ParsedFiles::default(),
         globals: &cli_core::command::Globals::default(),
         directory: Path::new("."),
@@ -251,12 +284,13 @@ fn a_model_operation_formats_its_output() {
 
 /// A hand-written entry over the fake root: it replaces `zsvc
 /// list-things` with a group whose child `deep` it binds, and replaces
-/// the pinned `s3 mb`, which it binds too.
+/// the [`Group`] entry's `s3 mb`, which it binds too.
 #[derive(Debug)]
 struct Overlay;
 const DEEP: Spec = Spec {
     streams: StreamPolicy::Listing,
-    target: Target::Listing,
+    honours: &[Global::Output],
+    output: Output::Raw,
     scope: Scope::S3,
 };
 impl Entry for Overlay {
@@ -296,7 +330,6 @@ impl Binder for Overlay {
             invocation: Box::new(Echo(names.join(" "))),
             needs: Needs {
                 service: "zsvc".into(),
-                reads_s3_settings: false,
             },
         })
     }
@@ -308,11 +341,11 @@ fn overlaid<'s>(source: &'s Fake, entries: &'s [&'s dyn Entry]) -> Registry<'s> 
 
 /// An entry adds a lineage at any depth under a model root, which keeps
 /// its operations, and its node and its declaration win over the model's
-/// and a pinned grammar's.
+/// and those of the entries after it.
 #[test]
 fn an_entry_overlays_the_roots_at_any_depth() {
     let (source, overlay) = (Fake, Overlay);
-    let entries: [&dyn Entry; 1] = [&overlay];
+    let entries: [&dyn Entry; 2] = [&overlay, &Group];
     let registry = overlaid(&source, &entries);
     let service = root(&registry, "zsvc");
     assert_eq!(
@@ -334,7 +367,7 @@ fn an_entry_overlays_the_roots_at_any_depth() {
 #[test]
 fn an_entry_s_lineage_resolves_to_what_it_declares() {
     let (source, overlay) = (Fake, Overlay);
-    let entries: [&dyn Entry; 1] = [&overlay];
+    let entries: [&dyn Entry; 2] = [&overlay, &Group];
     let registry = overlaid(&source, &entries);
     for (lineage, spec) in [
         (&["zsvc", "get-thing"][..], Some(Spec::OPERATION)),
@@ -363,7 +396,7 @@ fn an_entry_s_lineage_resolves_to_what_it_declares() {
 #[test]
 fn an_entry_s_command_parses_and_binds_through_its_own_binder() {
     let (source, overlay) = (Fake, Overlay);
-    let entries: [&dyn Entry; 1] = [&overlay];
+    let entries: [&dyn Entry; 2] = [&overlay, &Group];
     let registry = overlaid(&source, &entries);
     for (args, text) in [
         (
@@ -386,5 +419,30 @@ fn an_entry_s_command_parses_and_binds_through_its_own_binder() {
             text.as_bytes(),
             "{args:?}"
         );
+    }
+}
+
+/// A grammar entry supplies its tree's root and nodes, so the model
+/// derives nothing below that root, and binds none of them.
+#[test]
+fn a_grammar_supplies_its_tree_and_binds_nothing() {
+    let source = Fake;
+    let grammar = Grammar(&awscli_argparse::tables::S3);
+    let entries: [&dyn Entry; 1] = [&grammar];
+    let registry = Registry::new(Some(&source)).with_entries(&entries);
+    assert!(registry.is_root("s3"));
+    let children = root(&registry, "s3").subcommands.map(|names| names.len());
+    assert_eq!(
+        children,
+        awscli_argparse::tables::S3.subcommands.map(<[_]>::len)
+    );
+    assert_eq!(
+        registry.subcommand(&["s3"], "ls").map(|node| node.kind),
+        Some(CommandKind::Basic)
+    );
+    assert!(registry.subcommand(&["s3"], "get-thing").is_none());
+    for lineage in [&["s3"][..], &["s3", "ls"]] {
+        assert!(matches!(registry.resolve(lineage), Resolution::Unknown));
+        assert!(!registry.reproduces_failures(lineage));
     }
 }

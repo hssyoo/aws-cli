@@ -88,8 +88,9 @@ fn routed(registry: &Registry<'_>, command: &str, name: &str) -> Option<&'static
 pub fn tables(service_source: &ServiceSource<'_>, commands: &[String]) -> Json {
     let source = service_source.models();
     let wait = WaitCommands::new(service_source);
-    let entries: [&dyn Entry; 1] = [&wait];
-    let registry = Registry::new(&[&awscli_argparse::tables::S3], Some(source))
+    let s3 = command::Grammar(&awscli_argparse::tables::S3);
+    let entries: [&dyn Entry; 2] = [&s3, &wait];
+    let registry = Registry::new(Some(source))
         .with_binder(service_source)
         .with_entries(&entries);
     let roots: Vec<&str> = source

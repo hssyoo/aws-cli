@@ -145,12 +145,15 @@ impl ServiceInvocation {
 
 impl Invocation for ServiceInvocation {
     fn preflight(&self, cx: &Preflight<'_>) -> Result<(), PythonReason> {
-        let format = cx.output.format;
-        let parser = cx.output.timestamps;
+        // A model operation's response is formatted, so the router resolved
+        // how it prints.
+        let output = cx.output.ok_or(PythonReason::UnsupportedSubcommand)?;
+        let format = output.format;
+        let parser = output.timestamps;
         if parser.needs_local_zone() && self.output_epochs {
             return Err(PythonReason::LocalZone);
         }
-        let destination = format::pager::destination(&cx.output.pager.chain(), cx.stdout_is_tty)
+        let destination = format::pager::destination(&output.pager.chain(), cx.stdout_is_tty)
             .map_err(|_| PythonReason::Pager)?;
         if !awscli_argparse::unpack::text_encoding_is_utf8(cx.variables)
             || (utf8_mode(cx.env)
@@ -549,6 +552,8 @@ impl ServiceInvocation {
         cx: &Preflight<'_>,
         credentials: Arc<dyn CredentialSource>,
     ) -> Result<Result<Client, CallError>, PythonReason> {
+        let timestamps = (cx.output.map(|output| output.timestamps))
+            .ok_or(PythonReason::UnsupportedSubcommand)?;
         let globals = cx.globals;
         let profile = globals.profile.as_deref();
         let region = cli_core::region::configured_region(
@@ -598,7 +603,7 @@ impl ServiceInvocation {
                 cli_core::interrupt::process_state(),
             )),
             customizations: self.customizations,
-            parse: cli_parse_hooks(cx.output.timestamps),
+            parse: cli_parse_hooks(timestamps),
             user_agent: UserAgentContext {
                 host: botocore_runtime::user_agent::host(),
                 distribution: botocore_runtime::user_agent::distribution(),

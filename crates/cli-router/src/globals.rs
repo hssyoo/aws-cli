@@ -1,7 +1,7 @@
 use super::*;
 use awscli_argparse::chain::Level;
-/// How a global is honored, which for the output globals depends on what
-/// the command does with its output ([`Target`]).
+/// How a global is honored, which for the command-dependent globals is
+/// what the command's spec declares ([`Global`]).
 #[derive(Debug, Clone, Copy)]
 enum GlobalSupport {
     Native,
@@ -34,18 +34,7 @@ enum GlobalSupport {
     Query,
     PythonOnly,
 }
-pub(super) use ::command::Target;
-/// The target of a pinned `s3` lineage: `s3 ls` is a listing and the
-/// other handlers transfer.
-pub(super) const fn of_lineage(lineage: NativeLineage) -> Target {
-    match lineage {
-        NativeLineage::S3 => Target::Group,
-        NativeLineage::S3Ls => Target::Listing,
-        NativeLineage::S3Cp | NativeLineage::S3Mv | NativeLineage::S3Rm | NativeLineage::S3Sync => {
-            Target::Transfer
-        }
-    }
-}
+use ::command::{Global, Spec};
 #[derive(Debug, Clone, Copy)]
 struct GlobalClass {
     name: &'static str,
@@ -124,7 +113,7 @@ const fn same(a: &str, b: &str) -> bool {
 )]
 pub(super) fn route_parsed_unsupported_global(
     result: &ParseResult<'_>,
-    target: Target,
+    spec: &Spec,
 ) -> Option<PythonReason> {
     let level = &result.globals;
     level
@@ -136,17 +125,16 @@ pub(super) fn route_parsed_unsupported_global(
                 return false;
             }
             let support = classify_global(argument.name).expect("all pinned globals classified");
-            !is_native_global(support, target, level)
+            !is_native_global(support, spec, level)
         })
         .then_some(PythonReason::PythonOnlyGlobal)
 }
-fn is_native_global(support: GlobalSupport, target: Target, level: &Level<'_>) -> bool {
-    let operation = target == Target::Operation;
+fn is_native_global(support: GlobalSupport, spec: &Spec, level: &Level<'_>) -> bool {
     match support {
         GlobalSupport::Native => true,
-        GlobalSupport::Output => target == Target::Listing || operation,
-        GlobalSupport::Pagination => target == Target::Listing || operation,
-        GlobalSupport::Presentation => target != Target::Group,
+        GlobalSupport::Output => spec.honours(Global::Output),
+        GlobalSupport::Pagination => spec.honours(Global::Pagination),
+        GlobalSupport::Presentation => spec.honours(Global::Presentation),
         GlobalSupport::ErrorFormat => level
             .namespace
             .string("cli_error_format")
@@ -158,9 +146,10 @@ fn is_native_global(support: GlobalSupport, target: Target, level: &Level<'_>) -
         }
         GlobalSupport::ReadTimeout => {
             let timeout = bind_timeout(&level.namespace, "read_timeout");
-            operation && client_config::timeout_milliseconds(timeout).is_some()
+            spec.honours(Global::ReadTimeout)
+                && client_config::timeout_milliseconds(timeout).is_some()
         }
-        GlobalSupport::Query => operation,
+        GlobalSupport::Query => spec.honours(Global::Query),
         GlobalSupport::PythonOnly => false,
     }
 }

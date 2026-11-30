@@ -82,6 +82,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "command"
+version = "0.1.0"
+dependencies = [
+ "awscli-argparse",
+ "awscli-config",
+ "cli-core",
+ "format",
+ "model",
+ "pyload",
+ "serde_json",
+]
+
+[[package]]
 name = "credentials"
 version = "0.1.0"
 dependencies = [
@@ -144,6 +157,16 @@ name = "find-msvc-tools"
 version = "0.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
+
+[[package]]
+name = "format"
+version = "0.1.0"
+dependencies = [
+ "cli-core",
+ "model",
+ "pytext",
+ "timestamp",
+]
 
 [[package]]
 name = "getrandom"
@@ -294,6 +317,7 @@ dependencies = [
  "awscli-config",
  "botocore-runtime",
  "cli-core",
+ "command",
  "credentials",
  "crt",
  "endpoint-rules",

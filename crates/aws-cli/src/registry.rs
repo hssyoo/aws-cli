@@ -1,12 +1,14 @@
 //! The command roots, assembled once per invocation: the only place that
 //! lists them.
-use awscli_argparse::{tables, unpack};
+use awscli_argparse::unpack;
 use cli_core::{EnvMap, SnapshotEnv};
 use command::models::ModelSource;
 use command::{Entry, Registry};
+use s3::entry::{Host, S3Commands};
 use service_command::{ServiceSource, WaitCommands};
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::rc::Rc;
 
 /// The model source over the embedded payload and the search path the
 /// process's `AWS_DATA_PATH` and home name. A payload without the
@@ -45,23 +47,38 @@ pub fn source(env: &SnapshotEnv) -> Option<ServiceSource<'static>> {
     )
 }
 
-/// The hand-written commands overlaid on the model's roots: each service's
-/// `wait`, when there is a model source.
-pub fn entries<'s>(wait: Option<&'s WaitCommands<'s, 'static>>) -> Vec<&'s dyn Entry> {
-    wait.into_iter().map(|wait| wait as &dyn Entry).collect()
+/// The `s3` commands, over the process: the payload, the credential
+/// services both command stacks share, the CRT's platform probe and its
+/// process lock.
+pub fn s3_commands(payload: &'static [u8]) -> S3Commands {
+    S3Commands::new(Host {
+        payload,
+        services: crate::services::services,
+        probe: Rc::new(crt::runtime::platform),
+        acquire_process_lock: Rc::new(crt::process_lock::acquire),
+    })
 }
 
-/// The pinned `s3` grammar, which the router's enum path binds, the model
-/// source's tables and binder, when there is one, and the `entries` over
-/// them.
+/// The hand-written commands overlaid on the roots: the `s3` commands,
+/// and each service's `wait`, when there is a model source.
+pub fn entries<'s>(
+    s3: &'s S3Commands,
+    wait: Option<&'s WaitCommands<'s, 'static>>,
+) -> Vec<&'s dyn Entry> {
+    let wait = wait.map(|wait| wait as &dyn Entry);
+    std::iter::once(s3 as &dyn Entry).chain(wait).collect()
+}
+
+/// The model source's tables and binder, when there is one, and the
+/// `entries` over them.
 pub fn registry<'s>(
     source: Option<&'s ServiceSource<'static>>,
     entries: &'s [&'s dyn Entry],
 ) -> Registry<'s> {
     match source {
-        Some(source) => Registry::new(&[&tables::S3], Some(source.models()))
+        Some(source) => Registry::new(Some(source.models()))
             .with_binder(source)
             .with_entries(entries),
-        None => Registry::new(&[&tables::S3], None).without_models(),
+        None => Registry::new(None).without_models().with_entries(entries),
     }
 }

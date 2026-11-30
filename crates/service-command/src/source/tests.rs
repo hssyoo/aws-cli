@@ -28,7 +28,6 @@ fn a_bound_operation_needs_its_service_s_client() -> crate::testing::Result<()> 
         run.needs,
         Needs {
             service: "sts".into(),
-            reads_s3_settings: false,
         }
     );
     Ok(())

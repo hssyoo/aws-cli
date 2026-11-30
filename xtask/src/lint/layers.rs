@@ -114,9 +114,8 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     // the command API, the client and the CLI's error rendering.
     ("service-command", 4, SERVICE_COMMAND),
     // L5: routing. The binary assembles the registry, and the router
-    // resolves a parse against it (its `command` edge). Its `s3` edge
-    // stays only while the s3 commands keep the router's own enum path,
-    // not `command::Entry`.
+    // resolves a parse against it (its `command` edge); it names no
+    // command crate.
     ("cli-router", 5, ROUTER),
     // L6: the binary and the embedded interpreter.
     ("aws-cli", 6, BINARY),
@@ -317,6 +316,7 @@ const S3: &[&str] = &[
     "awscli-config",
     "botocore-runtime",
     "cli-core",
+    "command",
     "credentials",
     "crt",
     "endpoint-rules",
@@ -333,7 +333,6 @@ const ROUTER: &[&str] = &[
     "cli-core",
     "command",
     "credentials",
-    "s3",
 ];
 const BINARY: &[&str] = &[
     "awscli-argparse",
