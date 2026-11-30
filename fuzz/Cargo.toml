@@ -17,6 +17,7 @@ model = { path = "../crates/model", features = ["testing"] }
 timestamp = { path = "../crates/timestamp", features = ["testing"] }
 awscli-argparse = { path = "../crates/awscli-argparse", features = ["testing"] }
 endpoint-rules = { path = "../crates/endpoint-rules" }
+expat-xml = { path = "../crates/expat-xml", features = ["testing"] }
 
 [[bin]]
 name = "pool_reservations"
@@ -91,6 +92,13 @@ bench = false
 [[bin]]
 name = "error_body"
 path = "fuzz_targets/error_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "expat_xml"
+path = "fuzz_targets/expat_xml.rs"
 test = false
 doc = false
 bench = false
