@@ -120,7 +120,6 @@ test_config_resolution.py::test_config_unknown_cli_format_fails_before_request[b
 
 # Ports of upstream's TestCPCommand whose CRT client variant native does not
 # match (tests/functional/s3/test_cp_command.py).
-s3/test_cp_requests.py::test_operations_used_in_recursive_download[crt]  # defect: the AWS CLI reads the empty listing `<ListBucketResult xmlns="..." />` and exits 0 after one ListObjectsV2; native cannot parse the self-closing element, retries it as a 500, and exits 1
 s3/test_cp_requests.py::test_crt_download_to_dev_null_fails_creating_its_temporary_file  # defect: upstream's CRT client fails to create its temporary file beside /dev/null before its first request and reports `43 (AWS_ERROR_NO_PERMISSION)`; native sends its HeadObject and GetObject first
 
 # Ports of upstream's s3 mv/rm CRT client tests: botocore, not the CRT

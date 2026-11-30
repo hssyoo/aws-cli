@@ -11,7 +11,6 @@ mod tests;
 use crt_sys::{self as ffi, native as c};
 #[cfg(test)]
 pub(crate) use driver::{Action, NextActionInputs, next_action};
-pub(super) use parse::{parse_document, xml_text};
 pub use probe::{ProbeState, TokenProbe};
 pub use stats::{ListPhaseStats, ListStats};
 use std::time::Instant;

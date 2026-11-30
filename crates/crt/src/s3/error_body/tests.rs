@@ -5,8 +5,8 @@ type Text = Option<Vec<u8>>;
 fn read_text(body: &[u8]) -> Option<(Text, Text)> {
     let fields = read(body)?;
     Some((
-        fields.code.map(Field::text),
-        fields.message.map(Field::text),
+        fields.code.map(String::into_bytes),
+        fields.message.map(String::into_bytes),
     ))
 }
 
@@ -69,8 +69,8 @@ fn text_decodes_references_reads_cdata_literally_and_normalizes_line_ends() {
 fn documents_expat_rejects_have_no_fields() {
     let nested_too_deep = format!(
         "<Error>{}{}</Error>",
-        "<a>".repeat(DEPTH_MAX),
-        "</a>".repeat(DEPTH_MAX)
+        "<a>".repeat(expat_xml::MAX_DEPTH),
+        "</a>".repeat(expat_xml::MAX_DEPTH)
     );
     let bodies: [&[u8]; 43] = [
         b"",
@@ -120,7 +120,7 @@ fn documents_expat_rejects_have_no_fields() {
     for body in bodies {
         assert_eq!(read_text(body), None, "{}", String::from_utf8_lossy(body));
     }
-    let nested = DEPTH_MAX - 1;
+    let nested = expat_xml::MAX_DEPTH - 1;
     let deepest = format!(
         "<Error>{}{}</Error>",
         "<a>".repeat(nested),
@@ -147,4 +147,38 @@ fn fuzz_read_and_text_replay_the_corpus_and_a_seeded_sweep() {
         }
     }
     crate::testing::sweep(256, fuzz_read);
+}
+
+/// Where the CRT's hand-written reader and expat differed, the body now
+/// reads as expat reads it; `expat_xml`'s oracle test parses each of these
+/// documents with CPython too.
+#[test]
+fn bodies_the_readers_disagreed_on_read_as_expat_reads_them() {
+    let code = |code: &str| Some((Some(code.as_bytes().to_vec()), None));
+    for (body, expected) in [
+        // An entity the internal subset declares expands.
+        (
+            &b"<!DOCTYPE Error [<!ENTITY c \"AccessDenied\">]><Error><Code>&c;</Code></Error>"[..],
+            code("AccessDenied"),
+        ),
+        // A bound prefix is read by local name; an unbound one is an error.
+        (
+            b"<Error xmlns:x=\"u\"><x:Code>AccessDenied</x:Code></Error>",
+            code("AccessDenied"),
+        ),
+        (b"<Error><x:Code>AccessDenied</x:Code></Error>", None),
+        // A root in a namespace is not botocore's `Error`.
+        (
+            b"<Error xmlns=\"u\"><Code>AccessDenied</Code></Error>",
+            Some((None, None)),
+        ),
+        (
+            b"<Error a=\"1\" a=\"2\"><Code>AccessDenied</Code></Error>",
+            None,
+        ),
+        ("<Error><Code\u{d7}/></Error>".as_bytes(), None),
+        (b"<?xml version=\"2.0\"?><Error/>", None),
+    ] {
+        assert_eq!(read_text(body), expected, "{}", body.escape_ascii());
+    }
 }
