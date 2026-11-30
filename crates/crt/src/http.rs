@@ -45,13 +45,12 @@
 //!   connection ending before its response, which botocore raises as
 //!   `ConnectionClosedError` (urllib3 retries nothing itself: botocore
 //!   passes `Retry(False)`), and standard retries then try again.
-//! - **The one difference**: `http.client` also closes after a response
-//!   that says `HTTP/1.0` without `Connection: keep-alive`. aws-c-http
-//!   parses the status line's version and keeps none of it, so such a
-//!   connection is reused when the server leaves it open; a server that
-//!   closes it, as HTTP/1.0 servers do, is found by the check above. One
-//!   that leaves it open but serves no second request on it fails that
-//!   request as a connection that ended, which standard retries try again.
+//! - **HTTP/1.0**: a response that says `HTTP/1.0` ends its connection
+//!   unless it asks to persist (a `Keep-Alive` header with a value, or
+//!   `keep-alive` in `Connection` or `Proxy-Connection`), as
+//!   `http.client`'s `_check_close` decides, whether or not the server
+//!   closes it. aws-c-http keeps none of the status line's version, so the
+//!   shim reads it off the response as it arrives.
 //!
 //! A request's body is framed here, as botocore and `http.client` frame
 //! it ([`Request::body`]). A response is read whole: its status, its

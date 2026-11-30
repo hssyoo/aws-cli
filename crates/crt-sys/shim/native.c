@@ -788,6 +788,122 @@ static bool s_connection_dropped(struct aws_http_connection *connection) {
 #endif
 }
 
+/* Whether a response said `HTTP/1.0`, which aws-c-http parses and keeps none of (h1_decoder.c),
+ * while `http.client` closes the connection after such a response unless it asks to persist
+ * (HTTPResponse._check_close). A pass-through handler just left of the connection's HTTP handler
+ * reads the version off the status line of each response's final head, the heads of informational
+ * (1xx) responses skipped as aws-c-http skips them, and passes every byte on untouched.
+ *
+ * It is put in on a connection's first request, on the connection's own thread (the manager hands
+ * connections over there), and re-armed before each request, which is sent on that thread too, so
+ * no byte of the response is read before it is armed. The pool's connections are made without
+ * read back-pressure (the manager's `enable_read_back_pressure` is left false), so its window,
+ * which it passes on, holds nothing back. The channel frees it with the connection. */
+enum zaws_head_state { ZAWS_HEAD_OFF, ZAWS_HEAD_READING, ZAWS_HEAD_DONE };
+struct zaws_head_sniffer {
+    struct aws_channel_handler handler;
+    enum zaws_head_state state;
+    /* The head's first bytes, "HTTP/1.x NNN", and its last four, to find the blank line. */
+    uint8_t start[12];
+    size_t start_len;
+    uint32_t tail;
+    bool http_1_0;
+};
+static void s_head_sniff(struct zaws_head_sniffer *s, struct aws_byte_cursor data) {
+    for (size_t i = 0; i < data.len && s->state == ZAWS_HEAD_READING; i++) {
+        if (s->start_len < sizeof(s->start)) s->start[s->start_len++] = data.ptr[i];
+        s->tail = (s->tail << 8) | data.ptr[i];
+        if (s->tail != 0x0d0a0d0a) continue;
+        if (s->start_len > 9 && s->start[9] == '1') {
+            s->start_len = 0;
+            s->tail = 0;
+            continue;
+        }
+        s->http_1_0 = s->start_len >= 8 && !memcmp(s->start, "HTTP/1.0", 8);
+        s->state = ZAWS_HEAD_DONE;
+    }
+}
+static int s_head_on_read(struct aws_channel_handler *handler, struct aws_channel_slot *slot, struct aws_io_message *message) {
+    s_head_sniff(handler->impl, aws_byte_cursor_from_buf(&message->message_data));
+    return aws_channel_slot_send_message(slot, message, AWS_CHANNEL_DIR_READ);
+}
+static int s_head_on_write(struct aws_channel_handler *handler, struct aws_channel_slot *slot, struct aws_io_message *message) {
+    (void)handler;
+    return aws_channel_slot_send_message(slot, message, AWS_CHANNEL_DIR_WRITE);
+}
+static int s_head_on_window(struct aws_channel_handler *handler, struct aws_channel_slot *slot, size_t size) {
+    (void)handler;
+    return aws_channel_slot_increment_read_window(slot, size);
+}
+static int s_head_on_shutdown(struct aws_channel_handler *handler, struct aws_channel_slot *slot, enum aws_channel_direction dir, int error, bool free_scarce_resources_immediately) {
+    (void)handler;
+    return aws_channel_slot_on_handler_shutdown_complete(slot, dir, error, free_scarce_resources_immediately);
+}
+static size_t s_head_window(struct aws_channel_handler *handler) {
+    (void)handler;
+    return SIZE_MAX;
+}
+static size_t s_head_overhead(struct aws_channel_handler *handler) {
+    (void)handler;
+    return 0;
+}
+static void s_head_destroy(struct aws_channel_handler *handler) {
+    aws_mem_release(handler->alloc, handler->impl);
+}
+static struct aws_channel_handler_vtable s_head_sniffer_vtable = {
+    .process_read_message = s_head_on_read, .process_write_message = s_head_on_write,
+    .increment_read_window = s_head_on_window, .shutdown = s_head_on_shutdown,
+    .initial_window_size = s_head_window, .message_overhead = s_head_overhead, .destroy = s_head_destroy,
+};
+/* The connection's sniffer, put in if it has none, armed for the next response; NULL if it could
+ * not be put in, when the connection is kept as aws-c-http would keep it. */
+static struct zaws_head_sniffer *s_head_sniffer_arm(struct aws_http_connection *connection) {
+    struct aws_channel *channel = aws_http_connection_get_channel(connection);
+    struct aws_channel_slot *http = channel ? aws_channel_get_first_slot(channel) : NULL;
+    while (http && http->adj_right) http = http->adj_right;
+    if (!http || !http->adj_left || !aws_channel_thread_is_callers_thread(channel)) return NULL;
+    struct aws_channel_handler *left = http->adj_left->handler;
+    struct zaws_head_sniffer *s = left && left->vtable == &s_head_sniffer_vtable ? left->impl : NULL;
+    if (!s) {
+        struct aws_allocator *allocator = rust_crt_allocator();
+        s = aws_mem_calloc(allocator, 1, sizeof(*s));
+        struct aws_channel_slot *slot = s ? aws_channel_slot_new(channel) : NULL;
+        if (!slot) {
+            aws_mem_release(allocator, s);
+            return NULL;
+        }
+        s->handler = (struct aws_channel_handler){ .vtable = &s_head_sniffer_vtable, .alloc = allocator, .impl = s };
+        aws_channel_slot_insert_left(http, slot);
+        aws_channel_slot_set_handler(slot, &s->handler);
+    }
+    s->state = ZAWS_HEAD_READING;
+    s->start_len = 0;
+    s->tail = 0;
+    s->http_1_0 = false;
+    return s;
+}
+/* `http.client`'s test that an HTTP/1.0 response persists, on the first header of each name, as
+ * `Message.get` reads it: a `Keep-Alive` with a value, or `keep-alive` in `Connection` or in
+ * `Proxy-Connection`, compared without case. */
+static bool s_contains_keep_alive(struct aws_byte_cursor value) {
+    struct aws_byte_cursor token = aws_byte_cursor_from_c_str("keep-alive");
+    for (size_t i = 0; i + token.len <= value.len; i++) {
+        struct aws_byte_cursor at = { .ptr = value.ptr + i, .len = token.len };
+        if (aws_byte_cursor_eq_ignore_case(&at, &token)) return true;
+    }
+    return false;
+}
+enum { ZAWS_SEEN_KEEP_ALIVE = 1, ZAWS_SEEN_CONNECTION = 2, ZAWS_SEEN_PROXY_CONNECTION = 4 };
+static bool s_header_persists(unsigned *seen, const struct aws_http_header *header) {
+    static const char *names[] = { "keep-alive", "connection", "proxy-connection" };
+    for (unsigned i = 0; i < AWS_ARRAY_SIZE(names); i++) {
+        if (!aws_byte_cursor_eq_c_str_ignore_case(&header->name, names[i]) || (*seen & (1u << i))) continue;
+        *seen |= 1u << i;
+        return i == 0 ? header->value.len > 0 : s_contains_keep_alive(header->value);
+    }
+    return false;
+}
+
 /* One zaws_http_request, from signing to its stream's completion. The caller and the CRT each hold
  * a reference. `lock` guards `connection` and `cancelled`, which zaws_http_cancel reads on the
  * caller's thread while the CRT's threads write them. */
@@ -808,6 +924,11 @@ struct zaws_http_call {
     /* The connection the pool handed over, until the stream completes or fails to start. */
     struct aws_http_connection *connection;
     bool cancelled;
+    /* The connection's sniffer, NULL when it has none; the response's persistence headers seen,
+     * and whether one asked to persist; and whether the response ends its connection. */
+    struct zaws_head_sniffer *sniffer;
+    unsigned persistence_seen;
+    bool persists, closes;
     zaws_http_event_fn *event;
     zaws_http_finish_fn *finish;
     void *data;
@@ -833,7 +954,7 @@ static void s_http_release_connection(struct zaws_http_call *call) {
     aws_mutex_lock(&call->lock);
     struct aws_http_connection *connection = call->connection;
     call->connection = NULL;
-    bool reusable = !call->error && !call->cancelled && !call->pool->single_use;
+    bool reusable = !call->error && !call->cancelled && !call->closes && !call->pool->single_use;
     aws_mutex_unlock(&call->lock);
     if (connection) {
         if (reusable) {
@@ -862,6 +983,7 @@ static int s_http_on_headers(struct aws_http_stream *stream, enum aws_http_heade
         return AWS_OP_SUCCESS;
     }
     for (size_t i = 0; i < count; i++) {
+        if (s_header_persists(&call->persistence_seen, &headers[i])) call->persists = true;
         struct zaws_header header = { .name = headers[i].name, .value = headers[i].value };
         call->event(ZAWS_HTTP_HEADERS, &header, (struct aws_byte_cursor){0}, call->data);
     }
@@ -877,6 +999,9 @@ static void s_http_on_stream_complete(struct aws_http_stream *stream, int error,
     struct zaws_http_call *call = data;
     call->error = error;
     if (!error && aws_http_stream_get_incoming_response_status(stream, &call->status)) call->error = aws_last_error();
+    /* Runs on the connection's thread, which the sniffer reads on. */
+    struct zaws_head_sniffer *s = call->sniffer;
+    call->closes = s && s->state == ZAWS_HEAD_DONE && s->http_1_0 && !call->persists;
     aws_http_stream_release(stream);
     s_http_release_connection(call);
 }
@@ -887,6 +1012,9 @@ static void s_http_send(struct zaws_http_call *call, struct aws_http_connection 
         .on_response_headers = s_http_on_headers, .on_response_body = s_http_on_body,
         .on_complete = s_http_on_stream_complete,
     };
+    call->sniffer = s_head_sniffer_arm(connection);
+    call->persistence_seen = 0;
+    call->persists = false;
     struct aws_http_stream *stream = aws_http_connection_make_request(connection, &options);
     if (!stream || aws_http_stream_activate(stream)) {
         /* aws-c-http refused the request itself, a header value it will not send among others. */
