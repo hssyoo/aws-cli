@@ -561,24 +561,23 @@ fn a_replaced_operation_keeps_its_place_and_is_no_operation() -> Result<()> {
     })
 }
 
+/// The model operation `command operation` runs, by its model name.
+fn model_name(source: &ModelSource<'_>, command: &str, operation: &str) -> Option<String> {
+    let service = source.service(command)?;
+    service
+        .operation(operation)
+        .map(|found| found.name().to_owned())
+}
+
 /// A name set to a model operation runs that operation under the new name,
-/// in the new name's place: cloudwatch's otel names after its operations,
-/// the o-tel ones kept; signin's oauth2 names, the renamed o-auth2 ones
-/// gone; agent-toolkit's three kept operations, two renamed, then its
-/// hand-written commands, which are no operation.
+/// in the new name's place: cloudwatch's otel names come after its
+/// operations, and the o-tel ones stay.
 #[test]
-fn a_renamed_operation_runs_under_its_new_name() -> Result<()> {
+fn cloudwatch_s_otel_names_run_the_o_tel_operations() -> Result<()> {
     with_source(None, |source| {
-        let service = |command| {
-            source
-                .service(command)
-                .unwrap_or_else(|| panic!("{command}"))
-        };
-        let model_name = |command, operation| {
-            let found = service(command).operation(operation);
-            found.map(|found| found.name().to_owned())
-        };
-        let cloudwatch = service("cloudwatch");
+        let cloudwatch = source
+            .service("cloudwatch")
+            .unwrap_or_else(|| panic!("cloudwatch"));
         let tail = &cloudwatch.choices[cloudwatch.choices.len() - 4..];
         assert_eq!(
             tail,
@@ -590,32 +589,39 @@ fn a_renamed_operation_runs_under_its_new_name() -> Result<()> {
             ]
         );
         for name in ["get-otel-enrichment", "get-o-tel-enrichment"] {
-            let found = model_name("cloudwatch", name);
+            let found = model_name(source, "cloudwatch", name);
             assert_eq!(found.as_deref(), Some("GetOTelEnrichment"), "{name}");
             assert!(source.table("cloudwatch", name).is_some(), "{name}");
         }
-        let found = model_name("cloudwatch", "update-otel-enrichment");
+        let found = model_name(source, "cloudwatch", "update-otel-enrichment");
         assert_eq!(found.as_deref(), Some("UpdateOTelEnrichment"));
-        assert_eq!(
-            model_name("signin", "create-oauth2-token-with-iam").as_deref(),
-            Some("CreateOAuth2TokenWithIAM")
-        );
-        assert_eq!(
-            model_name("signin", "create-o-auth2-token").as_deref(),
-            Some("CreateOAuth2Token")
-        );
-        let signin = service("signin");
-        assert!(
-            !signin
-                .choices
-                .contains(&"create-o-auth2-token-with-iam".to_owned())
-        );
-        assert!(
-            source
-                .table("signin", "create-o-auth2-token-with-iam")
-                .is_none()
-        );
-        let toolkit = service("agent-toolkit");
+    })
+}
+
+/// signin's oauth2 names run the o-auth2 operations; the renamed o-auth2
+/// names leave, and create-o-auth2-token stays.
+#[test]
+fn signin_s_oauth2_names_replace_the_o_auth2_ones() -> Result<()> {
+    with_source(None, |source| {
+        let found = model_name(source, "signin", "create-oauth2-token-with-iam");
+        assert_eq!(found.as_deref(), Some("CreateOAuth2TokenWithIAM"));
+        let found = model_name(source, "signin", "create-o-auth2-token");
+        assert_eq!(found.as_deref(), Some("CreateOAuth2Token"));
+        let signin = source.service("signin").unwrap_or_else(|| panic!("signin"));
+        let gone = "create-o-auth2-token-with-iam";
+        assert!(!signin.choices.iter().any(|name| name == gone));
+        assert!(source.table("signin", gone).is_none());
+    })
+}
+
+/// agent-toolkit keeps three operations, two renamed, then sets its
+/// hand-written commands, which are no operation.
+#[test]
+fn agent_toolkit_keeps_three_operations_then_its_commands() -> Result<()> {
+    with_source(None, |source| {
+        let toolkit = source
+            .service("agent-toolkit")
+            .unwrap_or_else(|| panic!("agent-toolkit"));
         assert_eq!(
             toolkit.choices,
             [
@@ -638,10 +644,8 @@ fn a_renamed_operation_runs_under_its_new_name() -> Result<()> {
                 "list-available-skills"
             ]
         );
-        assert_eq!(
-            model_name("agent-toolkit", "list-available-skills").as_deref(),
-            Some("ListSkills")
-        );
+        let found = model_name(source, "agent-toolkit", "list-available-skills");
+        assert_eq!(found.as_deref(), Some("ListSkills"));
         assert!(source.table("agent-toolkit", "get-skill-file").is_none());
     })
 }
