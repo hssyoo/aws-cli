@@ -1,7 +1,8 @@
 use super::*;
 
 /// The payload's bundle is trusted only for the embedded setting, and a
-/// configured file always wins.
+/// configured file always wins. The trust is the transport's own type,
+/// which the binary's transport factory receives.
 #[test]
 fn trust_follows_the_setting_and_the_payload() {
     let mut settings = ClientSettings::new("zquery.get-thing");

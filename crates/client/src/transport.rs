@@ -4,7 +4,7 @@
 pub use http_wire::{Timeouts, Transport, TransportError, Trust};
 
 #[cfg(test)]
-mod crt;
+pub mod crt;
 
 #[cfg(test)]
 mod tests;
