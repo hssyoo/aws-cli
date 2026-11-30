@@ -92,7 +92,8 @@ pub enum Consumer {
     /// The CLI's credential chain, the `credentials` crate, which
     /// `s3::credentials` walks for a command that signs.
     Credentials,
-    /// The model source, which reads botocore's search path (`Loader`).
+    /// The model source and the s3 commands' endpoint rules
+    /// (`s3::endpoint_rules`), which read botocore's search path (`Loader`).
     Models,
     /// The router's output stage (`command::OutputSettings::resolve`).
     Output,
@@ -983,11 +984,13 @@ pub const SETTINGS: &[Setting] = &[
         matching: Match::Present,
         scope: Scope::All,
     },
+    // The model source and the s3 commands' endpoint rules both load over
+    // the search path it names.
     Setting {
         source: Source::Env("AWS_DATA_PATH"),
         support: Support::Honored(Consumer::Models),
         matching: Match::Present,
-        scope: Scope::Service,
+        scope: Scope::All,
     },
     // botocore reads it only for a service with an endpoint-discovery
     // operation (`_register_endpoint_discovery`). Its default, `auto`

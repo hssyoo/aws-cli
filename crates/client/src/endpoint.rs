@@ -9,12 +9,14 @@
 //! botocore ships, only s3control's returns them.
 use crate::admission::Unsupported;
 use crate::error::CallError;
-use endpoint_rules::{DecodeError, EvalValue, Library, Outcome, Params, Partitions, Program};
+use botocore_runtime::region::normalize_fips_region;
+use endpoint_rules::{
+    DecodeError, EvalError, EvalValue, Library, Outcome, Params, Partitions, Program,
+};
 use model::schema::{OperationSchema, ServiceSchema};
 use model::shapes::Model;
 use model::source::{Kind, LoadError, Source, load_data_bytes, load_service_bytes};
 use model::value::Value;
-use botocore_runtime::region::normalize_fips_region;
 use std::sync::{Arc, OnceLock};
 
 /// A rule parameter's value, of a kind a rule set declares.
@@ -108,9 +110,11 @@ pub struct EndpointData {
     legacy: Option<Arc<LegacyDocument>>,
 }
 
-/// `endpoints.json`'s bytes and, once parsed, what the client reads of it.
+/// `endpoints.json`'s bytes and, once parsed, what the legacy resolver
+/// reads of it for one service: the client's own resolution, and the s3
+/// commands' client endpoint ([`LegacyDocument::hostname`]).
 #[derive(Debug)]
-struct LegacyDocument {
+pub struct LegacyDocument {
     bytes: Vec<u8>,
     prefix: String,
     parsed: OnceLock<Option<Legacy>>,
@@ -126,6 +130,22 @@ struct Legacy {
 }
 
 impl LegacyDocument {
+    /// `endpoints.json`'s bytes, for the service whose endpoint prefix, its
+    /// key there, is `prefix`; parsed only once something reads it.
+    pub fn new(bytes: Vec<u8>, prefix: &str) -> Self {
+        Self {
+            bytes,
+            prefix: prefix.to_owned(),
+            parsed: OnceLock::new(),
+        }
+    }
+    /// The hostname `EndpointResolver.construct_endpoint` gives `region`
+    /// with no variant, where the service's endpoint there overrides it
+    /// (`hostname`, expanded as `_expand_template` does); `None` where the
+    /// partition's template applies, or for a document it cannot read.
+    pub fn hostname(&self, region: &str) -> Option<String> {
+        self.get()?.partitions.as_ref()?.hostname(region)
+    }
     /// The parsed document; `None` for one that is not the JSON its kind is.
     fn get(&self) -> Option<&Legacy> {
         self.parsed
@@ -170,13 +190,8 @@ impl EndpointData {
     ) -> Result<Self, DataError> {
         let rules = rules.into();
         let parameters = parameter_defs(&rules)?;
-        let legacy = endpoints.map(|(bytes, prefix)| {
-            Arc::new(LegacyDocument {
-                bytes: bytes.to_vec(),
-                prefix: prefix.to_owned(),
-                parsed: OnceLock::new(),
-            })
-        });
+        let legacy =
+            endpoints.map(|(bytes, prefix)| Arc::new(LegacyDocument::new(bytes.to_vec(), prefix)));
         Ok(Self {
             rules,
             partitions: partitions.into(),
@@ -699,7 +714,7 @@ pub fn resolve(
             Err(CallError::Unsupported(Unsupported::EndpointHeaders))
         }
         Outcome::Endpoint(endpoint) => Ok(ResolvedEndpoint {
-            auth_schemes: schemes_of(&endpoint.properties),
+            auth_schemes: auth_schemes(&endpoint.properties),
             url: endpoint.url,
         }),
         Outcome::Error(message) => Err(CallError::Endpoint(rule_error_text(&message))),
@@ -718,15 +733,26 @@ pub(crate) fn evaluate<'a>(
     params: impl IntoIterator<Item = (&'a str, &'a ParamValue)>,
 ) -> Result<Outcome, String> {
     let (program, partitions) = data.decoded().map_err(ToString::to_string)?;
+    evaluate_rules(program, partitions, params).map_err(|error| error.to_string())
+}
+
+/// [`evaluate`] over a rule set and partitions already decoded, which the
+/// s3 commands hold for a command's every request.
+///
+/// # Errors
+/// A rule set the engine cannot evaluate.
+pub fn evaluate_rules<'a>(
+    program: &Program,
+    partitions: &Partitions,
+    params: impl IntoIterator<Item = (&'a str, &'a ParamValue)>,
+) -> Result<Outcome, EvalError> {
     let mut args = Params::new(program);
     for (name, value) in params {
         if let Some(def) = program.param(name) {
             args.set(def.slot(), eval_value(value));
         }
     }
-    program
-        .evaluate(&args, &Library { partitions })
-        .map_err(|error| error.to_string())
+    program.evaluate(&args, &Library { partitions })
 }
 
 fn eval_value(value: &ParamValue) -> EvalValue {
@@ -754,7 +780,7 @@ fn rule_error_text(message: &str) -> String {
 
 /// The `authSchemes` of a resolved endpoint's properties: each entry's
 /// strings and flag, a member of another type left unset.
-fn schemes_of(properties: &serde_json::Value) -> Vec<SchemeProps> {
+pub fn auth_schemes(properties: &serde_json::Value) -> Vec<SchemeProps> {
     let Some(schemes) = properties.get("authSchemes").and_then(|v| v.as_array()) else {
         return Vec::new();
     };

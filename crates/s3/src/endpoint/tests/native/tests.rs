@@ -213,7 +213,7 @@ fn legacy_external_region_client_host_keeps_its_hostname_override() -> TestResul
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn proxy_bypass_uses_the_legacy_external_region_client_host() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     let environment = cli_core::proxy::Environment {
         https: cli_core::proxy::Pair {
             upper: Some("http://proxy:8080"),
@@ -228,7 +228,7 @@ fn proxy_bypass_uses_the_legacy_external_region_client_host() -> TestResult {
     for bucket in [None, Some("bucket")] {
         for region in ["s3-external-1", "us-west-2"] {
             let endpoint = test_resolve(
-                view,
+                rules,
                 region,
                 bucket,
                 Options {
@@ -256,7 +256,7 @@ fn proxy_bypass_uses_the_legacy_external_region_client_host() -> TestResult {
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn refused_requests_retain_the_independent_client_endpoint() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     let cases = [
         (
             "us-west-2",
@@ -298,7 +298,7 @@ fn refused_requests_retain_the_independent_client_endpoint() -> TestResult {
         ),
     ];
     for (region, bucket, options, url) in cases {
-        let error = expect_rule_error(resolve(view, region, Some(bucket), options)?)?;
+        let error = expect_rule_error(resolve(rules, region, Some(bucket), options)?)?;
         assert_eq!(error.client_url.as_deref(), Some(url));
     }
     Ok(())
@@ -315,10 +315,10 @@ type ClientHostCase<'a> = (
 
 fn check_client_hosts(cases: &[ClientHostCase<'_>]) -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     for &(region, bucket, selection, options, request, client) in cases {
         let resolved = test_resolve(
-            view,
+            rules,
             region,
             bucket,
             Options {
@@ -328,7 +328,7 @@ fn check_client_hosts(cases: &[ClientHostCase<'_>]) -> TestResult {
         )?;
         assert_eq!(String::from_utf8_lossy(&resolved.url), request);
         assert_eq!(resolved.client_netloc.as_deref(), Some(client), "{request}");
-        let plain = test_resolve(view, region, bucket, options)?;
+        let plain = test_resolve(rules, region, bucket, options)?;
         assert_eq!(plain.url, resolved.url);
         assert_eq!(plain.client_netloc, None, "{request}");
     }
@@ -439,7 +439,7 @@ fn configured_pseudo_regions_normalize_request_and_client_hosts() -> TestResult 
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn configured_endpoint_validation_precedes_request_rule_errors() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     for (region, bucket, options) in [
         ("bad!", "bucket", Options::default()),
         (
@@ -469,7 +469,7 @@ fn configured_endpoint_validation_precedes_request_rule_errors() -> TestResult {
         ),
     ] {
         assert!(matches!(
-            resolve(view, region, Some(bucket), options),
+            resolve(rules, region, Some(bucket), options),
             Err(EndpointError::InvalidEndpoint)
         ));
     }
@@ -480,7 +480,7 @@ fn configured_endpoint_validation_precedes_request_rule_errors() -> TestResult {
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn request_rule_errors_keep_the_target_translation_and_precedence() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     for (options, expected) in [
         (
             Options {
@@ -506,14 +506,14 @@ fn request_rule_errors_keep_the_target_translation_and_precedence() -> TestResul
             "A custom endpoint cannot be combined with S3 Accelerate",
         ),
     ] {
-        let resolved = resolve(view, "us-east-1", Some("bucket.with.dots"), options)?;
+        let resolved = resolve(rules, "us-east-1", Some("bucket.with.dots"), options)?;
         assert_eq!(expect_rule_error(resolved)?.message, expected);
     }
     Ok(())
 }
 
 fn configured_endpoint(
-    view: pyload::View<'_>,
+    rules: &crate::endpoint_rules::Rules,
     region: &str,
     bucket: Option<&str>,
     endpoint: Option<&str>,
@@ -521,12 +521,12 @@ fn configured_endpoint(
     env: &[(&str, &str)],
 ) -> Result<Endpoint, Box<dyn std::error::Error>> {
     expect_endpoint(configured_resolution(
-        view, region, bucket, endpoint, client, env,
+        rules, region, bucket, endpoint, client, env,
     )?)
 }
 
 fn configured_resolution(
-    view: pyload::View<'_>,
+    rules: &crate::endpoint_rules::Rules,
     region: &str,
     bucket: Option<&str>,
     endpoint: Option<&str>,
@@ -539,7 +539,7 @@ fn configured_resolution(
         .collect();
     let files = awscli_config::ParsedFiles::parse(Default::default());
     resolve_configured(
-        view,
+        rules,
         &env,
         &files,
         region,
@@ -558,11 +558,11 @@ fn configured_resolution(
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn configured_addressing_modes_cover_custom_hosts_and_bucket_forms() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     for &(bucket, endpoint, style, expected) in CONFIGURED_ADDRESSING_CASES {
         let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
         client.addressing_style.value = style;
-        let result = configured_endpoint(view, "us-east-1", Some(bucket), endpoint, &client, &[])?;
+        let result = configured_endpoint(rules, "us-east-1", Some(bucket), endpoint, &client, &[])?;
         assert_eq!(result.url, expected.as_bytes());
     }
     Ok(())
@@ -572,7 +572,7 @@ fn configured_addressing_modes_cover_custom_hosts_and_bucket_forms() -> TestResu
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn configured_pseudo_regions_follow_fips_for_each_addressing_style() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     let local = Some("http://localhost:4566");
     for (region, bucket, endpoint, style, expected) in [
         (
@@ -613,7 +613,7 @@ fn configured_pseudo_regions_follow_fips_for_each_addressing_style() -> TestResu
     ] {
         let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
         client.addressing_style.value = style;
-        let result = configured_endpoint(view, region, Some(bucket), endpoint, &client, &[])?;
+        let result = configured_endpoint(rules, region, Some(bucket), endpoint, &client, &[])?;
         assert_eq!(String::from_utf8_lossy(&result.url), expected);
     }
     Ok(())
@@ -623,25 +623,25 @@ fn configured_pseudo_regions_follow_fips_for_each_addressing_style() -> TestResu
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn configured_acceleration_preserves_bucketless_and_refused_request_rules() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
     client.use_accelerate_endpoint.value = true;
     for style in [AddressingStyle::Auto, AddressingStyle::Path] {
         client.addressing_style.value = style;
         for region in ["us-east-1", "us-west-2"] {
             assert_eq!(
-                configured_endpoint(view, region, Some("bucket"), None, &client, &[])?.url,
+                configured_endpoint(rules, region, Some("bucket"), None, &client, &[])?.url,
                 b"https://bucket.s3-accelerate.amazonaws.com"
             );
         }
     }
     assert_eq!(
-        configured_endpoint(view, "us-east-1", None, None, &client, &[])?.url,
+        configured_endpoint(rules, "us-east-1", None, None, &client, &[])?.url,
         b"https://s3.us-east-1.amazonaws.com"
     );
     assert_eq!(
         configured_endpoint(
-            view,
+            rules,
             "us-east-1",
             Some("bucket"),
             None,
@@ -651,7 +651,7 @@ fn configured_acceleration_preserves_bucketless_and_refused_request_rules() -> T
         .url,
         b"https://bucket.s3-accelerate.dualstack.amazonaws.com"
     );
-    check_acceleration_refusals(view, &client)?;
+    check_acceleration_refusals(rules, &client)?;
     Ok(())
 }
 
@@ -659,7 +659,7 @@ fn configured_acceleration_preserves_bucketless_and_refused_request_rules() -> T
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn configured_block_dualstack_adds_to_environment_and_custom_endpoints_suppress_it() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
     for (env, block, dual) in [
         (Some("false"), true, true),
@@ -672,7 +672,8 @@ fn configured_block_dualstack_adds_to_environment_and_custom_endpoints_suppress_
             .map(|value| ("AWS_USE_DUALSTACK_ENDPOINT", value))
             .into_iter()
             .collect();
-        let endpoint = configured_endpoint(view, "us-east-1", Some("bucket"), None, &client, &env)?;
+        let endpoint =
+            configured_endpoint(rules, "us-east-1", Some("bucket"), None, &client, &env)?;
         assert_eq!(
             String::from_utf8(endpoint.url)?.contains("s3.dualstack."),
             dual
@@ -707,14 +708,14 @@ fn configured_block_dualstack_adds_to_environment_and_custom_endpoints_suppress_
     ] {
         client.addressing_style.value = style;
         assert_eq!(
-            configured_endpoint(view, "us-east-1", bucket, None, &client, env)?.url,
+            configured_endpoint(rules, "us-east-1", bucket, None, &client, env)?.url,
             expected.as_bytes()
         );
     }
     client.addressing_style.value = AddressingStyle::Auto;
     assert_eq!(
         configured_endpoint(
-            view,
+            rules,
             "us-east-1",
             Some("bucket"),
             Some("http://localhost:4566"),
@@ -804,11 +805,11 @@ const CONFIGURED_ADDRESSING_CASES: &[AddressingCase] = &[
 ];
 
 fn check_acceleration_refusals(
-    view: pyload::View<'_>,
+    rules: &crate::endpoint_rules::Rules,
     client: &crate::client_config::ClientConfig,
 ) -> TestResult {
     for bucket in ["bucket.with.dots", "a.b", "Bucket_1"] {
-        let result = configured_resolution(view, "us-east-1", Some(bucket), None, client, &[])?;
+        let result = configured_resolution(rules, "us-east-1", Some(bucket), None, client, &[])?;
         assert_eq!(
             expect_rule_error(result)?.message,
             "Path-style addressing cannot be used with S3 Accelerate"
@@ -819,7 +820,7 @@ fn check_acceleration_refusals(
         "Accelerate cannot be used with FIPS"
     );
     for region in ["us-west-2-fips", "fips-us-west-2"] {
-        let result = configured_resolution(view, region, Some("bucket"), None, client, &[])?;
+        let result = configured_resolution(rules, region, Some("bucket"), None, client, &[])?;
         assert_eq!(expect_rule_error(result)?.message, FIPS_ERROR);
     }
     Ok(())
@@ -837,7 +838,7 @@ type GlobalCase<'a> = (
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn no_configured_region_resolves_botocore_s_global_endpoint() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     let files = awscli_config::ParsedFiles::parse(Default::default());
     let client = crate::client_config::ClientConfig::new(crate::client_config::Command::Ls);
     let local = "http://localhost:4566";
@@ -885,7 +886,7 @@ fn no_configured_region_resolves_botocore_s_global_endpoint() -> TestResult {
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect();
         let resolved = expect_endpoint(resolve_configured(
-            view,
+            rules,
             &env,
             &files,
             "us-east-1",
@@ -909,7 +910,7 @@ fn no_configured_region_resolves_botocore_s_global_endpoint() -> TestResult {
 fn redirect_recipes_preserve_normalized_fips_and_the_original_override() -> TestResult {
     use crt::redirect::Resolver;
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     for (region, options, expected, netloc) in [
         (
             "fips-us-east-1",
@@ -932,7 +933,7 @@ fn redirect_recipes_preserve_normalized_fips_and_the_original_override() -> Test
         ),
     ] {
         let endpoint = test_resolve(
-            view,
+            rules,
             region,
             Some("bucket"),
             Options {
@@ -958,8 +959,8 @@ fn redirect_recipes_preserve_normalized_fips_and_the_original_override() -> Test
 fn redirect_global_client_identity_is_not_its_signing_region() -> TestResult {
     use crt::redirect::Resolver;
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
-    let endpoint = test_resolve(view, "aws-global", Some("bucket"), Options::default())?;
+    let rules = &rules_of(&bytes)?;
+    let endpoint = test_resolve(rules, "aws-global", Some("bucket"), Options::default())?;
     let recipe = endpoint.recipe.as_ref().ok_or("missing recipe")?;
     assert_eq!(recipe.client_region(), "aws-global");
     assert_eq!(endpoint.signing_region.as_deref(), Some("us-east-1"));
@@ -970,13 +971,13 @@ fn redirect_global_client_identity_is_not_its_signing_region() -> TestResult {
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn redirect_recipes_exist_only_for_supported_buckets() -> TestResult {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     let local = Options {
         endpoint: Some("http://localhost:4566"),
         ..Options::default()
     };
     assert!(
-        test_resolve(view, "us-east-1", None, local)?
+        test_resolve(rules, "us-east-1", None, local)?
             .recipe
             .is_none()
     );
@@ -984,7 +985,7 @@ fn redirect_recipes_exist_only_for_supported_buckets() -> TestResult {
         "bucket--usw2-az1--x-s3",
         "arn:aws:s3:us-west-2:123456789012:accesspoint/ap",
     ] {
-        let resolved = resolve(view, "us-west-2", Some(bucket), Options::default());
+        let resolved = resolve(rules, "us-west-2", Some(bucket), Options::default());
         assert!(
             !matches!(
                 resolved,

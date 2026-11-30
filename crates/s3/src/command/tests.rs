@@ -108,6 +108,7 @@ fn proxy_inputs_reach_options_for_the_selected_endpoint_scheme()
             client: &client,
             directory: std::path::Path::new("/"),
             payload: &bytes,
+            endpoint_rules: crate::endpoint_rules::payload_rules(&bytes),
         };
         let options = runtime_options(&context, Some("bucket"), false)?;
         assert_eq!(options.proxy_url.as_deref(), Some(expected));
@@ -157,6 +158,7 @@ fn listing_endpoint_rule_errors_reach_the_general_handler_without_a_request()
             client: &client,
             directory: std::path::Path::new("/"),
             payload: &bytes,
+            endpoint_rules: crate::endpoint_rules::payload_rules(&bytes),
         };
         let result = runtime_options(&context, Some(bucket), false);
         let error = result.err().ok_or("expected endpoint rule failure")?;
@@ -185,6 +187,7 @@ fn refused_copy(
         client: &client,
         directory: std::path::Path::new("/"),
         payload: bytes,
+        endpoint_rules: crate::endpoint_rules::payload_rules(bytes),
     };
     copy_runtime_options(&context, Some("bucket.with.dots"), false)
 }
@@ -287,6 +290,7 @@ fn bypass_resolution_distinguishes_configured_regions_from_the_sdk_default()
                 client: &client,
                 directory: std::path::Path::new("/"),
                 payload: &bytes,
+                endpoint_rules: crate::endpoint_rules::payload_rules(&bytes),
             };
             let options = runtime_options(&context, Some("bucket"), false)?;
             let bypassed = (bypass_list && !configured).then_some("s3.amazonaws.com");
@@ -406,6 +410,7 @@ fn client_proxy_bypass_uses_the_configured_client_host_for_each_scheme()
             client: &client,
             directory: std::path::Path::new("/"),
             payload: &bytes,
+            endpoint_rules: crate::endpoint_rules::payload_rules(&bytes),
         };
         let options = runtime_options(&context, bucket, false)?;
         assert_eq!(options.endpoint_url, expected_url);
@@ -436,6 +441,7 @@ fn proxy_no_verify_peer_variable_changes_no_runtime_option()
             client: &client,
             directory: std::path::Path::new("/"),
             payload: &bytes,
+            endpoint_rules: crate::endpoint_rules::payload_rules(&bytes),
         };
         // Each call walks a chain of its own, which is equal to no other.
         runtime_options(&context, Some("bucket"), false).map(|options| RuntimeOptions {
@@ -548,6 +554,7 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
             client,
             directory: std::path::Path::new("/"),
             payload: &bytes,
+            endpoint_rules: crate::endpoint_rules::payload_rules(&bytes),
         };
         copy_runtime_options(&context, Some("bucket"), false)
     };
@@ -623,6 +630,7 @@ fn credential_diagnostics_follow_selection_without_secrets() {
             globals: &globals,
             directory: Path::new("."),
             payload: &[],
+            endpoint_rules: crate::endpoint_rules::payload_rules(&[]),
             client: &ClientConfig::default(),
         };
         assert_eq!(credential_source(&ctx), source);
@@ -729,6 +737,7 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
             client: &client,
             directory: std::path::Path::new("/"),
             payload,
+            endpoint_rules: crate::endpoint_rules::payload_rules(payload),
         };
         let mut options = client_options(&client, false, None);
         embedded_ca(&context, &mut options);
@@ -775,6 +784,7 @@ fn the_chain_walks_with_the_services_the_context_injects() -> Result<(), Command
             client: &client,
             directory: std::path::Path::new("/"),
             payload: &[],
+            endpoint_rules: crate::endpoint_rules::payload_rules(&[]),
         };
         signing_credentials(&context)?;
     }

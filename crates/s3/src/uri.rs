@@ -66,21 +66,23 @@ pub struct S3ListTarget<'a> {
     pub has_prefix: bool,
 }
 
+/// A bucket the native commands name in a request: botocore's bucket
+/// syntax, and none of the names the AWS CLI itself treats apart by name.
+/// The auth scheme a bucket's endpoint resolves to is checked against the
+/// rules at the client stage (`EndpointInputs::admit`), not here.
 pub fn supports_native_bucket(bucket: &str) -> bool {
-    const SUFFIXES: [&str; 6] = [
-        "-s3alias",
-        "--ol-s3",
-        ".mrap",
-        "--x-s3",
-        "--table-s3",
-        "--op-s3",
-    ];
+    // `--x-s3`: a directory bucket (`is_s3express_bucket`), which changes
+    // what `ls`, `rm`, `sync`, `mb` and uploads do. `-s3alias` and
+    // `--op-s3`: access-point aliases `mv` resolves to their buckets
+    // (`S3PathResolver.has_underlying_s3_path`), which no native command
+    // does.
+    const NAMED_APART: [&str; 3] = ["--x-s3", "-s3alias", "--op-s3"];
     !bucket.is_empty()
         && bucket.len() <= 255
         && bucket
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
-        && !SUFFIXES.iter().any(|suffix| bucket.ends_with(suffix))
+        && !NAMED_APART.iter().any(|suffix| bucket.ends_with(suffix))
 }
 
 /// A single-object URI is a prefix URI with a nonempty key.

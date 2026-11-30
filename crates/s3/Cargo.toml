@@ -16,6 +16,9 @@ numa = { path = "../numa" }
 crt = { path = "../crt" }
 endpoint-rules = { path = "../endpoint-rules" }
 command = { path = "../command" }
+# The endpoint rules' evaluation and the readers of a resolved endpoint's
+# auth schemes and of `endpoints.json`, which both client stacks share.
+client = { path = "../client" }
 credentials = { path = "../credentials" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }

@@ -60,6 +60,7 @@ fn missing_upload_sources_preserve_raw_bytes_before_config_and_client_errors() -
         client: &client,
         directory: &directory.0,
         payload: &[],
+        endpoint_rules: crate::endpoint_rules::payload_rules(&[]),
     };
     for recursive in [false, true] {
         let mut arguments = args("local", "s3://bucket/prefix/", recursive);
@@ -110,6 +111,7 @@ fn recursive_file_source_preserves_blank_lines_and_event_prefixes() -> TestResul
         client: &ClientConfig::new(Command::Cp),
         directory: &directory.0,
         payload: &payload,
+        endpoint_rules: crate::endpoint_rules::payload_rules(&payload),
     };
     let mut arguments = args("local", "s3://bucket/prefix/", true);
     arguments.paths[0] = source.clone().into_os_string();
@@ -263,6 +265,7 @@ fn run_loopback(
         client: &client,
         directory: cwd,
         payload: &payload,
+        endpoint_rules: crate::endpoint_rules::payload_rules(&payload),
     };
     arguments.progress = false;
     arguments.quiet = false;

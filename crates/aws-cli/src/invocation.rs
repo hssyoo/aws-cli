@@ -47,7 +47,7 @@ fn route_and_dispatch(env: &SnapshotEnv, arguments: &[OsString]) -> io::Result<O
     };
     let source = crate::registry::source(env);
     let wait = source.as_ref().map(service_command::WaitCommands::new);
-    let s3_commands = crate::registry::s3_commands(payload());
+    let s3_commands = crate::registry::s3_commands(payload(), env);
     let entries = crate::registry::entries(&s3_commands, wait.as_ref());
     let registry = crate::registry::registry(source.as_ref(), &entries);
     let mut parsed = awscli_argparse::parse_os(argv, &options, &registry.tables());
