@@ -310,15 +310,6 @@ impl FailureKind {
                 text + " <subcommand> [parameters]\naws: [ERROR]: too few arguments"
             }
             Self::EndpointUrlBrackets(text) | Self::SessionInitialized(text) => text.clone(),
-            _ => self.error_text_value(),
-        }
-    }
-    #[expect(
-        clippy::unreachable,
-        reason = "error_text dispatches only the value kinds here"
-    )]
-    fn error_text_value(&self) -> String {
-        match self {
             Self::ParamfileLoad {
                 name,
                 uri,
@@ -336,7 +327,6 @@ impl FailureKind {
                 format!("Error parsing parameter '{name}': Invalid JSON:\n{value}")
             }
             Self::SchemaValidation { report } => format!("Parameter validation failed:\n{report}"),
-            _ => unreachable!("not a value failure: {}", self.name()),
         }
     }
 }
