@@ -34,6 +34,8 @@ fn numbers_are_true_as_json_loads_reads_them() -> Result<()> {
     Ok(())
 }
 
+// `json` exists only with the feature, which the workspace build turns on
+// (model and credentials ask for it), so `cargo xtask test` runs this.
 #[cfg(feature = "serde_json")]
 #[test]
 fn json_values_are_true_as_python_reads_them() -> Result<()> {
