@@ -14,7 +14,21 @@ fn bound(source: &ServiceSource<'_>, argv: &[&str]) -> std::result::Result<Bindi
         .models()
         .table(argv[0], argv[1])
         .unwrap_or_else(|| panic!("no table"));
-    bind(table, &result)
+    bind(table, &result, &shapes(source, argv[0], argv[1]))
+}
+
+/// The schemas and names a structured member of `command operation`
+/// unpacks with.
+fn shapes<'s>(source: &'s ServiceSource<'_>, command: &str, operation: &'s str) -> Shapes<'s> {
+    let service = source
+        .models()
+        .service(command)
+        .unwrap_or_else(|| panic!("no service {command}"));
+    Shapes {
+        schemas: service.model.schema(),
+        service: &service.name,
+        operation,
+    }
 }
 
 fn call(source: &ServiceSource<'_>, argv: &[&str]) -> Call {
@@ -364,7 +378,7 @@ fn max_items_precedes_only_a_later_argument_s_failure() -> Result<()> {
         let precedes = |max_items: &str, failed: &str| {
             let mut result = parsed(&source, &["zjson", "list-things", "--max-items", max_items]);
             result.stopped_dest = Some(failed.to_owned());
-            precedes_unpack_failure(table, &result)
+            precedes_unpack_failure(table, &result, &shapes(&source, "zjson", "list-things"))
         };
         assert!(precedes("0", "generate_cli_skeleton"));
         assert!(precedes("-3", "generate_cli_skeleton"));
@@ -533,7 +547,8 @@ fn a_given_streaming_blob_precedes_a_later_argument_s_failure() -> Result<()> {
             .concat();
             let mut result = parsed(&source, &argv);
             result.stopped_dest = Some(failed.to_owned());
-            precedes_unpack_failure(table, &result)
+            let shapes = shapes(&source, "zrestjson2", "put-gadget-data");
+            precedes_unpack_failure(table, &result, &shapes)
         };
         let body = ["--body", "missing"];
         assert!(precedes(&body, "generate_cli_skeleton"));
@@ -541,4 +556,88 @@ fn a_given_streaming_blob_precedes_a_later_argument_s_failure() -> Result<()> {
         assert!(!precedes(&body, "gadget_id"));
         assert!(!precedes(&body, "body"));
     })
+}
+
+fn get_thing(extra: &[&str]) -> Vec<&'static str> {
+    let argv = [&["zjson", "get-thing", "--thing-id", "a"][..], extra].concat();
+    argv.into_iter()
+        .map(|arg| &*Box::leak(arg.to_owned().into_boxed_str()))
+        .collect()
+}
+
+/// A structured member binds as `add_to_params` stores what
+/// `CLIArgument._unpack_argument` returns, in the table's order: a list,
+/// a map and a structure from shorthand, a structure from JSON (whose
+/// dicts are noted), a timestamp as its text.
+#[test]
+fn structured_members_bind_as_the_unpacker_reads_them() -> Result<()> {
+    with_models(|models| {
+        let source = crate::testing::source(models, &[]);
+        let argv = get_thing(&[
+            "--config",
+            "Name=n,Size=2",
+            "--attributes",
+            "k=v",
+            "--tags",
+            "x",
+            "y",
+            "--since",
+            "2015-08-30T12:36:00Z",
+        ]);
+        let found = call(&source, &argv);
+        assert!(!found.ordered);
+        assert_eq!(
+            found.input,
+            value(
+                r#"{"ThingId": "a", "Tags": ["x", "y"], "Attributes": {"k": "v"},
+                    "Config": {"Name": "n", "Size": 2}, "Since": "2015-08-30T12:36:00Z"}"#
+            )
+        );
+        let found = call(&source, &get_thing(&["--config", r#"{"Name": {}}"#]));
+        assert!(found.ordered);
+    })
+}
+
+/// A `ParamError` is raised with the argument's name, another exception
+/// as its text; an earlier structured member's failure is the one
+/// Python reports, before a later member's parameter file is read.
+#[test]
+fn an_unpack_failure_is_raised_in_table_order() -> Result<()> {
+    with_models(|models| {
+        let source = crate::testing::source(models, &[]);
+        assert_eq!(
+            raised(&source, &get_thing(&["--config", "Size"])),
+            "Error parsing parameter '--config': Expected: '=', received: 'EOF' for input:\n \
+             Size\n    ^"
+        );
+        match bound(&source, &get_thing(&["--config", "Size=x"])) {
+            Ok(Binding::Raised(failure)) => {
+                assert_eq!(failure.category, Category::General);
+                assert_eq!(
+                    failure.message,
+                    b"invalid literal for int() with base 10: 'x'"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            bound(&source, &get_thing(&["--config", "Name@=file://x"])),
+            Err(PythonReason::UnsupportedValue)
+        );
+    })?;
+    let route = |argv: &[&str]| crate::testing::route(argv, &[], &crate::testing::files("", ""));
+    let missing = ["--config", "file://missing"];
+    let first = route(&get_thing(&[&["--attributes", "k"][..], &missing].concat()))?;
+    assert!(
+        matches!(first, Verdict::Python(PythonReason::PagingHandler)),
+        "{first:?}"
+    );
+    let alone = route(&get_thing(
+        &[&["--attributes", "k=v"][..], &missing].concat(),
+    ))?;
+    assert!(
+        matches!(&alone, Verdict::Failure(failure) if failure.kind == "paramfile_load"),
+        "{alone:?}"
+    );
+    Ok(())
 }

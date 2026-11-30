@@ -17,7 +17,8 @@ pub use awscli_argparse::ValueType;
 pub enum Unpack {
     /// `unpack_scalar_cli_arg` returns it as it stands: a string member
     /// that is no JSON-value header, a long (which argparse's `int` already
-    /// converted, and `int()` leaves), or a boolean.
+    /// converted, and `int()` leaves), a boolean, or a timestamp, whose
+    /// text the serializer reads.
     AsIs,
     /// An integer member, which argparse stores as text:
     /// `unpack_scalar_cli_arg`'s `int()`.
@@ -27,9 +28,13 @@ pub enum Unpack {
     /// `expanduser`) and opens the file it names, or raises that blob
     /// values must be a path to a file.
     File,
-    /// Only Python unpacks or binds it: a list, map, structure, blob,
-    /// timestamp, float or double member, a JSON-value header or document,
-    /// or a customization's option.
+    /// A list, map, structure, float or double member, a JSON-value header
+    /// or a document: the unpack loop reads its parameter file and leaves
+    /// the rest to the shape-directed unpacker (`models::unpack`), which
+    /// binding runs in the table's order.
+    Shaped,
+    /// Only Python unpacks or binds it: a blob that does not stream, or a
+    /// customization's option.
     Deferred,
 }
 
@@ -230,14 +235,26 @@ fn member_arguments(
 
 /// How `_unpack_cli_arg` treats a member of `shape`: a JSON-value header
 /// (`is_json_value_header`) goes through `json.loads`, the scalars through
-/// `unpack_scalar_cli_arg`, a streaming blob among them.
+/// `unpack_scalar_cli_arg`, a streaming blob among them, and the rest
+/// through the shape-directed unpacker. A blob that does not stream is
+/// decoded by `cli_binary_format`'s handler, which only Python runs.
 fn unpack(shape: Schema<'_>) -> Unpack {
     let json_header = shape.flag(Flag::JsonValue) && shape.location() == Some("header");
     match shape.shape_type() {
-        ShapeType::String if !json_header => Unpack::AsIs,
-        ShapeType::Long | ShapeType::Boolean => Unpack::AsIs,
+        ShapeType::String if json_header => Unpack::Shaped,
+        ShapeType::String | ShapeType::Long | ShapeType::Boolean | ShapeType::Timestamp => {
+            Unpack::AsIs
+        }
         ShapeType::Integer => Unpack::Integer,
         ShapeType::Blob if shape.flag(Flag::Streaming) => Unpack::File,
+        ShapeType::Blob => Unpack::Deferred,
+        ShapeType::List
+        | ShapeType::Map
+        | ShapeType::Structure
+        | ShapeType::Union
+        | ShapeType::Document
+        | ShapeType::Float
+        | ShapeType::Double => Unpack::Shaped,
         _ => Unpack::Deferred,
     }
 }

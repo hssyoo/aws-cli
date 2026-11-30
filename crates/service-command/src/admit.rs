@@ -92,7 +92,12 @@ pub fn admit(
     let Some((service, operation, table)) = lookup() else {
         return Err(PythonReason::UnsupportedSubcommand);
     };
-    let call = match crate::bind::bind(table, parsed)? {
+    let shapes = crate::bind::Shapes {
+        schemas: service.model.schema(),
+        service: &service.name,
+        operation: cli_operation,
+    };
+    let call = match crate::bind::bind(table, parsed, &shapes)? {
         Binding::Call(call) => call,
         Binding::Raised(failure) => {
             return Ok(Outcome::Raised {
@@ -103,6 +108,15 @@ pub fn admit(
     };
     let validation = validate_input(operation, &call.input);
     if matches!(validation, Validation::Undecided(_)) {
+        return Err(PythonReason::UnsupportedValue);
+    }
+    // A dict `json.loads` built is an `OrderedDict`, whose `str()` and
+    // type a report line holding it would print, and only such a line
+    // holds a `{`.
+    if let Validation::Invalid(report) = &validation
+        && call.ordered
+        && report.to_string().contains('{')
+    {
         return Err(PythonReason::UnsupportedValue);
     }
     let paginated = decided
