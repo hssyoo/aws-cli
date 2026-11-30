@@ -58,6 +58,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -420,19 +421,24 @@ def run_suite(
         VENV_DEPS_REVISION,
     )
     command = pytest_command(suite, venv_python, source, pytest_args, workers)
-    try:
-        result = subprocess.run(
-            command,
-            cwd=source,
-            env=env,
-            check=False,
-            timeout=TEST_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise SystemExit(
-            f"{suite.name} blackbox tests exceeded "
-            f"{TEST_TIMEOUT_SECONDS} seconds"
-        ) from error
+    # localstub writes a .pem and a .p12 into the temp directory for each
+    # CA it makes and never removes them. The session's temp directory is
+    # its own, removed when the session ends. Tests build their commands'
+    # environments; one that inherits pytest's passes the directory on.
+    with tempfile.TemporaryDirectory(prefix=f"awscli-blackbox-{suite.name}-") as tmp:
+        try:
+            result = subprocess.run(
+                command,
+                cwd=source,
+                env={**env, "TMPDIR": tmp},
+                check=False,
+                timeout=TEST_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise SystemExit(
+                f"{suite.name} blackbox tests exceeded "
+                f"{TEST_TIMEOUT_SECONDS} seconds"
+            ) from error
     return result.returncode
 
 

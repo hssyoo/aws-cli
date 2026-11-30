@@ -15,8 +15,10 @@ drives, and botocore, which converters and parsed-reply rows use.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Final
 
@@ -57,7 +59,17 @@ def main() -> None:
         str(here / args.script),
         *args.arguments,
     ]
-    sys.exit(subprocess.run(command, check=False).returncode)
+    sys.exit(run_in_own_tmp(command))
+
+
+def run_in_own_tmp(command: list[str]) -> int:
+    """`command`'s exit status, run with a temp directory of its own that is
+    removed when it exits. localstub writes a .pem and a .p12 there for each
+    CA it makes and never removes them; capture.py's commands get their own
+    environment, so the CLI never sees the directory."""
+    with tempfile.TemporaryDirectory(prefix="awscli-diff-") as tmp:
+        env = {**os.environ, "TMPDIR": tmp}
+        return subprocess.run(command, env=env, check=False).returncode
 
 
 if __name__ == "__main__":
