@@ -30,6 +30,8 @@
 //!     for a query (`-order`, `-format`), each differing XML token's element
 //!     path (`/Root/Child`), or `bytes`; and `:complete` and `:framing`
 //!     (chunk sizes and trailers).
+//! - `metadata:count`, then `metadata[*].` and the request checks above,
+//!   for the requests the harness's metadata endpoint received.
 //!
 //! A row yields each fingerprint once, with its first instance.
 
@@ -38,7 +40,9 @@ use serde::Serialize;
 use super::json::{self, Document, Element, Kind, Member, Node};
 use super::normalize::{self, Fields, Normal};
 
+/// The stages of the CLI's requests and of its metadata requests.
 const REQUEST: &str = "request[*]";
+const METADATA: &str = "metadata[*]";
 /// The longest excerpt of either side a difference keeps.
 const EXCERPT_CHARS: usize = 120;
 /// Bytes shown on each side of a body's first difference.
@@ -77,11 +81,16 @@ pub struct Outcome<'a> {
     pub stderr: &'a [u8],
     pub connects: &'a [String],
     pub requests: Vec<Normal>,
+    /// The requests the metadata endpoint received.
+    pub metadata: Vec<Normal>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Found {
     diffs: Vec<Diff>,
+    /// The stage of the request being compared, [`REQUEST`] or
+    /// [`METADATA`].
+    stage: &'static str,
     request: Option<usize>,
     /// The differences named so far, repeats included.
     noted: usize,
@@ -144,7 +153,12 @@ fn excerpt(text: &str, other: &str) -> String {
 
 /// The differences between run `a` and run `b` of one row.
 pub fn diffs(a: &Outcome<'_>, b: &Outcome<'_>) -> Vec<Diff> {
-    let mut found = Found::default();
+    let mut found = Found {
+        diffs: Vec::new(),
+        stage: REQUEST,
+        request: None,
+        noted: 0,
+    };
     for (side, outcome) in [("a", a), ("b", b)] {
         for error in outcome.harness {
             let kind = error.split(':').next().unwrap_or_default();
@@ -155,7 +169,9 @@ pub fn diffs(a: &Outcome<'_>, b: &Outcome<'_>) -> Vec<Diff> {
     stream("stdout", a.stdout, b.stdout, &mut found);
     stream("stderr", a.stderr, b.stderr, &mut found);
     connects(a.connects, b.connects, &mut found);
-    requests(&a.requests, &b.requests, &mut found);
+    requests("requests", &a.requests, &b.requests, &mut found);
+    found.stage = METADATA;
+    requests("metadata", &a.metadata, &b.metadata, &mut found);
     found.diffs
 }
 
@@ -411,10 +427,11 @@ fn connects(a: &[String], b: &[String], found: &mut Found) {
     }
 }
 
-fn requests(a: &[Normal], b: &[Normal], found: &mut Found) {
+/// The requests of one stage, `name` naming their count.
+fn requests(name: &str, a: &[Normal], b: &[Normal], found: &mut Found) {
     if a.len() != b.len() {
         found.add(
-            "requests:count".to_owned(),
+            format!("{name}:count"),
             &a.len().to_string(),
             &b.len().to_string(),
         );
@@ -429,6 +446,7 @@ fn requests(a: &[Normal], b: &[Normal], found: &mut Found) {
 }
 
 fn line(x: &Normal, y: &Normal, found: &mut Found) {
+    let at = found.stage;
     let mark = found.noted;
     let parts = [
         ("method", &x.method, &y.method),
@@ -438,18 +456,13 @@ fn line(x: &Normal, y: &Normal, found: &mut Found) {
     ];
     for (name, l, r) in parts {
         if l != r {
-            found.add(format!("{REQUEST}.line:{name}"), l, r);
+            found.add(format!("{at}.line:{name}"), l, r);
         }
     }
     let query = |normal: &Normal| normalize::fields(normal.query.as_deref().unwrap_or_default());
-    fields(
-        &format!("{REQUEST}.line:query"),
-        &query(x),
-        &query(y),
-        found,
-    );
+    fields(&format!("{at}.line:query"), &query(x), &query(y), found);
     if x.query.is_some() != y.query.is_some() {
-        found.add(format!("{REQUEST}.line:query-format"), &x.target, &y.target);
+        found.add(format!("{at}.line:query-format"), &x.target, &y.target);
     }
     let form = |normal: &Normal| {
         let origin = normal.target.starts_with('/');
@@ -465,9 +478,9 @@ fn line(x: &Normal, y: &Normal, found: &mut Found) {
         }
     };
     if form(x) != form(y) {
-        found.add(format!("{REQUEST}.line:target-form"), &x.target, &y.target);
+        found.add(format!("{at}.line:target-form"), &x.target, &y.target);
     }
-    let stage = format!("{REQUEST}.line:target");
+    let stage = format!("{at}.line:target");
     found.backstop(mark, &stage, x.target.as_bytes(), y.target.as_bytes());
 }
 
@@ -529,6 +542,7 @@ fn union(x: Vec<String>, y: Vec<String>) -> Vec<String> {
 type Headers = [(String, String)];
 
 fn headers(x: &Headers, y: &Headers, found: &mut Found) {
+    let at = found.stage;
     let mark = found.noted;
     let lower = |headers: &Headers| {
         headers
@@ -551,7 +565,7 @@ fn headers(x: &Headers, y: &Headers, found: &mut Found) {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        found.add(format!("{REQUEST}.header-order"), &names(&l), &names(&r));
+        found.add(format!("{at}.header-order"), &names(&l), &names(&r));
     }
     let flat = |headers: &Headers| {
         headers
@@ -561,7 +575,7 @@ fn headers(x: &Headers, y: &Headers, found: &mut Found) {
     };
     found.backstop(
         mark,
-        &format!("{REQUEST}.header"),
+        &format!("{at}.header"),
         flat(x).as_bytes(),
         flat(y).as_bytes(),
     );
@@ -580,10 +594,11 @@ type Entries<'a> = [&'a (String, String)];
 /// how many times it appears and how its values are cut, and the case of
 /// its name.
 fn header(name: &str, x: &Entries<'_>, y: &Entries<'_>, found: &mut Found) {
+    let at = found.stage;
     fn values<'a>(entries: &Entries<'a>) -> Vec<&'a str> {
         entries.iter().map(|(_, value)| value.as_str()).collect()
     }
-    let stage = format!("{REQUEST}.header:{name}");
+    let stage = format!("{at}.header:{name}");
     let (l, r) = (values(x).join(", "), values(y).join(", "));
     match (x.is_empty(), y.is_empty()) {
         (false, true) => return found.add(format!("{stage}:missing"), &l, ""),
@@ -621,6 +636,7 @@ fn header(name: &str, x: &Entries<'_>, y: &Entries<'_>, found: &mut Found) {
 }
 
 fn user_agent(a: &str, b: &str, found: &mut Found) {
+    let at = found.stage;
     if a == b {
         return;
     }
@@ -638,14 +654,14 @@ fn user_agent(a: &str, b: &str, found: &mut Found) {
     for key in union(keys(&x), keys(&y)) {
         let (l, r) = (keyed(&x, &key), keyed(&y, &key));
         if l != r {
-            let fingerprint = format!("{REQUEST}.header:user-agent:{key}");
+            let fingerprint = format!("{at}.header:user-agent:{key}");
             found.add(fingerprint, &l.join(" "), &r.join(" "));
         }
     }
     let x_keys = occurrences(x.iter().map(|token| token_key(token)));
     let y_keys = occurrences(y.iter().map(|token| token_key(token)));
     if shared(&x_keys, &y_keys) != shared(&y_keys, &x_keys) {
-        found.add(format!("{REQUEST}.header:user-agent:order"), a, b);
+        found.add(format!("{at}.header:user-agent:order"), a, b);
     }
 }
 
@@ -664,7 +680,8 @@ fn token_key(token: &str) -> &str {
 }
 
 fn body(x: &Normal, y: &Normal, found: &mut Found) {
-    let stage = format!("{REQUEST}.body");
+    let at = found.stage;
+    let stage = format!("{at}.body");
     if x.complete != y.complete {
         found.add(
             format!("{stage}:complete"),

@@ -331,6 +331,7 @@ fn outcome<'a>(row: &Row, capture: &'a Capture) -> Outcome<'a> {
             row.inputs(),
             capture.secret_key.as_deref(),
         ),
+        metadata: normalize::requests(&capture.metadata, row.inputs(), None),
     }
 }
 

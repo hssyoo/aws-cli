@@ -9,7 +9,12 @@ capture's paths the real CLI's happy path leaves alone (`standin.jsonl`):
 - `chunked`: sends through the proxy a body of two chunks, `hel` and `lo`;
 - `malformed`: sends through the proxy a request the stub cannot parse;
 - `uuid`: sends through the proxy a request whose `X-Token` header is a
-  fresh version 4 UUID, as an idempotency token bound to a header is.
+  fresh version 4 UUID, as an idempotency token bound to a header is;
+- `imds`: fetches credentials from AWS_EC2_METADATA_SERVICE_ENDPOINT
+  (IMDSv2: a token, the role, its credentials), then once more without
+  the token, printing each status and body;
+- `container`: fetches AWS_CONTAINER_CREDENTIALS_FULL_URI, printing the
+  status and body.
 
 It uses the standard library alone, on the host's python3.
 """
@@ -74,6 +79,28 @@ def token() -> None:
     connection.close()
 
 
+def fetch(url: str, method: str = "GET", headers: dict[str, str] | None = None) -> str:
+    """`url`'s body, directly (no proxy), after printing its status and body."""
+    parts = urllib.parse.urlsplit(url)
+    connection = http.client.HTTPConnection(parts.hostname or "", parts.port, timeout=10)
+    connection.request(method, parts.path, headers=headers or {})
+    response = connection.getresponse()
+    body = response.read().decode()
+    connection.close()
+    print(response.status, body)
+    return body
+
+
+def imds() -> None:
+    endpoint = os.environ["AWS_EC2_METADATA_SERVICE_ENDPOINT"].rstrip("/")
+    ttl = {"x-aws-ec2-metadata-token-ttl-seconds": "21600"}
+    token = fetch(f"{endpoint}/latest/api/token", "PUT", ttl)
+    path = f"{endpoint}/latest/meta-data/iam/security-credentials/"
+    role = fetch(path, headers={"x-aws-ec2-metadata-token": token})
+    fetch(path + role, headers={"x-aws-ec2-metadata-token": token})
+    fetch(path)
+
+
 def main() -> None:
     command, *rest = sys.argv[1:]
     if command == "sleep":
@@ -89,6 +116,10 @@ def main() -> None:
         malformed()
     elif command == "uuid":
         token()
+    elif command == "imds":
+        imds()
+    elif command == "container":
+        fetch(os.environ["AWS_CONTAINER_CREDENTIALS_FULL_URI"])
     else:
         raise SystemExit(f"standin: unknown command {command}")
 

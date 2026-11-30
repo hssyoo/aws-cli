@@ -93,10 +93,12 @@ impl Run {
 pub fn run(root: &Path, args: &[String]) -> Result<(), TaskError> {
     let options = options::parse(args)?;
     if options.check_corpus {
-        capture::check_corpus(root)?;
+        let generated = capture::check_corpus(root)?;
         return writeln!(
             io::stdout().lock(),
-            "diff: {PARITY_CORPUS} is what its converter writes"
+            "diff: {PARITY_CORPUS} is what its converter writes, and each generated corpus \
+             ({}) is what gen_corpus.py writes",
+            generated.join(", ")
         )
         .map_err(TaskError::from);
     }

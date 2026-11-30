@@ -107,6 +107,23 @@ fn name_status_reads_renames_copies_and_deletions() {
 }
 
 #[test]
+fn a_move_is_a_rename_git_scores_ninety_or_more() {
+    let text = concat!(
+        "R100\0a/tests.rs\0b/tests.rs\0R090\0a/x.rs\0b/x.rs\0R089\0a/y.rs\0b/y.rs\0",
+        "C100\0a/z.rs\0b/z.rs\0M\0R100\0D\0a/w.rs\0R\0a/v.rs\0b/v.rs\0"
+    );
+    // An 89% rename is a change, a copy keeps its source, a path named
+    // like a status is a path, and a rename with no score is no move.
+    assert_eq!(
+        diff::moves(text),
+        [
+            ("a/tests.rs".to_owned(), "b/tests.rs".to_owned()),
+            ("a/x.rs".to_owned(), "b/x.rs".to_owned()),
+        ]
+    );
+}
+
+#[test]
 fn unified_diffs_number_lines_and_keep_header_lookalikes() {
     let text = "diff --git a/x.sql b/x.sql\nindex 1..2 100644\n--- a/x.sql\n+++ b/x.sql\n\
                 @@ -3,2 +3 @@ fn\n--- comment\n-two\n+three\n@@ -9,0 +9,2 @@\n+a\n+b\n\
