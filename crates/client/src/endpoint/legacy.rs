@@ -4,7 +4,8 @@
 //! as the client is created, endpoint URL or not, and that raises
 //! `EndpointVariantError` when no variant matches (regions.py
 //! `_endpoint_for_partition`, `_resolve`). Nothing else of its result is
-//! used.
+//! used, except by the s3 commands, which read the hostname a region's
+//! endpoint overrides ([`Legacy::hostname`]).
 use model::value::Value;
 
 /// `_UNSUPPORTED_DUALSTACK_PARTITIONS`, which a dual-stack lookup skips.
@@ -14,6 +15,7 @@ const NO_DUAL_STACK: [&str; 2] = ["aws-iso", "aws-iso-b"];
 #[derive(Clone, Debug)]
 struct Partition {
     name: String,
+    dns_suffix: String,
     regions: Vec<String>,
     /// `regionRegex` as the prefixes it allows before `\-\w+\-\d+$`;
     /// `None` for a pattern of another shape.
@@ -26,6 +28,9 @@ struct Partition {
 #[derive(Clone, Debug, Default)]
 struct Service {
     endpoints: Vec<(String, Vec<Vec<String>>)>,
+    /// The endpoints that name their own `hostname`, with their own
+    /// `dnsSuffix` if they name one.
+    hostnames: Vec<(String, String, Option<String>)>,
     defaults: Vec<Vec<String>>,
     partition_endpoint: Option<String>,
     regionalized: bool,
@@ -42,7 +47,10 @@ pub enum Refusal {
 
 /// The partitions of `endpoints.json`, for the service at `prefix`.
 #[derive(Clone, Debug)]
-pub struct Legacy(Vec<Partition>);
+pub struct Legacy {
+    partitions: Vec<Partition>,
+    prefix: String,
+}
 
 /// A string value, owned.
 fn owned_text(value: Option<&Value>) -> Option<String> {
@@ -77,9 +85,57 @@ impl Legacy {
         let Some(Value::List(partitions)) = endpoints.get("partitions") else {
             return None;
         };
-        Some(Self(
-            partitions.iter().map(|p| partition(p, prefix)).collect(),
-        ))
+        Some(Self {
+            partitions: partitions.iter().map(|p| partition(p, prefix)).collect(),
+            prefix: prefix.to_owned(),
+        })
+    }
+
+    /// `construct_endpoint`'s hostname for `region` with no variant, where
+    /// the endpoint it resolves to names one: the endpoint's `hostname`,
+    /// expanded (`_expand_template`) with the service, the endpoint name and
+    /// its `dnsSuffix`, else the partition's. `None` where the partition's
+    /// or the service's default template applies, for a region no partition
+    /// takes, and for a template naming another field.
+    pub fn hostname(&self, region: &str) -> Option<String> {
+        let (partition, name) = self.resolution(region, false).ok()??;
+        let (_, template, suffix) = partition
+            .service
+            .hostnames
+            .iter()
+            .find(|(endpoint, ..)| *endpoint == name)?;
+        let suffix = suffix.as_deref().unwrap_or(&partition.dns_suffix);
+        let hostname = template
+            .replace("{service}", &self.prefix)
+            .replace("{region}", &name)
+            .replace("{dnsSuffix}", suffix);
+        (!hostname.contains(['{', '}'])).then_some(hostname)
+    }
+
+    /// The partition and endpoint name `_endpoint_for_partition` resolves
+    /// `region` to: each partition in order (dual-stack skipping iso and
+    /// iso-b), then the `aws` partition forced.
+    fn resolution(
+        &self,
+        region: &str,
+        dual_stack: bool,
+    ) -> Result<Option<(&Partition, String)>, Refusal> {
+        for partition in &self.partitions {
+            if dual_stack && NO_DUAL_STACK.contains(&partition.name.as_str()) {
+                continue;
+            }
+            if let Some(name) = partition.endpoint_name(region, false)? {
+                return Ok(Some((partition, name)));
+            }
+        }
+        match self
+            .partitions
+            .iter()
+            .find(|partition| partition.name == "aws")
+        {
+            Some(aws) => Ok(aws.endpoint_name(region, true)?.map(|name| (aws, name))),
+            None => Ok(None),
+        }
     }
 
     /// `construct_endpoint`'s variant check for `region`, which is set:
@@ -110,19 +166,8 @@ impl Legacy {
                 list.join(", ")
             )))
             };
-        for partition in &self.0 {
-            if dual_stack && NO_DUAL_STACK.contains(&partition.name.as_str()) {
-                continue;
-            }
-            if let Some(name) = partition.endpoint_name(region, false)? {
-                return variant(partition, &name);
-            }
-        }
-        match self.0.iter().find(|partition| partition.name == "aws") {
-            Some(aws) => match aws.endpoint_name(region, true)? {
-                Some(name) => variant(aws, &name),
-                None => Ok(()),
-            },
+        match self.resolution(region, dual_stack)? {
+            Some((partition, name)) => variant(partition, &name),
             None => Ok(()),
         }
     }
@@ -177,17 +222,33 @@ fn partition(value: &Value, prefix: &str) -> Partition {
             .collect(),
         _ => Vec::new(),
     };
+    let hostnames = match service.and_then(|service| service.get("endpoints")) {
+        Some(Value::Map(map)) => map
+            .iter()
+            .filter_map(|(name, data)| {
+                let hostname = owned_text(data.get("hostname"))?;
+                Some((
+                    name.text().into_owned(),
+                    hostname,
+                    owned_text(data.get("dnsSuffix")),
+                ))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let regions = match value.get("regions") {
         Some(Value::Map(map)) => map.keys().map(|key| key.text().into_owned()).collect(),
         _ => Vec::new(),
     };
     Partition {
         name: owned_text(value.get("partition")).unwrap_or_default(),
+        dns_suffix: owned_text(value.get("dnsSuffix")).unwrap_or_default(),
         regions,
         prefixes: owned_text(value.get("regionRegex")).and_then(|regex| prefixes(&regex)),
         defaults: variants(value.get("defaults")),
         service: Service {
             endpoints,
+            hostnames,
             defaults: variants(service.and_then(|service| service.get("defaults"))),
             partition_endpoint: owned_text(
                 service.and_then(|service| service.get("partitionEndpoint")),

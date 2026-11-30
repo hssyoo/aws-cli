@@ -3,7 +3,7 @@
 use crate::client_config::ClientConfig;
 use crate::credentials::Chain;
 use awscli_config::ParsedFiles;
-use cli_core::cli_error::{Category, CommandFailure};
+use cli_core::cli_error::{Category, CommandFailure, PythonReason};
 use cli_core::command::Globals;
 use cli_core::{EnvMap, aws_profile, region};
 use crt::redirect::Resolver;
@@ -20,6 +20,10 @@ pub struct CommandContext<'a, E: EnvMap> {
     pub directory: &'a Path,
     pub payload: &'a [u8],
     pub client: &'a ClientConfig,
+    /// The S3 rule set the client stage loaded over the CLI's model search
+    /// path; `None` for a context without one, whose every endpoint fails
+    /// to resolve.
+    pub endpoint_rules: Option<&'a crate::endpoint_rules::Rules>,
     /// What builds the services the command's credential chain walks with,
     /// which the binary injects into both command stacks.
     pub services: ::credentials::Factory<crt::runtime::Trust, E>,
@@ -98,8 +102,10 @@ pub fn copy_runtime_options(
     options.region = region.to_owned();
     // The rules' signing region, else the region a FIPS pseudo-region
     // names, which botocore's client signs with.
-    options.signing_region =
-        (endpoint.signing_region).or_else(|| crate::endpoint::fips_pseudo_region(region));
+    options.signing_region = (endpoint.signing_region).or_else(|| {
+        let (normalized, pseudo) = botocore_runtime::region::normalize_fips_region(region);
+        pseudo.then_some(normalized)
+    });
     options.endpoint_url = endpoint_url;
     options.credentials = credentials;
     embedded_ca(context, &mut options);
@@ -173,34 +179,102 @@ fn resolve_endpoint(
     region: &str,
     bucket: Option<&str>,
 ) -> Result<crate::endpoint::Resolved, CommandFailure> {
-    let globals = context.globals;
-    let view = pyload::View::new(context.payload).map_err(|e| failure(e.to_string()))?;
-    let region_configured = region::is_configured(
-        context.env,
-        context.shared_files,
-        globals.region.as_deref(),
-        globals.profile.as_deref(),
-    );
+    let rules = context
+        .endpoint_rules
+        .ok_or_else(|| failure("error: the S3 endpoint rules are not loaded"))?;
+    let inputs = EndpointInputs {
+        env: context.env,
+        shared_files: context.shared_files,
+        globals: context.globals,
+        client: context.client,
+        rules,
+    };
     let mut diagnostic = Vec::new();
-    crate::endpoint::resolve_configured(
-        view,
-        context.env,
-        context.shared_files,
-        region,
-        bucket,
-        crate::endpoint::ConfiguredInput {
-            endpoint: globals.endpoint_url.as_deref(),
-            region_configured,
-            profile: globals.profile.as_deref(),
-            s3_block: context.client.s3_block(),
-            client_netloc: crate::endpoint::ClientNetloc::select(
-                proxies.has_bypass_list(),
+    inputs
+        .resolve(proxies, region, bucket, &mut diagnostic)
+        .map_err(|error| endpoint_failure(error, &diagnostic))
+}
+
+/// What a command's endpoints resolve from: its configuration, its
+/// client's record and the S3 rule set.
+#[derive(Debug, Clone, Copy)]
+pub struct EndpointInputs<'a, E: EnvMap> {
+    pub env: &'a E,
+    pub shared_files: &'a ParsedFiles,
+    pub globals: &'a Globals,
+    pub client: &'a ClientConfig,
+    pub rules: &'a crate::endpoint_rules::Rules,
+}
+
+impl<E: EnvMap> EndpointInputs<'_, E> {
+    /// The endpoint of `bucket`'s requests in `region`, from the command's
+    /// configured endpoint settings; a missing services section is
+    /// reported on `diagnostic`.
+    fn resolve(
+        &self,
+        proxies: cli_core::proxy::Environment<'_>,
+        region: &str,
+        bucket: Option<&str>,
+        diagnostic: &mut Vec<u8>,
+    ) -> Result<crate::endpoint::Resolved, crate::endpoint::EndpointError> {
+        let globals = self.globals;
+        let region_configured = region::is_configured(
+            self.env,
+            self.shared_files,
+            globals.region.as_deref(),
+            globals.profile.as_deref(),
+        );
+        crate::endpoint::resolve_configured(
+            self.rules,
+            self.env,
+            self.shared_files,
+            region,
+            bucket,
+            crate::endpoint::ConfiguredInput {
+                endpoint: globals.endpoint_url.as_deref(),
                 region_configured,
-            ),
-        },
-        &mut diagnostic,
-    )
-    .map_err(|error| endpoint_failure(error, &diagnostic))
+                profile: globals.profile.as_deref(),
+                s3_block: self.client.s3_block(),
+                client_netloc: crate::endpoint::ClientNetloc::select(
+                    proxies.has_bypass_list(),
+                    region_configured,
+                ),
+            },
+            diagnostic,
+        )
+    }
+
+    /// The client stage's endpoint check, before any credential is read or
+    /// request sent: each of `buckets` (`None` for a request that names
+    /// none) resolves as the command's requests will, and an endpoint the
+    /// native client cannot send as botocore would
+    /// ([`crate::endpoint::Unsupported`]) is Python's. A configuration that
+    /// fails to resolve is left to the command, which reports it.
+    pub fn admit(&self, buckets: &[Option<&str>]) -> Result<(), PythonReason> {
+        use crate::endpoint::{EndpointError, Unsupported};
+        let globals = self.globals;
+        let Ok(region) = region::resolve_region(
+            self.env,
+            self.shared_files,
+            globals.region.as_deref(),
+            globals.profile.as_deref(),
+        ) else {
+            return Ok(());
+        };
+        let proxies = cli_core::proxy::Environment::from_map(self.env);
+        for bucket in buckets {
+            match self.resolve(proxies, region, *bucket, &mut Vec::new()) {
+                Err(EndpointError::Unsupported(Unsupported::AuthScheme(_))) => {
+                    return Err(PythonReason::UnsupportedAuth);
+                }
+                Err(EndpointError::Unsupported(Unsupported::EndpointHeaders)) => {
+                    return Err(PythonReason::EndpointHeaders);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The runtime of a refused request, whose client's User-Agent names

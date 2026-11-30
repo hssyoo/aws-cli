@@ -326,6 +326,7 @@ dependencies = [
  "awscli-config",
  "botocore-runtime",
  "cli-core",
+ "client",
  "command",
  "credentials",
  "crt",

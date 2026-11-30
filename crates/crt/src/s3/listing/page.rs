@@ -1,5 +1,5 @@
 use super::parse::ListingError;
-use super::{PAGE_BODY_BYTES_MAX, ProbeState, TokenProbe, elapsed};
+use super::{ProbeState, TokenProbe, elapsed};
 use crate::s3::{BoundedText, ENDPOINT_URL_MAX, REGION_MAX, TransferResult};
 use crate::signal::lock;
 use std::sync::{Condvar, Mutex};
@@ -9,7 +9,6 @@ use std::time::Instant;
 pub(super) struct Page {
     pub inner: Mutex<State>,
     changed: Condvar,
-    pub body_bytes_max: usize,
 }
 #[derive(Debug)]
 pub(super) struct State {
@@ -43,8 +42,7 @@ impl Page {
         state.request_region.set(region);
         state.endpoint_url.set(endpoint_url);
     }
-    pub(super) fn new(body_bytes_max: usize) -> Self {
-        debug_assert!(body_bytes_max > 0 && body_bytes_max <= PAGE_BODY_BYTES_MAX);
+    pub(super) fn new() -> Self {
         Self {
             inner: Mutex::new(State {
                 body: Vec::new(),
@@ -66,7 +64,6 @@ impl Page {
                 endpoint_url: BoundedText::default(),
             }),
             changed: Condvar::new(),
-            body_bytes_max,
         }
     }
     pub(super) fn append_chunk(&self, chunk: &[u8]) -> Result<(), i32> {
@@ -77,18 +74,12 @@ impl Page {
         if let Some(code) = state.body_error {
             return Err(code);
         }
-        if chunk.len() > self.body_bytes_max - state.body.len() {
+        // A page holds what the service sends, as botocore reads the whole
+        // body; only memory that cannot be had stops it.
+        if state.body.try_reserve(chunk.len()).is_err() {
             let code = ListingError::ExceedsMemoryLimit.code();
             state.body_error = Some(code);
             return Err(code);
-        }
-        let required = state.body.len() + chunk.len();
-        if required > state.body.capacity() {
-            let capacity = required
-                .max(state.body.capacity().saturating_mul(2))
-                .min(self.body_bytes_max);
-            let additional = capacity - state.body.len();
-            state.body.reserve_exact(additional);
         }
         state.chunks += 1;
         if state.chunks == 1 {

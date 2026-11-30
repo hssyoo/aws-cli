@@ -1952,7 +1952,7 @@ fn operand_admission_follows_prior_argv_failures() {
             "ls",
             "arn:aws:s3:us-east-1:123456789012:accesspoint/example",
         ],
-        &["s3", "ls", "s3://example.mrap/p"],
+        &["s3", "ls", "s3://example--usw2-az1--x-s3/p"],
         &["s3", "ls", "bucket name"],
     ] {
         expect(argv, Expected::Python(PythonReason::UnsupportedOperand));

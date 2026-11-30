@@ -188,8 +188,8 @@ pub enum ListLocalError {
     UnexpectedRoot,
     InvalidNumber,
     CrtFailure,
-    PageBodyTooLarge,
-    PageLimitExceeded,
+    /// A page body memory could not be reserved for.
+    OutOfMemory,
     /// A page body that is not UTF-8. Botocore reads the body as UTF-8 and
     /// rejects such a page as not well-formed.
     InvalidUtf8,
@@ -199,6 +199,19 @@ pub enum ListLocalError {
     /// Ctrl-C cancelled a retry in its backoff, so no further attempt was
     /// sent.
     Canceled,
+}
+impl std::fmt::Display for ListLocalError {
+    /// A sentence for the failure, never the variant's name.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::UnexpectedRoot => "a listing page has an unexpected root element",
+            Self::InvalidNumber => "a listing page has an invalid numeric value",
+            Self::CrtFailure => "the listing failed in the CRT",
+            Self::OutOfMemory => "out of memory reading a listing page",
+            Self::InvalidUtf8 | Self::MalformedXml => "a listing page is not well-formed XML",
+            Self::Canceled => "the listing was canceled",
+        })
+    }
 }
 /// What the Glacier rule reads from an object's storage class and restore
 /// status, shared by a HeadObject's headers and a listing's objects.

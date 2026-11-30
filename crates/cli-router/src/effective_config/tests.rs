@@ -118,6 +118,10 @@ const UNSUPPORTED_ROWS: &[(Source, PythonReason)] = &[
     ),
     (Source::Profile("cli_history"), PythonReason::HistoryEnabled),
     (
+        Source::Profile("cli_timestamp_format"),
+        PythonReason::OutputFormat,
+    ),
+    (
         Source::Profile("cli_binary_format"),
         PythonReason::ClientSetting,
     ),
@@ -162,6 +166,10 @@ const UNSUPPORTED_ROWS: &[(Source, PythonReason)] = &[
     (
         Source::Chain("AWS_ACCOUNT_ID_ENDPOINT_MODE", "account_id_endpoint_mode"),
         PythonReason::EndpointSetting,
+    ),
+    (
+        Source::Chain("AWS_ACCOUNT_ID_ENDPOINT_MODE", "account_id_endpoint_mode"),
+        PythonReason::ClientSetting,
     ),
     (
         Source::Chain(
@@ -877,5 +885,35 @@ fn a_credential_row_out_of_step_with_the_chain_is_caught() {
             credential_rows_mismatch(&providers, &settings).is_some(),
             "{name} was not caught"
         );
+    }
+}
+
+/// The validations botocore runs as it creates any client, an s3 command's
+/// included, refuse the s3 commands as they do a model operation.
+#[test]
+fn every_client_s_validations_refuse_the_s3_commands() {
+    for (env, config) in [
+        (&[][..], "[default]\ncli_timestamp_format = bogus\n"),
+        (&[][..], "[default]\ncli_binary_format = bogus\n"),
+        (&[("AWS_S3_DISABLE_EXPRESS_SESSION_AUTH", "maybe")][..], ""),
+        (&[("AWS_REQUEST_MIN_COMPRESSION_SIZE_BYTES", "0")][..], ""),
+        (&[][..], "[default]\naccount_id_endpoint_mode = bogus\n"),
+    ] {
+        assert!(admit_ls(env, config).is_some(), "{env:?} {config:?}");
+    }
+    for (env, config) in [
+        (&[][..], "[default]\ncli_timestamp_format = wire\n"),
+        (
+            &[][..],
+            "[default]\ncli_binary_format = raw-in-base64-out\n",
+        ),
+        (&[("AWS_S3_DISABLE_EXPRESS_SESSION_AUTH", "TRUE")][..], ""),
+        (
+            &[("AWS_REQUEST_MIN_COMPRESSION_SIZE_BYTES", "10240")][..],
+            "",
+        ),
+        (&[][..], "[default]\naccount_id_endpoint_mode = disabled\n"),
+    ] {
+        assert_eq!(admit_ls(env, config), None, "{env:?} {config:?}");
     }
 }

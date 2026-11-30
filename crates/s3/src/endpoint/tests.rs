@@ -1,27 +1,88 @@
 use super::*;
 mod native;
+/// The scheme botocore signs with is read as the client reads it: the
+/// first scheme it knows, whose region is the signing region; only SigV4
+/// for `s3` signs natively.
 #[test]
-fn first_signing_scheme_and_optional_region() -> Result<(), serde_json::Error> {
-    let parse = |text: &str| serde_json::from_str(text).map(|value| parse_signing_region(&value));
+fn signing_scheme_and_optional_region() -> Result<(), serde_json::Error> {
+    let parse =
+        |text: &str| serde_json::from_str(text).map(|value| signing_region("https://h", &value));
     assert_eq!(parse(r#"{}"#)?.ok(), Some(None));
     assert_eq!(parse(r#"{"authSchemes":[]}"#)?.ok(), Some(None));
+    assert_eq!(parse(r#"{"authSchemes":4}"#)?.ok(), Some(None));
     assert_eq!(
         parse(
             r#"{
             "authSchemes": [
-                {"name":"sigv4","signingRegion":"us-east-1"},
-                {"signingRegion":"ignored"}
+                {"name":"sigv4","signingName":"s3","signingRegion":"us-east-1",
+                 "disableDoubleEncoding":true},
+                {"name":"sigv4","signingRegion":"ignored"}
             ]
         }"#
         )?
         .ok(),
         Some(Some("us-east-1".into()))
     );
-    assert!(parse(r#"{"authSchemes":4}"#)?.is_err());
-    assert!(parse(r#"{"authSchemes":[{},4]}"#)?.is_err());
-    assert!(parse(r#"{"authSchemes":[{},{"signingRegion":4}]}"#)?.is_err());
-    assert!(parse(r#"[]"#)?.is_err());
+    assert_eq!(
+        parse(
+            r#"{"authSchemes":[{"name":"bogus"},{"name":"sigv4","signingRegion":"eu-west-1"}]}"#
+        )?
+        .ok(),
+        Some(Some("eu-west-1".into()))
+    );
+    for refused in [
+        r#"{"authSchemes":[{"name":"sigv4-s3express","signingName":"s3express"}]}"#,
+        r#"{"authSchemes":[{"name":"sigv4","signingName":"s3express"}]}"#,
+        r#"{"authSchemes":[{"name":"sigv4a","signingName":"s3","signingRegionSet":["*"]}]}"#,
+        r#"{"authSchemes":[{"name":"sigv4","signingName":"s3-outposts"}]}"#,
+        r#"{"authSchemes":[{"name":"sigv4","signingName":"s3","disableDoubleEncoding":false}]}"#,
+        r#"{"authSchemes":[{"name":"bogus"}]}"#,
+        r#"{"authSchemes":[{}]}"#,
+    ] {
+        assert!(
+            matches!(
+                parse(refused)?,
+                Err(EndpointError::Unsupported(Unsupported::AuthScheme(_)))
+            ),
+            "{refused}"
+        );
+    }
     Ok(())
+}
+/// The S3 rule set's own schemes: a directory bucket's or an S3 Express
+/// access point's endpoint is refused, with or without session auth.
+#[test]
+#[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
+fn express_buckets_resolve_to_schemes_native_refuses() -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = payload()?;
+    let rules = &rules_of(&bytes)?;
+    for bucket in ["b--usw2-az1--x-s3", "myap--usw2-az1--xa-s3"] {
+        let resolved = resolve(rules, "us-west-2", Some(bucket), Options::default());
+        assert!(
+            matches!(
+                resolved,
+                Err(EndpointError::Unsupported(Unsupported::AuthScheme(_)))
+            ),
+            "{bucket}: {resolved:?}"
+        );
+    }
+    for bucket in ["plain", "a-s3alias", "a--ol-s3", "x.mrap", "t--table-s3"] {
+        let endpoint = test_resolve(rules, "us-west-2", Some(bucket), Options::default())?;
+        assert_eq!(
+            endpoint.signing_region.as_deref(),
+            Some("us-west-2"),
+            "{bucket}"
+        );
+    }
+    Ok(())
+}
+/// The rule set over the payload's own data.
+fn rules_of(bytes: &[u8]) -> Result<crate::endpoint_rules::Rules, Box<dyn std::error::Error>> {
+    let view = pyload::View::new(bytes)?;
+    Ok(crate::endpoint_rules::Rules::load(
+        &model::payload::PayloadSource::botocore(view),
+        "s3",
+    )?)
 }
 /// The value `parameters` gives the rule parameter `name`, if any.
 fn parameter<'a>(
@@ -156,18 +217,18 @@ fn expect_rule_error(resolved: Resolved) -> Result<RuleError, Box<dyn std::error
     }
 }
 fn test_resolve(
-    view: pyload::View<'_>,
+    rules: &crate::endpoint_rules::Rules,
     region: &str,
     bucket: Option<&str>,
     options: Options<'_>,
 ) -> Result<Endpoint, Box<dyn std::error::Error>> {
-    expect_endpoint(resolve(view, region, bucket, options)?)
+    expect_endpoint(resolve(rules, region, bucket, options)?)
 }
 #[test]
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn s3_fips_dualstack_custom_endpoint() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = payload()?;
-    let view = pyload::View::new(&bytes)?;
+    let rules = &rules_of(&bytes)?;
     for (options, expected) in [
         (
             Options {
@@ -191,7 +252,7 @@ fn s3_fips_dualstack_custom_endpoint() -> Result<(), Box<dyn std::error::Error>>
             "http://localhost:4566/base/bucket",
         ),
     ] {
-        let endpoint = test_resolve(view, "us-east-1", Some("bucket"), options)?;
+        let endpoint = test_resolve(rules, "us-east-1", Some("bucket"), options)?;
         assert_eq!(endpoint.url, expected.as_bytes());
     }
     Ok(())
@@ -201,7 +262,7 @@ fn s3_fips_dualstack_custom_endpoint() -> Result<(), Box<dyn std::error::Error>>
 fn s3_endpoint_signing_region() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = payload()?;
     let endpoint = test_resolve(
-        pyload::View::new(&bytes)?,
+        &rules_of(&bytes)?,
         "aws-global",
         Some("bucket"),
         Options::default(),
@@ -262,12 +323,7 @@ fn addressing_style_and_acceleration_follow_botocore() {
     }
 }
 #[test]
-fn fips_pseudo_regions_and_netloc_keep_target_string_semantics() {
-    assert_eq!(fips_pseudo_region("us-east-1"), None);
-    assert_eq!(
-        fips_pseudo_region("fips-us-east-1-fips"),
-        Some("us-east-1".into())
-    );
+fn netloc_keeps_target_string_semantics() {
     for (url, expected) in [
         ("https://s3.amazonaws.com", "s3.amazonaws.com"),
         ("http://user:pw@host:80/base?x=1#y", "user:pw@host:80"),

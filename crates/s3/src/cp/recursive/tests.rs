@@ -178,8 +178,7 @@ fn listing_parse_failures_are_fatal_results_and_quiet_suppresses_them() {
 fn local_listing_errors_escape_to_main_unless_cancellation_supersedes_them() {
     for error in [
         ListLocalError::CrtFailure,
-        ListLocalError::PageBodyTooLarge,
-        ListLocalError::PageLimitExceeded,
+        ListLocalError::OutOfMemory,
         ListLocalError::Canceled,
     ] {
         for canceled in [false, true] {
@@ -709,7 +708,7 @@ fn assert_local_failure(result: Result<u8, RenderError>, error: ListLocalError, 
     } else {
         assert!(matches!(&result, Err(RenderError::Fatal(_))));
         if let Err(RenderError::Fatal(message)) = result {
-            assert_eq!(message, format!("{error:?}"));
+            assert_eq!(message, error.to_string());
         }
     }
 }

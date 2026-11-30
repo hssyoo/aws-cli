@@ -6,23 +6,10 @@ use model::value::{Map, Value};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-/// `ClientCreator._normalize_fips_region`: `fips-` and `-fips` go, wherever
-/// they are, and FIPS is then on.
+/// A FIPS pseudo-region (`botocore_runtime::region::normalize_fips_region`)
+/// turns FIPS on.
 #[test]
-fn fips_pseudo_regions_normalize_and_turn_fips_on() {
-    for (region, normalized, pseudo) in [
-        ("us-east-1", "us-east-1", false),
-        ("fips-us-east-1", "us-east-1", true),
-        ("us-east-1-fips", "us-east-1", true),
-        ("fips-us-gov-west-1-fips", "us-gov-west-1", true),
-        ("aws-global", "aws-global", false),
-    ] {
-        assert_eq!(
-            normalize_fips_region(region),
-            (normalized.to_owned(), pseudo),
-            "{region}"
-        );
-    }
+fn fips_pseudo_regions_turn_fips_on() {
     let config = EndpointConfig::new(&EndpointInputs {
         region: Some("fips-us-east-1"),
         use_fips: Some(false),
@@ -865,4 +852,43 @@ fn engine_failures_keep_the_crt_texts() -> TestResult {
         "endpoint resolution failed"
     );
     Ok(())
+}
+
+/// `construct_endpoint`'s hostname: an endpoint's own `hostname`, expanded
+/// with the service, the endpoint name and the partition's `dnsSuffix`
+/// unless the endpoint names its own; `None` where a template of the
+/// partition or the service applies.
+#[test]
+fn legacy_hostnames_are_the_endpoint_s_own() {
+    let document = br#"{"partitions":[
+        {"partition":"aws","dnsSuffix":"amazonaws.com","regionRegex":"^(us|eu)\\-\\w+\\-\\d+$",
+         "regions":{"us-east-1":{}},
+         "services":{"s3":{"partitionEndpoint":"aws-global","endpoints":{
+            "aws-global":{"hostname":"s3.amazonaws.com"},
+            "s3-external-1":{"hostname":"s3-external-1.amazonaws.com"},
+            "us-west-9":{"hostname":"{service}.{region}.{dnsSuffix}"},
+            "eu-west-9":{"hostname":"{service}.{region}.{dnsSuffix}","dnsSuffix":"example.eu"},
+            "us-east-2":{},
+            "us-odd-1":{"hostname":"{service}.{other}"}}}}},
+        {"partition":"aws-cn","dnsSuffix":"amazonaws.com.cn","regionRegex":"^cn\\-\\w+\\-\\d+$",
+         "regions":{},"services":{"s3":{"endpoints":{"cn-north-1":{"hostname":"cn.example"}}}}}
+    ]}"#;
+    let legacy = LegacyDocument::new(document.to_vec(), "s3");
+    for (region, expected) in [
+        ("aws-global", Some("s3.amazonaws.com")),
+        ("s3-external-1", Some("s3-external-1.amazonaws.com")),
+        ("us-west-9", Some("s3.us-west-9.amazonaws.com")),
+        ("eu-west-9", Some("s3.eu-west-9.example.eu")),
+        ("cn-north-1", Some("cn.example")),
+        ("us-east-2", None),
+        ("us-east-1", None),
+        ("us-odd-1", None),
+        ("nowhere", None),
+    ] {
+        assert_eq!(legacy.hostname(region).as_deref(), expected, "{region}");
+    }
+    assert_eq!(
+        LegacyDocument::new(b"[]".to_vec(), "s3").hostname("aws-global"),
+        None
+    );
 }

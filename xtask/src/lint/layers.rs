@@ -117,7 +117,8 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     ("service-errors", 3, SERVICE_ERRORS),
     // L4: the command crates. `customizations` holds the per-service
     // edits and hooks, over the client and the model; it depends on no
-    // command crate.
+    // command crate. `s3` evaluates its endpoint rules and reads their auth
+    // schemes through the client's endpoint module.
     ("s3", 4, S3),
     ("customizations", 4, CUSTOMIZATIONS),
     // The generic service command: admission, binding and the call, over
@@ -423,6 +424,7 @@ const S3: &[&str] = &[
     "awscli-config",
     "botocore-runtime",
     "cli-core",
+    "client",
     "command",
     "credentials",
     "crt",

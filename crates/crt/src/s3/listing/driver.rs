@@ -1,8 +1,6 @@
 use super::page::Page;
 use super::request::{Operation, Query};
-use super::{
-    ListEntry, ListStats, PAGE_BODY_BYTES_MAX, PAGE_COUNT_MAX, ProbeState, elapsed, nanos, parse,
-};
+use super::{ListEntry, ListStats, ProbeState, elapsed, nanos, parse};
 use crate::runtime::BOTOCORE_ATTEMPTS_DEFAULT;
 use crate::s3::botocore_retry::{self, Attempts, ErrorKind, Quota};
 use crate::s3::{ListLocalError, ListResult, TransferResult};
@@ -37,8 +35,6 @@ pub(super) struct Options<'a> {
     pub query: Query<'a>,
     pub prefetch: bool,
     pub page_attempts: u64,
-    pub page_count_max: usize,
-    pub page_body_bytes_max: usize,
     pub object_conditions: bool,
 }
 impl<'a> Options<'a> {
@@ -48,8 +44,6 @@ impl<'a> Options<'a> {
             query,
             prefetch,
             page_attempts: BOTOCORE_ATTEMPTS_DEFAULT,
-            page_count_max: PAGE_COUNT_MAX,
-            page_body_bytes_max: PAGE_BODY_BYTES_MAX,
             object_conditions: false,
         }
     }
@@ -95,9 +89,9 @@ struct Slot<H> {
     path: Vec<u8>,
 }
 impl<H> Slot<H> {
-    fn new(limit: usize) -> Self {
+    fn new() -> Self {
         Self {
-            page: Arc::new(Page::new(limit)),
+            page: Arc::new(Page::new()),
             handle: None,
             shutdown_pending: false,
             folded: false,
@@ -132,10 +126,10 @@ impl<H> Slot<H> {
             }
         }
     }
-    fn prepare(&mut self, stats: &mut Option<&mut ListStats>, limit: usize) {
+    fn prepare(&mut self, stats: &mut Option<&mut ListStats>) {
         debug_assert!(self.handle.is_none());
         self.await_shutdown(stats);
-        *self = Self::new(limit);
+        *self = Self::new();
     }
     fn drain(&mut self, ops: &mut impl PageOps<Handle = H>, stats: &mut Option<&mut ListStats>) {
         self.cancel(ops);
@@ -202,8 +196,7 @@ pub(super) fn run_with_quota<O: PageOps>(
     if let Some(stats) = &mut driver.stats {
         **stats = ListStats::default();
     }
-    let limit = options.page_body_bytes_max;
-    let mut slots = [Slot::new(limit), Slot::new(limit)];
+    let mut slots = [Slot::new(), Slot::new()];
     let result = driver.run_pages(&mut slots, sink);
     for slot in &mut slots {
         slot.drain(driver.ops, &mut driver.stats);
@@ -224,22 +217,19 @@ impl<O: PageOps> Driver<'_, '_, O> {
         }
         let mut tokens = Tokens::default();
         let mut current = 0;
-        let page_count_max = self.options.page_count_max;
-        for page_index in 0..page_count_max {
-            let allow_next = page_index + 1 < page_count_max;
-            current = match self.run_page(slots, current, &mut tokens, allow_next, sink) {
+        // botocore's paginator pages for as long as the service continues.
+        loop {
+            current = match self.run_page(slots, current, &mut tokens, sink) {
                 Ok(next) => next,
                 Err(result) => return *result,
             };
         }
-        page_limit_exceeded()
     }
     fn run_page(
         &mut self,
         slots: &mut [Slot<O::Handle>; 2],
         current: usize,
         tokens: &mut Tokens,
-        allow_next: bool,
         sink: &mut dyn FnMut(ListEntry) -> i32,
     ) -> Result<usize, Box<ListResult>> {
         let [first, second] = slots;
@@ -252,7 +242,7 @@ impl<O: PageOps> Driver<'_, '_, O> {
             result,
             prefetched,
             parsed,
-        } = self.read_page(slot, other, tokens, allow_next, sink)?;
+        } = self.read_page(slot, other, tokens, sink)?;
         // Botocore's paginator stops, after yielding the page, when a page
         // names the token it was requested with.
         let repeated = tokens.parse_equals(parsed.next_token.as_deref());
@@ -265,9 +255,6 @@ impl<O: PageOps> Driver<'_, '_, O> {
         if should_continue && repeated {
             finished.repeated_token = tokens.parse.clone();
             should_continue = false;
-        }
-        if should_continue && !allow_next {
-            return Err(Box::new(page_limit_exceeded()));
         }
         let prefetch_token_matches = prefetched && tokens.prefetch_matches_parse();
         tokens.prefetch = None;
@@ -284,16 +271,14 @@ impl<O: PageOps> Driver<'_, '_, O> {
         slot: &mut Slot<O::Handle>,
         other: &mut Slot<O::Handle>,
         tokens: &mut Tokens,
-        allow_next: bool,
         sink: &mut dyn FnMut(ListEntry) -> i32,
     ) -> Result<ReadPage, Box<ListResult>> {
         let mut attempts = Attempts::default();
         loop {
             let result = self.await_page(slot, tokens.parse.as_deref(), &mut attempts)?;
             let body = std::mem::take(&mut lock(&slot.page.inner).body);
-            let prefetched = allow_next
-                && self.options.prefetch
-                && self.prefetch(&slot.page, &body, other, tokens);
+            let prefetched =
+                self.options.prefetch && self.prefetch(&slot.page, &body, other, tokens);
             match self.parse_page(slot, &body, sink) {
                 Parsed::Page(parsed) => {
                     self.quota.release(attempts.last_retry_cost);
@@ -393,7 +378,7 @@ impl<O: PageOps> Driver<'_, '_, O> {
         slot: &mut Slot<O::Handle>,
         token: Option<&[u8]>,
     ) -> Result<(), Box<ListResult>> {
-        slot.prepare(&mut self.stats, self.options.page_body_bytes_max);
+        slot.prepare(&mut self.stats);
         let endpoint_path = self.ops.endpoint_path(self.options.endpoint_path);
         slot.path = self.options.query.build_path(&endpoint_path, token);
         match self.ops.submit(&slot.page, &slot.path) {
@@ -524,15 +509,9 @@ fn finished<O: PageOps>(
     Err(Box::new(ListResult {
         transfer: result,
         request_path: slot.path.clone(),
-        local_error: state.body_error.map(|_| ListLocalError::PageBodyTooLarge),
+        local_error: state.body_error.map(|_| ListLocalError::OutOfMemory),
         ..ListResult::default()
     }))
-}
-fn page_limit_exceeded() -> ListResult {
-    ListResult {
-        local_error: Some(ListLocalError::PageLimitExceeded),
-        ..ListResult::default()
-    }
 }
 struct ParseTimes {
     start: Instant,

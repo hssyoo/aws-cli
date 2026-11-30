@@ -116,11 +116,6 @@ credentials/providers/test_imds.py::test_imds_config_error_follows_endpoint_url_
 credentials/providers/test_shared_files.py::test_shared_credentials_file_section_keys_sign_listing[empty-values]  # defect: the AWS CLI signs with the profile's empty access key; native's chain takes the empty keys too, but aws-c-auth builds no credentials from them, so the request is not signed and native exits 253 with NoCredentials
 credentials/providers/test_shared_files.py::test_boto_config_credentials_section_signs_listing[home-variable-expanded]  # unported: the AWS CLI expands $HOME in BOTO_CONFIG; native does not and finds no credentials
 
-# Profile settings the AWS CLI validates as its session starts, for every
-# command. An s3 command uses neither, and native does not read them.
-test_config_resolution.py::test_config_unknown_cli_format_fails_before_request[timestamp-format]  # unported: the AWS CLI fails every command for a cli_timestamp_format that is neither `wire` nor `iso8601`, `An error occurred (Configuration): Unknown cli_timestamp_format value: bogus, valid values are "wire" or "iso8601"`, exit 253; native ignores the setting, so the listing runs and exits 0
-test_config_resolution.py::test_config_unknown_cli_format_fails_before_request[binary-format]  # unported: the AWS CLI fails every command for a cli_binary_format that is neither `base64` nor `raw-in-base64-out`, with the KeyError's text `'bogus'`, exit 255; native ignores the setting, so the listing runs and exits 0
-
 # Ports of upstream's TestCPCommand whose CRT client variant native does not
 # match (tests/functional/s3/test_cp_command.py).
 s3/test_cp_requests.py::test_crt_download_to_dev_null_fails_creating_its_temporary_file  # defect: upstream's CRT client fails to create its temporary file beside /dev/null before its first request and reports `43 (AWS_ERROR_NO_PERMISSION)`; native sends its HeadObject and GetObject first
