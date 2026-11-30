@@ -31,6 +31,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // The endpoint rules engine: a rule set's decoder and evaluator, and
     // the partitions it reads, over `serde_json` only.
     ("endpoint-rules", &[]),
+    // HTTP as botocore's session puts it on the wire: the request and
+    // response values, a URL's location, and the one transport trait every
+    // sender implements, with no network of its own.
+    ("http-wire", &[]),
     // The JMESPath engine: a parser and an evaluator over any object
     // model that implements its runtime trait.
     ("jmespath", &[]),
@@ -44,8 +48,11 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // L1: credentials, model, crt and cli-core; `cli-core` is the common
     // floor the other three may stand on.
     ("cli-core", &["awscli-argparse", "awscli-config"]),
-    ("credentials", &["awscli-config", "cli-core"]),
-    ("crt", &["cli-core", "crt-sys", "numa", "sigv4"]),
+    ("credentials", &["awscli-config", "cli-core", "http-wire"]),
+    (
+        "crt",
+        &["cli-core", "crt-sys", "http-wire", "numa", "sigv4"],
+    ),
     ("model", &["jmespath", "pyload", "pytext", "timestamp"]),
     // L2: client and format.
     ("client", CLIENT),
@@ -81,6 +88,7 @@ const CLIENT: &[&str] = &[
     "credentials",
     "crt",
     "endpoint-rules",
+    "http-wire",
     "jmespath",
     "model",
     "pytext",

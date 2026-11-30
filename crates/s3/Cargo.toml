@@ -27,6 +27,7 @@ awscli-argparse = { path = "../awscli-argparse" }
 arbitrary = { workspace = true, optional = true }
 
 [dev-dependencies]
+http-wire = { path = "../http-wire" }
 arbitrary.workspace = true
 pyload = { path = "../pyload", features = ["testing"] }
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::tests::{TestResult, Time, env, files, no_container};
-use crate::{Profile, RefreshError, default_resolver, expiry};
+use crate::{Profile, RefreshError, expiry};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -48,7 +48,8 @@ fn the_chain_asks_the_service_last_and_only_when_every_other_provider_passed() -
     ] {
         let (fetcher, asked) = service(vec![Some(role(0)?)]);
         let (variables, parsed) = (env(variables), files("", credentials));
-        let resolver = default_resolver(&variables, &parsed, ambient, no_container(), fetcher);
+        let resolver =
+            crate::tests::assemble(&variables, &parsed, ambient, no_container(), fetcher);
         assert_eq!(resolver.methods().last(), Some("iam-role"));
         let found = resolver.load_credentials()?.ok_or("no credentials")?;
         assert_eq!(
@@ -82,7 +83,7 @@ fn the_roles_credentials_are_refreshable_and_carry_the_services_expiry() -> Test
 fn a_service_without_credentials_passes_and_the_chain_finds_nothing() -> TestResult {
     let (fetcher, asked) = service(vec![None]);
     let (variables, parsed) = (env(&[]), files("", ""));
-    let resolver = default_resolver(
+    let resolver = crate::tests::assemble(
         &variables,
         &parsed,
         Profile::Explicit("dev"),
@@ -207,7 +208,7 @@ fn what_the_fetcher_raises_stops_the_chain_and_fails_a_mandatory_refresh() -> Te
     };
     let failing = RoleFetcher::new(move || Err(raised()));
     let (variables, parsed) = (env(&[]), files("", ""));
-    let resolver = default_resolver(
+    let resolver = crate::tests::assemble(
         &variables,
         &parsed,
         Profile::Ambient("default"),
@@ -270,7 +271,7 @@ fn the_service_is_asked_exactly_when_no_earlier_provider_is_selected() {
             };
             let (fetcher, asked) = service(vec![]);
             // A provider that fails stops the walk short of the service too.
-            let _ = default_resolver(&environment, &parsed, profile, no_container(), fetcher)
+            let _ = crate::tests::assemble(&environment, &parsed, profile, no_container(), fetcher)
                 .load_credentials();
             let predicted = CredentialSource::select(&environment, &parsed, cli_profile);
             assert_eq!(

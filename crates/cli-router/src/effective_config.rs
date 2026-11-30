@@ -390,6 +390,13 @@ pub const SETTINGS: &[Setting] = &[
         matching: Match::Present,
         scope: Scope::All,
     },
+    // The account id the credentials carry, for account-based endpoints.
+    Setting {
+        source: Source::Env("AWS_ACCOUNT_ID"),
+        support: CREDENTIALS_ROW,
+        matching: Match::Present,
+        scope: Scope::All,
+    },
     Setting {
         source: Source::Profile("aws_access_key_id"),
         support: CREDENTIALS_ROW,
@@ -404,6 +411,12 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         source: Source::Profile("aws_session_token"),
+        support: CREDENTIALS_ROW,
+        matching: Match::Present,
+        scope: Scope::All,
+    },
+    Setting {
+        source: Source::Profile("aws_account_id"),
         support: CREDENTIALS_ROW,
         matching: Match::Present,
         scope: Scope::All,

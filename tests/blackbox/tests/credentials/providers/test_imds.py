@@ -41,13 +41,16 @@ from credhelpers import (
     assert_credential_error,
     assert_signature,
     assert_signed_by,
+    assert_identity_signed_with,
     assert_signed_with,
+    caller_identity_answer,
     created_cache_directories,
     credential_env,
     credential_process,
     export_credentials_output,
     list_bucket,
     metadata_credentials,
+    native_language,
     normalize_request,
     process_credentials,
     role_cache_key,
@@ -58,6 +61,7 @@ from credhelpers import (
     run_s3_ls,
     sts_success_xml,
     unexpected_request,
+    without_caller_identity,
     without_s3,
     write_config,
 )
@@ -565,6 +569,43 @@ async def test_imds_v2_signs_listing(scenario: Scenario) -> None:
     run = await scenario.list(v2_script())
 
     assert_listed(run, credential_round())
+
+
+async def run_caller_identity(scenario: Scenario) -> CliRun:
+    """`aws sts get-caller-identity` on an instance, its credentials the
+    instance role's, answered by the STS stub."""
+    return await run_aws(
+        scenario.aws_cli,
+        ["sts", "get-caller-identity"],
+        scenario.sandbox,
+        [scenario.metadata, scenario.server],
+        scenario.env,
+        handlers={
+            scenario.metadata: functools.partial(routed, v2_script()),
+            scenario.server: caller_identity_answer(),
+        },
+    )
+
+
+async def test_imds_v2_signs_a_model_operation(scenario: Scenario) -> None:
+    # A model operation on an instance is signed with the role's
+    # credentials, fetched once with botocore's three requests.
+    run = await run_caller_identity(scenario)
+
+    assert_identity_signed_with(run, "AKIDIMDS", "IMDS-token")
+    assert requests_seen(without_caller_identity(run)) == credential_round()
+
+
+@pytest.mark.native_only
+async def test_imds_credentials_leave_a_model_operation_native(
+    scenario: Scenario,
+) -> None:
+    # The chain fetches from the instance natively, so the operation no
+    # longer goes to Python.
+    run = await run_caller_identity(scenario)
+
+    assert run.returncode == 0, run.describe()
+    assert native_language(run), run.describe()
 
 
 # 404 returns no token at once; 500 does once its attempts are spent
