@@ -434,3 +434,34 @@ fn the_fuzz_target_replays() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// The comparison flags every way an outcome can differ: acceptance, the
+/// tree, the message, its position; and agreeing outcomes pass.
+#[test]
+fn the_comparison_flags_every_kind_of_difference() {
+    let document = b"<a x=\"1\">t</a>".to_vec();
+    let accepted = outcome(&document);
+    let mut tree = accepted.clone();
+    tree["ok"]["text"] = serde_json::json!("u");
+    let mut attribute = accepted.clone();
+    tree["ok"]["attrib"] = serde_json::json!([]);
+    attribute["ok"]["tag"] = serde_json::json!("b");
+    let malformed = b"<a>".to_vec();
+    let rejected = outcome(&malformed);
+    let moved = serde_json::json!({"error": "no element found: line 1, column 2"});
+    let renamed = serde_json::json!({"error": "unclosed token: line 1, column 3"});
+    for (input, wanted) in [
+        (
+            &document,
+            serde_json::json!({"error": "no element found: line 1, column 0"}),
+        ),
+        (&document, tree),
+        (&document, attribute),
+        (&malformed, accepted.clone()),
+        (&malformed, moved),
+        (&malformed, renamed),
+    ] {
+        assert_eq!(differences(&vec![(input.clone(), wanted)]).len(), 1);
+    }
+    assert!(differences(&vec![(document, accepted), (malformed, rejected)]).is_empty());
+}
