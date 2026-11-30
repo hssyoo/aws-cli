@@ -27,19 +27,34 @@ UPSTREAM_RUNTIME_REQUIREMENTS: Final = (
 )
 
 
+# The argparse action classes a native table can hold, by defining module
+# and qualified name, so a class that merely shares a name is not one of them.
+ACTIONS: Final = {
+    ("argparse", "_StoreAction"): "store",
+    ("argparse", "_StoreTrueAction"): "store_true",
+    ("argparse", "_StoreFalseAction"): "store_false",
+    ("argparse", "_AppendAction"): "append",
+    ("argparse", "_VersionAction"): "version",
+    ("awscli.customizations.s3.utils", "AppendFilter"): "append_named",
+    ("awscli.argparser", "CommandAction"): "command",
+}
+
+
+def action_kind(action: Any) -> str:
+    """The kind of `action`: a native one's name, or, for any other class
+    (a customization's own, or a subclass of a native one), the class
+    itself, which no native table names."""
+    cls = type(action)
+    return ACTIONS.get(
+        (cls.__module__, cls.__qualname__),
+        f"class:{cls.__module__}.{cls.__qualname__}",
+    )
+
+
 def describe_table(
     parser: Any, cli_types: dict[str, str]
 ) -> list[dict[str, Any]]:
     """Describe each argparse action in the form the drift check compares."""
-    actions = {
-        "_StoreAction": "store",
-        "_StoreTrueAction": "store_true",
-        "_StoreFalseAction": "store_false",
-        "_AppendAction": "append",
-        "_VersionAction": "version",
-        "AppendFilter": "append_named",
-        "CommandAction": "command",
-    }
     result = []
     for action in parser._actions:
         name = (
@@ -47,7 +62,7 @@ def describe_table(
             if action.option_strings
             else action.dest
         )
-        kind = actions[type(action).__name__]
+        kind = action_kind(action)
         cli_type = cli_types.get(name)
         result.append(
             {
@@ -238,8 +253,20 @@ def diff_text(upstream: Any, native: Any) -> str:
     return "".join(difflib.unified_diff(left, right, "in-tree AWS CLI", "derived"))
 
 
+def run_self_tests() -> None:
+    """Run the oracle's attack tests (test_argtables.py); exit on a failure."""
+    import unittest
+
+    import test_argtables
+
+    suite = unittest.defaultTestLoader.loadTestsFromModule(test_argtables)
+    if not unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(suite).wasSuccessful():
+        raise SystemExit("the derived-table oracle's self-tests failed")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--derived", nargs="*", metavar="COMMAND")
     parser.add_argument("--home", type=Path)
@@ -247,6 +274,9 @@ def main() -> None:
     parser.add_argument("--cache-dir")
     parser.add_argument("--native-tables", type=Path)
     args = parser.parse_args()
+    if args.self_test:
+        run_self_tests()
+        return
     if args.worker:
         if args.derived is not None:
             isolate_home(args.home)
@@ -262,6 +292,8 @@ def main() -> None:
         )
     ):
         parser.error("source, cache-dir and native-tables are required")
+    if args.derived is not None:
+        run_self_tests()
     harness_venv.validate_host_python("the argument table check")
     source = Path(args.aws_cli_source).resolve()
     cache_dir = Path(args.cache_dir).resolve()
