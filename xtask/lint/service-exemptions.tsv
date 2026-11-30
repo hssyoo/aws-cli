@@ -27,7 +27,6 @@ crates/cli-router/src/effective_config.rs	s3	resolve	the config file's `s3` sect
 crates/s3/src/config/mod.rs	s3	load	the config file's `s3` section, which botocore reads for every client
 crates/cli-core/src/output.rs	translate	fmt	a struct field's name in its Debug rendering
 crates/cli-core/src/shared_config.rs	config	load	the config file's name (`~/.aws/config`)
-crates/crt/src/shared_files.rs	config	prepare_process	the config file's name (`~/.aws/config`)
 crates/awscli-argparse/src/tables.rs	s3://	LS_ARGUMENTS	the pinned s3 argument table, copied from the Python source
 crates/awscli-argparse/src/tables.rs	s3	S3	the pinned s3 command table's name; stays only while the s3 tables are pinned
 crates/awscli-argparse/src/tool.rs	s3	dump_tables	the pinned s3 command table's key in the table dump
