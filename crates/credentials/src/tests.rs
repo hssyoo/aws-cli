@@ -496,3 +496,14 @@ for v in sys.stdin.read().split('\0'):
     assert_eq!(String::from_utf8(expected)?, got);
     Ok(())
 }
+
+/// A service's error reads as the call rendered botocore's `ClientError`.
+#[test]
+fn a_service_error_reads_as_its_client_error() {
+    let message = "An error occurred (AccessDenied) when calling the AssumeRole operation: denied";
+    let error = LoadError::Service {
+        code: "AccessDenied".into(),
+        message: message.into(),
+    };
+    assert_eq!(error.to_string(), message);
+}
