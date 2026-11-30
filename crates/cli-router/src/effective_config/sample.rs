@@ -20,6 +20,7 @@ pub(crate) fn sample_value(setting: &Setting) -> &'static str {
         Match::IntegerOutside { .. } | Match::NoneOf(_) | Match::NotBoolean => "value",
         Match::True => "true",
         Match::NotTrue => "false",
+        Match::OneOf(values) => values.first().copied().unwrap_or_default(),
     }
 }
 fn sample_consumer_value(consumer: Consumer, source: Source) -> Option<&'static str> {
