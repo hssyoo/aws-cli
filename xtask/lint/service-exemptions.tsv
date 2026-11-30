@@ -7,9 +7,7 @@
 # file	literal	context	reason
 crates/client/src/protocol.rs	ec2	PRIORITY	a wire protocol's name in botocore's priority list
 crates/client/src/protocol.rs	ec2	IMPLEMENTED	a wire protocol's name in the implemented list
-crates/client/src/xml.rs	amp	reference	the XML entity for `&`, which the reader decodes
 crates/credentials/src/chain.rs	sso	PROVIDERS	the credential provider botocore names `sso` (`SSOProvider.METHOD`), not the SSO service
-crates/crt/src/s3/error_body.rs	amp	predefined_entity	the XML entity for `&`, which the reader decodes
 crates/client/src/auth.rs	s3	S3_SIGNING_NAMES	a signing name in botocore's `S3_SIGNING_NAMES` (`set_operation_specific_signer`), not the service
 crates/model/src/frontend/c2j/traits.rs	location	is_trait_key	a model trait key, not the Location service
 crates/model/src/frontend/c2j/traits.rs	location	apply_key	a model trait key, not the Location service

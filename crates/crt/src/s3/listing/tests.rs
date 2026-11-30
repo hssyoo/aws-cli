@@ -181,7 +181,7 @@ fn parser_rejects_bad_roots_sizes_escapes_and_preserves_sink_failure() {
         ),
         (
             b"<ListBucketResult><Contents><Key>&undefined;</Key></Contents></ListBucketResult>",
-            crate::s3::ListLocalError::InvalidXmlText,
+            crate::s3::ListLocalError::MalformedXml,
         ),
     ] {
         let mut parsed = parse::State::default();

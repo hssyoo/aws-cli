@@ -190,20 +190,11 @@ pub enum ListLocalError {
     CrtFailure,
     PageBodyTooLarge,
     PageLimitExceeded,
-    /// A page body, or a name its XML decodes to, that is not UTF-8. Botocore
-    /// reads the body as UTF-8 and rejects such a page as not well-formed.
+    /// A page body that is not UTF-8. Botocore reads the body as UTF-8 and
+    /// rejects such a page as not well-formed.
     InvalidUtf8,
-    /// A UTF-8 page body that holds a character XML 1.0 does not allow, raw
-    /// or by reference, or a reference XML does not read: a C0 control
-    /// character other than tab, newline and carriage return, U+FFFE or
-    /// U+FFFF, `&#XD800;`, `&nbsp;`, or a bare `&`. Botocore's expat parser
-    /// rejects such a page as not well-formed, though the CRT's parser
-    /// accepts it.
-    InvalidXmlText,
-    /// The CRT's parser rejected the document, or the CRT's decoding the
-    /// text of a field. Like a page that is not UTF-8 or holds text XML
-    /// forbids, botocore's parser rejects it too, so the listing retries the
-    /// page and never reports this.
+    /// A UTF-8 page body expat rejects as not well-formed. Like one that is
+    /// not UTF-8, the listing retries the page and never reports this.
     MalformedXml,
     /// Ctrl-C cancelled a retry in its backoff, so no further attempt was
     /// sent.

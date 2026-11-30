@@ -85,7 +85,7 @@ const CONCEPTS: [Concept; 9] = [
             "parse_xml_document",
             "parse_reference",
         ]),
-        &["crates/client/src/xml.rs"],
+        &["crates/expat-xml/"],
     ),
     concept(
         "botocore-exception-text",
