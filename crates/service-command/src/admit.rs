@@ -102,29 +102,29 @@ pub fn admit(
 
 /// Admit the completed parse of `[command, wait, waiter]`: the waiter's
 /// operation called with the waiter's table's arguments, its events the
-/// waiter command's ([`ModelSource::waiter_matches`]). Python never pages
-/// a waiter's calls (`WaiterCaller`).
+/// waiter command's ([`crate::ServiceSource::waiter_matches`]). Python
+/// never pages a waiter's calls (`WaiterCaller`).
 pub fn admit_waiter(
-    source: &ModelSource<'_>,
-    customizations: &[&'static Customization],
+    waits: &crate::ServiceSource<'_>,
     parsed: &ParseResult<'_>,
 ) -> Result<Outcome, PythonReason> {
+    let (source, customizations) = (waits.models(), waits.customizations());
     let lookup = || {
         let [command, _, waiter] = parsed.lineage.as_slice() else {
             return None;
         };
         let (command, waiter) = (&*command.name, &*waiter.name);
         let service = source.service(command)?;
-        let name = &source.waiters(command)?.waiter(waiter)?.operation;
+        let name = &waits.waiters(command)?.waiter(waiter)?.operation;
         let operation = (service.model.schema().service())
             .operations()
             .find(|found| found.name() == name)?;
-        let table = source.waiter_table(command, waiter)?;
+        let table = waits.waiter_table(command, waiter)?;
         Some((
             service,
             operation,
             table,
-            source.waiter_matches(command, waiter)?,
+            waits.waiter_matches(command, waiter)?,
         ))
     };
     let Some((service, operation, table, matches)) = lookup() else {

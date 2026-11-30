@@ -105,10 +105,11 @@ pub fn tables(service_source: &ServiceSource<'_>, commands: &[String]) -> Json {
         let operations: Map<String, Json> = (service.operations.iter())
             .filter_map(|name| Some((name.clone(), table(source.table(command, name)?))))
             .collect();
-        let waiters = source.waiters(command).map(|waiters| {
+        let waiters = service_source.waiters(command).map(|waiters| {
             let operations: Map<String, Json> = (waiters.choices())
                 .filter_map(|name| {
-                    Some((name.to_owned(), table(source.waiter_table(command, name)?)))
+                    let waiter = service_source.waiter_table(command, name)?;
+                    Some((name.to_owned(), table(waiter)))
                 })
                 .collect();
             json!({"customized": waiters.customized,

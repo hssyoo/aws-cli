@@ -201,6 +201,38 @@ fn client_rows_follow_the_service_and_the_observed_model() -> Result<(), Pattern
     Ok(())
 }
 
+/// A waiter's events: the session's and the service's, `wait`'s as a
+/// `BasicCommand`, then the waiter's as the operation's under `wait`;
+/// `load-cli-arg` names the waiter, `process-cli-arg` the operation.
+#[test]
+fn a_waiter_s_events_are_wait_s_then_its_own() {
+    let subject = subject("zsvc", true);
+    assert_eq!(
+        subject.lineage_events(&["zsvc", "wait", "ready"]),
+        [
+            "building-top-level-params",
+            "building-command-table.main",
+            "top-level-args-parsed",
+            "session-initialized",
+            "building-command-table.zsvc",
+            "building-command-table.zsvc_wait",
+            "building-arg-table.zsvc_wait",
+            "before-building-argument-table-parser.zsvc.wait",
+            "building-command-table.zsvc_wait_ready",
+            "before-building-argument-table-parser.wait.ready",
+            "building-argument-table.wait.ready",
+            "operation-args-parsed.wait.ready",
+            "load-cli-arg.zsvc.ready.thing",
+            "process-cli-arg.zsvc.op",
+            "calling-command.wait.ready",
+        ]
+    );
+    assert_eq!(
+        subject.cli_events(),
+        subject.lineage_events(&["zsvc", "op"])
+    );
+}
+
 #[test]
 fn help_s_events_are_never_emitted() {
     let subject = subject("zsvc", true);
@@ -316,7 +348,8 @@ fn registry_patterns(source: &str) -> Result<Vec<String>, String> {
 /// A subject whose names are the pattern's parts, so that each event the
 /// native route emits with that arity can meet it: the command and the
 /// operation (or a subcommand table's `command_operation`), then an
-/// argument.
+/// argument. The route's lineages are an operation's and a waiter's, whose
+/// `wait` is a `BasicCommand` between the root and it.
 fn emits_a_match(pattern: &str) -> bool {
     let parts: Vec<&str> = pattern
         .split('.')
@@ -343,9 +376,8 @@ fn emits_a_match(pattern: &str) -> bool {
         arguments: &argument,
         ..subject
     };
-    let events = subject
-        .cli_events()
-        .into_iter()
+    let events = (subject.lineage_events(&[command, operation]).into_iter())
+        .chain(subject.lineage_events(&[command, operation, "x"]))
         .chain(subject.client_events());
     events
         .into_iter()
@@ -395,6 +427,8 @@ fn the_registry_check_fails_closed() {
         "calling-command.s3.cp.extra.more",
         "process-cli-args.s3.cp",
         "doc-title",
+        "building-arg-table.ec2.wait",
+        "building-arg-table.ec2_wait.extra",
     ] {
         assert!(!emits_a_match(pattern), "{pattern}");
     }
@@ -404,6 +438,9 @@ fn the_registry_check_fails_closed() {
         "after-call.ecs.CreateExpressGatewayService",
         "load-cli-arg.lambda.create-function.code",
         "session-initialized",
+        "building-arg-table.ec2_wait",
+        "building-command-table.ec2_wait_instance-running",
+        "before-building-argument-table-parser.wait.instance-running",
     ] {
         assert!(emits_a_match(pattern), "{pattern}");
     }

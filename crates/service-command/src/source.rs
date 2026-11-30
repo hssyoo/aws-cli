@@ -19,6 +19,8 @@ pub struct ServiceSource<'a> {
     customizations: &'static [&'static Customization],
     embedded_trust: Option<&'static [u8]>,
     versions: Versions<'static>,
+    /// Each service's `wait` command, loaded once ([`Self::waiters`]).
+    pub(crate) waiters: command::models::Cache<(String, Option<crate::wait::ServiceWaiters>)>,
 }
 
 impl<'a> ServiceSource<'a> {
@@ -33,6 +35,7 @@ impl<'a> ServiceSource<'a> {
             customizations,
             embedded_trust,
             versions,
+            waiters: command::models::Cache::new(),
         }
     }
     pub const fn models(&self) -> &ModelSource<'a> {
