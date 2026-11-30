@@ -53,6 +53,7 @@ fn missing_upload_sources_preserve_raw_bytes_before_config_and_client_errors() -
     let mut client = ClientConfig::new(Command::Cp);
     client.ignored.retry_mode_adaptive = true;
     let context = CommandContext {
+        services: crate::credentials::tests::services,
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -102,6 +103,7 @@ fn recursive_file_source_preserves_blank_lines_and_event_prefixes() -> TestResul
     };
     let payload = payload()?;
     let context = CommandContext {
+        services: crate::credentials::tests::services,
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -254,6 +256,7 @@ fn run_loopback(
     let payload = payload()?;
     let payload_elapsed = payload_started.elapsed();
     let context = CommandContext {
+        services: crate::credentials::tests::services,
         env: &env,
         shared_files: &files,
         globals: &globals,

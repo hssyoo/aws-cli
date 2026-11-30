@@ -49,6 +49,8 @@ pub struct ServiceInvocation {
     /// The payload's CA bundle, trusted when nothing configures another.
     pub embedded_trust: Option<&'static [u8]>,
     pub versions: botocore_runtime::user_agent::Versions<'static>,
+    /// What builds the services the client's credential chain walks with.
+    pub services: ServicesFactory,
     /// `--query`, which the formatter searches the response with.
     pub query: Option<crate::query::Query>,
     /// The waiter the call polls with, by the name its file gives it, for
@@ -99,6 +101,7 @@ impl ServiceInvocation {
         service_id: String,
         embedded_trust: Option<&'static [u8]>,
         versions: botocore_runtime::user_agent::Versions<'static>,
+        services: ServicesFactory,
     ) -> Self {
         let output_epochs = (model.schema().service())
             .operation(&admitted.operation)
@@ -112,6 +115,7 @@ impl ServiceInvocation {
             output_epochs,
             embedded_trust,
             versions,
+            services,
             query: None,
             waiter: None,
             ready: OnceCell::new(),
@@ -160,7 +164,7 @@ impl Invocation for ServiceInvocation {
             other => Ok(service_errors::call_failure(&other, &self.model)),
         };
         let input = self.input(cx)?;
-        let credentials = credentials(cx, self.embedded_trust);
+        let credentials = credentials(cx, self.embedded_trust, self.services);
         let call = match self.client(cx, Arc::clone(&credentials))? {
             Ok(client) => match self.prepare(client, input) {
                 Ok(call) => Ok(call),
@@ -633,6 +637,12 @@ fn session_extras(
     }
 }
 
+/// What builds a command's credential services from its client's trust,
+/// its environment and `--debug`: the binary's, shared with the `s3`
+/// commands.
+pub type ServicesFactory =
+    ::credentials::Factory<client::transport::crt::Trust, cli_core::SnapshotEnv>;
+
 /// The client's credential source: botocore's chain for the selected
 /// profile, walked when the client first signs (`crate::credentials`), or
 /// none for an unsigned call. The metadata services' sessions verify TLS
@@ -640,6 +650,7 @@ fn session_extras(
 fn credentials(
     cx: &Preflight<'_>,
     embedded_trust: Option<&'static [u8]>,
+    services: ServicesFactory,
 ) -> Arc<dyn CredentialSource> {
     if !cx.settings.signing.value {
         return Arc::new(ChainCredentials::new(None));
@@ -652,12 +663,7 @@ fn credentials(
             .to_owned(),
         explicit: aws_profile::is_explicit(selected),
     };
-    let connector = client::transport::crt::MetadataConnector::new(
-        trust(cx.settings, embedded_trust),
-        cx.env,
-        cx.globals.debug,
-    );
-    let services = ::credentials::Services::new(Arc::new(connector));
+    let services = services(trust(cx.settings, embedded_trust), cx.env, cx.globals.debug);
     Arc::new(crate::credentials::LazyChain::new(
         cx.env,
         cx.shared_files,

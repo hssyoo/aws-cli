@@ -33,3 +33,55 @@ fn a_bound_operation_needs_its_service_s_client() -> crate::testing::Result<()> 
     );
     Ok(())
 }
+
+fn debug_only(
+    _: client::transport::crt::Trust,
+    _: &cli_core::SnapshotEnv,
+    debug: bool,
+) -> ::credentials::Services {
+    let mut services = ::credentials::Services::offline();
+    services.prompter = debug.then(|| std::sync::Arc::new(Silent) as _);
+    services
+}
+
+#[derive(Debug)]
+struct Silent;
+
+impl ::credentials::Prompter for Silent {
+    fn prompt(&self, _: &str) -> Result<String, ::credentials::LoadError> {
+        Ok(String::new())
+    }
+}
+
+/// Whether the services the invocation of `zjson ping` walks with under
+/// `--debug` have a prompter, its source given `services` or nothing.
+fn prompts(services: Option<crate::invoke::ServicesFactory>) -> crate::testing::Result<bool> {
+    crate::testing::with_models(|models| {
+        let mut source = crate::testing::source(models, &customizations::TABLE);
+        if let Some(services) = services {
+            source = source.with_services(services);
+        }
+        let parsed = crate::testing::parsed(&source, &["zjson", "ping"]);
+        let Outcome::Call(admitted) =
+            crate::admit::admit(&source.models, source.customizations, &parsed)
+                .map_err(|reason| format!("{reason:?}"))?
+        else {
+            return Err("raised".into());
+        };
+        let (invocation, _) = source
+            .invocation(*admitted, None)
+            .map_err(|_| "not admitted")?;
+        let env = cli_core::SnapshotEnv::default();
+        let services = (invocation.services)(client::transport::crt::Trust::Platform, &env, true);
+        Ok::<_, Box<dyn std::error::Error>>(services.prompter.is_some())
+    })?
+}
+
+/// The source's invocations build their services with the factory the
+/// binary gives the source; a source given none builds the offline bundle.
+#[test]
+fn an_invocation_walks_with_its_source_s_services() -> crate::testing::Result<()> {
+    assert!(prompts(Some(debug_only))?);
+    assert!(!prompts(None)?);
+    Ok(())
+}
