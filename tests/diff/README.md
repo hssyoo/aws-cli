@@ -11,7 +11,7 @@ cargo xtask diff                     # candidate:native against itself (determin
 cargo xtask diff --oracle            # candidate:native against candidate:python, botocore's route
 cargo xtask diff --a path/to/old/aws:native --b candidate:native
 cargo xtask diff --baseline d56b358bb # that commit's binary (built once, cached) against the candidate
-cargo xtask diff --check-corpus      # corpus/parity.jsonl must be what its converter writes
+cargo xtask diff --check-corpus      # each generated corpus must be what its generator writes
 cargo xtask diff --self-test         # the harness must catch a seeded defect, and see a stand-in whole
 ```
 
@@ -75,7 +75,9 @@ replies as they are, and `"requests": 0` where the case's call sends no
 request. Regenerate it with `run.py --venv target/diff/venv
 --aws-cli-source aws-cli convert_parity.py --aws-cli-source aws-cli --cases
 tests/parity/cases --models tests/models --out corpus/parity.jsonl`;
-`--check-corpus` fails when it drifts. Either run also replays each row on
+`--check-corpus` fails when it drifts, and when any corpus `gen_corpus.py
+--list` names (each `corpus/<name>.jsonl`) is missing or is not what
+`gen_corpus.py <name>` writes. Either run also replays each row on
 the in-tree CLI, in process, and fails unless it sends what its case's
 call in `tests/parity/oracle.py` sends (method, URL, headers but the
 User-Agent, body; the signature by scope and signed headers), so a member

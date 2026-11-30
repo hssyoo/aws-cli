@@ -96,3 +96,71 @@ fn a_run_records_harness_errors_connects_and_framing() -> Result<(), TaskError> 
     assert_eq!(framing, Some(vec!["5".to_owned(), "0".to_owned()]));
     Ok(())
 }
+
+/// A scratch corpus directory holding `files`.
+fn corpus_directory(files: &[&str]) -> Result<PathBuf, TaskError> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(std::io::Error::other)?
+        .as_nanos();
+    let directory =
+        std::env::temp_dir().join(format!("awscli-corpora-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&directory)?;
+    for file in files {
+        fs::write(directory.join(file), "")?;
+    }
+    Ok(directory)
+}
+
+#[test]
+fn each_listed_corpus_is_checked_against_its_file() -> Result<(), TaskError> {
+    let directory = corpus_directory(&["ec2.jsonl", "command-adders.jsonl", "fakes.jsonl"])?;
+    let corpora = generated("command-adders\nec2\n", &directory)?;
+    assert_eq!(
+        corpora,
+        vec![
+            (
+                "command-adders".to_owned(),
+                directory.join("command-adders.jsonl")
+            ),
+            ("ec2".to_owned(), directory.join("ec2.jsonl")),
+        ]
+    );
+    fs::remove_dir_all(directory)?;
+    Ok(())
+}
+
+/// The listings `generated` must refuse, each a way a generated corpus
+/// could go unchecked or the check could look at the wrong file.
+#[test]
+fn a_listing_that_would_leave_a_corpus_unchecked_is_refused() -> Result<(), TaskError> {
+    let directory = corpus_directory(&["ec2.jsonl", "parity.jsonl"])?;
+    let evasions = [
+        // A generator that lists nothing checks nothing.
+        ("", "names no corpus"),
+        // A new corpus whose file was never generated, or was deleted.
+        ("ec2\nstructured\n", "structured.jsonl is missing"),
+        // A name that escapes the corpus directory.
+        ("../ec2\n", "not a corpus name"),
+        ("/tmp/ec2\n", "not a corpus name"),
+        // Noise on stdout (a provisioning line) instead of names.
+        ("harness: provisioning\n", "not a corpus name"),
+        // An option smuggled in as a name.
+        ("--help\n", "not a corpus name"),
+        // A blank line in the middle.
+        ("ec2\n\nec2\n", "not a corpus name"),
+        // A name twice, which hides that another is missing.
+        ("ec2\nec2\n", "twice"),
+        // The parity corpus, which convert_parity.py checks, not this.
+        ("parity\n", "parity corpus"),
+    ];
+    for (listing, expected) in evasions {
+        let error = generated(listing, &directory)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(error.contains(expected), "{listing:?}: {error:?}");
+    }
+    fs::remove_dir_all(directory)?;
+    Ok(())
+}
