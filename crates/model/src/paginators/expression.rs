@@ -34,6 +34,7 @@ pub const PAGINATORS: Subset = Subset {
         Feature::Pipe,
     ],
     functions: &[],
+    expref_arguments: &[],
 };
 
 /// A compiled paginator expression.
