@@ -129,7 +129,7 @@ impl<'a> C2jTraits<'a> {
         builder: &mut SchemaSetBuilder,
     ) -> Result<(), Invalid> {
         if let Some(flag) = flag(key) {
-            self.known.flags.set(flag, truthy(value));
+            self.known.flags.set(flag, pytext::truth::json(value));
             return Ok(());
         }
         let known = &mut self.known;
@@ -170,7 +170,7 @@ impl<'a> C2jTraits<'a> {
     /// `structure` with a truthy `document` is a document, else with a
     /// truthy `union` a union.
     pub(super) fn shape_type(&self, type_name: &str) -> ShapeType {
-        let truthy = |value: &Option<&Json>| value.is_some_and(truthy);
+        let truthy = |value: &Option<&Json>| value.is_some_and(pytext::truth::json);
         match type_name {
             "structure" if truthy(&self.document) => ShapeType::Document,
             "structure" if truthy(&self.union) => ShapeType::Union,
@@ -202,7 +202,7 @@ impl<'a> C2jTraits<'a> {
         ];
         for (id, value, expressed) in unsaid {
             if let Some(value) = value
-                && truthy(value) != (shape_type == expressed)
+                && pytext::truth::json(value) != (shape_type == expressed)
             {
                 cold.insert(id.as_str(), value.clone())?;
             }
@@ -214,7 +214,7 @@ impl<'a> C2jTraits<'a> {
     /// `target`'s: a reference that changes them changes what botocore
     /// reads of a structure, which a member's type cannot say.
     pub(super) fn changed_kind(&self, target: &Self) -> impl Iterator<Item = &'static str> {
-        let truthy = |value: &Option<&Json>| value.is_some_and(truthy);
+        let truthy = |value: &Option<&Json>| value.is_some_and(pytext::truth::json);
         [
             (
                 "document",
@@ -237,18 +237,6 @@ enum Invalid {
 impl From<BuildError> for Invalid {
     fn from(error: BuildError) -> Self {
         Self::Build(error)
-    }
-}
-
-/// Python truthiness of a JSON value.
-pub(super) fn truthy(value: &Json) -> bool {
-    match value {
-        Json::Null => false,
-        Json::Bool(value) => *value,
-        Json::Number(number) => number.as_f64().is_some_and(|value| value != 0.0),
-        Json::String(text) => !text.is_empty(),
-        Json::Array(items) => !items.is_empty(),
-        Json::Object(map) => !map.is_empty(),
     }
 }
 
@@ -310,12 +298,12 @@ fn error(object: &Object, builder: &mut SchemaSetBuilder) -> Result<ErrorInfo, I
     Ok(ErrorInfo {
         code: optional_text(object.get("code"), builder)?,
         http_status: status.and_then(|code| u16::try_from(code).ok()),
-        sender_fault: object.get("senderFault").is_some_and(truthy),
+        sender_fault: object.get("senderFault").is_some_and(pytext::truth::json),
     })
 }
 
 fn retryable(object: &Object) -> Retryable {
     Retryable {
-        throttling: object.get("throttling").is_some_and(truthy),
+        throttling: object.get("throttling").is_some_and(pytext::truth::json),
     }
 }

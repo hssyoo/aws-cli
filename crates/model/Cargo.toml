@@ -12,7 +12,7 @@ testing = []
 [dependencies]
 jmespath = { path = "../jmespath" }
 pyload = { path = "../pyload" }
-pytext = { path = "../pytext" }
+pytext = { path = "../pytext", features = ["serde_json"] }
 serde_json.workspace = true
 timestamp = { path = "../timestamp" }
 

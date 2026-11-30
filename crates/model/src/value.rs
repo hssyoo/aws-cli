@@ -257,6 +257,23 @@ impl std::fmt::Display for JsonError {
 impl std::error::Error for JsonError {}
 
 impl Value {
+    /// `bool(value)`, as `if value:` reads it: an integer outside `i64` by
+    /// its digits (`pytext::truth::number`), a datetime always true.
+    pub fn truthy(&self) -> bool {
+        match self {
+            Self::Null => false,
+            Self::Bool(flag) => *flag,
+            Self::Integer(number) => *number != 0,
+            Self::BigInteger(digits) => pytext::truth::number(digits),
+            Self::Timestamp(_) => true,
+            Self::Float(number) => *number != 0.0,
+            Self::String(text) => !text.is_empty(),
+            Self::PyString(text) => !text.as_bytes().is_empty(),
+            Self::Blob(bytes) => !bytes.is_empty(),
+            Self::List(items) => !items.is_empty(),
+            Self::Map(map) => !map.is_empty(),
+        }
+    }
     /// The `str` value of `text`: a `String`, or a `PyString` for text with
     /// a lone surrogate.
     pub fn from_text(text: pytext::wtf8::Text) -> Self {

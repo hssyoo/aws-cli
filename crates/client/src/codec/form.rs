@@ -271,11 +271,7 @@ impl ShapeSerializer for FormSerializer {
     }
 
     fn write_boolean(&mut self, schema: Schema<'_>, value: &Value) -> SerdeResult {
-        let text = if crate::python::truthy(value) {
-            "true"
-        } else {
-            "false"
-        };
+        let text = if value.truthy() { "true" } else { "false" };
         self.scalar(schema, text.as_bytes().to_vec())
     }
 

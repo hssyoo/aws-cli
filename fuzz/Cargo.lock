@@ -85,6 +85,7 @@ dependencies = [
  "awscli-config",
  "cli-core",
  "http-wire",
+ "pytext",
  "serde_json",
 ]
 
@@ -246,6 +247,9 @@ dependencies = [
 [[package]]
 name = "pytext"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "quote"

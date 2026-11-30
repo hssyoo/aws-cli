@@ -273,7 +273,7 @@ impl Process {
             // botocore keeps any other value Python counts as true, and
             // nothing checks it or signs with it. `Credentials` cannot
             // hold it, so no account is named.
-            Some(other) if truthy(other) => None,
+            Some(other) if pytext::truth::json(other) => None,
             _ => self.account_id.as_deref(),
         }
     }
@@ -310,21 +310,12 @@ fn string<'a>(value: &'a Value, key: &'static str) -> Result<&'a str, LoadError>
 /// and anything empty leave the header out, as an absent token does. Any
 /// other value that is not a string cannot be signed with.
 fn session_token(parsed: &Map<String, Value>) -> Result<Option<&str>, LoadError> {
-    match parsed.get("SessionToken").filter(|token| truthy(token)) {
+    match parsed
+        .get("SessionToken")
+        .filter(|token| pytext::truth::json(token))
+    {
         None => Ok(None),
         Some(token) => string(token, "SessionToken").map(Some),
-    }
-}
-
-/// Whether Python counts a JSON value as true.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(members) => !members.is_empty(),
     }
 }
 

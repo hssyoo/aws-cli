@@ -62,7 +62,7 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     (
         "credentials",
         1,
-        &["awscli-config", "cli-core", "http-wire"],
+        &["awscli-config", "cli-core", "http-wire", "pytext"],
     ),
     (
         "crt",

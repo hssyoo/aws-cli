@@ -172,3 +172,20 @@ fn describe_reports_std_json_line_column_and_byte() {
         "unexpected end of input: line 1 column 8 (byte 7)"
     );
 }
+/// A number is false by its literal at any spelling Python reads as zero,
+/// and true otherwise; the rest by emptiness.
+#[test]
+fn truth_reads_numbers_by_their_literal() {
+    let value = parse(br#"[0, -0, 0.0, -0.0, 0e5, 1e-400, 1, 1e400, "", "x", [], {}, null, true]"#)
+        .unwrap();
+    let items = match value {
+        JsonValue::Array(items) => items,
+        other => vec![other],
+    };
+    let got: Vec<bool> = items.iter().map(JsonValue::truthy).collect();
+    let expected = [
+        false, false, false, false, false, false, true, true, false, true, false, false, false,
+        true,
+    ];
+    assert_eq!(got, expected);
+}

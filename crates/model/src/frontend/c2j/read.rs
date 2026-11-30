@@ -1,7 +1,6 @@
 //! Typed reads of the document's sections, `metadata`, `clientContextParams`
 //! and each operation's own keys, each error in a fixed order.
 use super::keys;
-use super::traits::truthy;
 use crate::schema::{
     ClientContextParam, EndpointDiscovery, HttpChecksum, OperationData, ServiceData, Site, TraitId,
     Uninterpreted, traits,
@@ -44,7 +43,7 @@ impl Fields<'_> {
     }
 
     fn flag(&self, key: &str) -> bool {
-        super::get(self.object, key).is_some_and(truthy)
+        super::get(self.object, key).is_some_and(pytext::truth::json)
     }
 
     fn text(&self, key: &'static str) -> Result<Option<Box<str>>, ModelError> {

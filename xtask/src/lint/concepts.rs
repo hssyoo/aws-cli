@@ -19,70 +19,81 @@ enum Defines {
     Literal(&'static str),
 }
 
-/// A shared primitive: its name, how a definition shows, and its owner's
-/// path prefix.
+/// A shared primitive: its name, how a definition shows, and its owners'
+/// path prefixes. A concept has more than one owner only where it is
+/// defined per value type, and the type's crate is the only one that can
+/// see it.
 #[derive(Debug, Clone, Copy)]
 struct Concept {
     name: &'static str,
     defines: Defines,
-    owner: &'static str,
+    owners: &'static [&'static str],
 }
 
 /// The concepts and their owners (the design review's Theme G); where no
 /// owner exists yet, the prefix names where it will live.
 const CONCEPTS: [Concept; 9] = [
+    // `bool()` of each kind and of a `json.loads` value in pytext; of the
+    // model's `Value` and argparse's `JsonValue` with each type, which
+    // pytext cannot see, built on pytext's number rule.
     concept(
         "python-truthiness",
         Defines::Function(&["truthy", "py_truthy"]),
-        "crates/pytext/",
+        &[
+            "crates/pytext/",
+            "crates/model/src/value",
+            "crates/awscli-argparse/src/json",
+        ],
     ),
     concept(
         "oserror-text",
         Defines::Literal(" (os error "),
-        "crates/pytext/",
+        &["crates/pytext/"],
     ),
     concept(
         "oserror-strerror",
         Defines::Function(&["strerror", "os_error_text", "errno_text"]),
-        "crates/pytext/",
+        &["crates/pytext/"],
     ),
     concept(
         "urllib-quote",
         Defines::Function(&["url_quote", "urlquote", "quote_plus", "uri_quote"]),
-        "crates/sigv4/",
+        &["crates/pytext/"],
     ),
     concept(
         "http-reason-phrase",
         Defines::Function(&["reason_phrase", "http_reason"]),
-        "crates/pytext/",
+        &["crates/pytext/"],
     ),
     concept(
         "civil-date",
         Defines::Function(&["days_from_civil", "civil_from_days", "is_leap_year"]),
-        "crates/timestamp/",
+        &["crates/timestamp/"],
     ),
+    // `str` and `bytes` in pytext; the model's own `Value` with it, built
+    // on pytext's `str_repr`.
     concept(
         "python-repr",
         Defines::Function(&["py_repr", "repr_str", "python_repr"]),
-        "crates/pytext/",
+        &["crates/pytext/", "crates/model/src/pyrepr"],
     ),
     concept(
         "expat-xml-reader",
         Defines::Function(&["decode_entity", "decode_entities", "parse_xml_document"]),
-        "crates/client/src/xml",
+        &["crates/client/src/xml"],
     ),
     concept(
         "botocore-exception-text",
         Defines::Literal("Unable to locate credentials"),
-        "crates/botocore-runtime/",
+        &["crates/botocore-runtime/"],
     ),
 ];
 
-const fn concept(name: &'static str, defines: Defines, owner: &'static str) -> Concept {
+const fn concept(name: &'static str, defines: Defines, owners: &'static [&'static str]) -> Concept {
     Concept {
         name,
         defines,
-        owner,
+        owners,
     }
 }
 
@@ -123,10 +134,12 @@ fn copies(text: &str) -> Result<Vec<Copy<'_>>, TaskError> {
 fn definitions<'s>(relative: &str, source: &'s str) -> Vec<(&'static str, &'s str, usize)> {
     let tokens = lexical_tokens(source);
     let mut found = Vec::new();
-    for concept in CONCEPTS
-        .iter()
-        .filter(|concept| !relative.starts_with(concept.owner))
-    {
+    for concept in CONCEPTS.iter().filter(|concept| {
+        !concept
+            .owners
+            .iter()
+            .any(|owner| relative.starts_with(owner))
+    }) {
         for (index, token) in tokens.iter().enumerate() {
             let hit = match concept.defines {
                 Defines::Function(names) => {
@@ -193,7 +206,7 @@ fn check_file(
         let owner = CONCEPTS
             .iter()
             .find(|known| known.name == concept)
-            .map_or("", |c| c.owner);
+            .map_or(String::new(), |c| c.owners.join(", "));
         let detail = format!(
             "`{item}` defines {concept} outside its owner {owner}; extend the owner, or list \
              the copy with why in {COPIES_PATH}"

@@ -318,6 +318,20 @@ impl Scanner<'_> {
     }
 }
 impl JsonValue {
+    /// `bool(value)` of the value Python holds: a number by its literal
+    /// (`pytext::truth::number`), so `0.0` and `-0.0` are false.
+    pub fn truthy(&self) -> bool {
+        match self {
+            Self::Null => false,
+            Self::Bool(flag) => *flag,
+            Self::Number(literal) => pytext::truth::number(literal),
+            Self::String(text) => !text.is_empty(),
+            Self::OsString(text) => !text.is_empty(),
+            Self::Bytes(bytes) => !bytes.is_empty(),
+            Self::Array(items) => !items.is_empty(),
+            Self::Object(pairs) => !pairs.is_empty(),
+        }
+    }
     /// Python's repr of the value json.loads builds: objects are OrderedDicts.
     pub fn repr(&self) -> String {
         pyrepr::value(self, true)
