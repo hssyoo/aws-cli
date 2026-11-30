@@ -16,7 +16,8 @@ import argtables
 
 
 def operation(*arguments: dict[str, Any]) -> list[dict[str, Any]]:
-    return list(arguments)
+    """A table of copies of `arguments`, so one side's edit is its own."""
+    return [dict(argument) for argument in arguments]
 
 
 ARGUMENT = {
@@ -44,7 +45,12 @@ def tables(
     upstream = {
         "roots": ["svc"],
         "services": {
-            "svc": {"choices": names, "operations": operations, "modeled": list(operations)}
+            "svc": {
+                "choices": names,
+                "operations": operations,
+                "modeled": list(operations),
+                "waiters": None,
+            }
         },
     }
     native = {
@@ -54,10 +60,11 @@ def tables(
                 "customized": False,
                 "choices": names,
                 "operations": {
-                    name: {"customized": False, "typed": True, "arguments": rows}
+                    name: {"customized": False, "typed": True, "arguments": operation(*rows)}
                     for name, rows in operations.items()
                 },
                 "routed": {},
+                "waiters": None,
             }
         },
     }
@@ -151,6 +158,75 @@ class RoutedToPython(unittest.TestCase):
     def test_a_modeled_operation_cannot_be_routed_away(self) -> None:
         self.upstream["services"]["svc"]["modeled"] = ["op", "replaced"]
         self.assertEqual(self.differences(), ["svc replaced: not derived"])
+
+
+
+class Waiters(unittest.TestCase):
+    """`wait`'s waiters and their tables are compared as operations are."""
+
+    def setUp(self) -> None:
+        self.upstream, self.native = tables({"op": operation(ARGUMENT)}, ["op", "wait"])
+        self.upstream["services"]["svc"]["waiters"] = {
+            "choices": ["ready", "gone"],
+            "operations": {"ready": operation(ARGUMENT), "gone": operation(ARGUMENT)},
+        }
+        self.native["services"]["svc"]["waiters"] = {
+            "customized": False,
+            "choices": ["ready", "gone"],
+            "operations": {
+                name: {"customized": False, "typed": True, "arguments": operation(ARGUMENT)}
+                for name in ("ready", "gone")
+            },
+        }
+
+    def mine(self) -> dict[str, Any]:
+        return self.native["services"]["svc"]
+
+    def differences(self) -> list[str]:
+        return argtables.compare_derived(self.upstream, self.native)
+
+    def test_matching_waiters_pass(self) -> None:
+        self.assertEqual(self.differences(), [])
+
+    def test_a_waiter_s_argument_difference_fails(self) -> None:
+        self.mine()["waiters"]["operations"]["gone"]["arguments"][0]["required"] = False
+        [line] = self.differences()
+        self.assertTrue(line.startswith("svc wait gone: "), line)
+
+    def test_a_waiter_native_lacks_fails(self) -> None:
+        del self.mine()["waiters"]["operations"]["gone"]
+        self.assertEqual(self.differences(), ["svc wait gone: not derived"])
+
+    def test_waiter_choices_that_differ_fail(self) -> None:
+        self.mine()["waiters"]["choices"] = ["gone", "ready"]
+        [line] = self.differences()
+        self.assertTrue(line.startswith("svc wait: "), line)
+
+    def test_a_native_dump_without_waiters_fails(self) -> None:
+        del self.mine()["waiters"]
+        self.assertEqual(self.differences(), ["svc wait: native names no waiters"])
+
+    def test_waiters_on_one_side_only_fail(self) -> None:
+        native = self.mine()["waiters"]
+        self.mine()["waiters"] = None
+        self.assertEqual(self.differences(), ["svc wait: waiters on one side only"])
+        self.mine()["waiters"] = native
+        self.upstream["services"]["svc"]["waiters"] = None
+        self.assertEqual(self.differences(), ["svc wait: waiters on one side only"])
+
+    def test_wait_routed_by_design_passes_and_any_other_reason_fails(self) -> None:
+        self.mine()["waiters"] = None
+        self.mine()["routed"] = {"wait": "unsupported_command"}
+        self.assertEqual(self.differences(), [])
+        self.mine()["routed"] = {"wait": "model_source_unavailable"}
+        self.assertEqual(self.differences(), ["svc wait: waiters on one side only"])
+
+    def test_a_customized_wait_skips_only_its_choices(self) -> None:
+        self.mine()["waiters"]["customized"] = True
+        self.mine()["waiters"]["choices"] = []
+        self.assertEqual(self.differences(), [])
+        del self.mine()["waiters"]["operations"]["gone"]
+        self.assertEqual(self.differences(), ["svc wait gone: not derived"])
 
 
 if __name__ == "__main__":

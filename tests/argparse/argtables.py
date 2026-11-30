@@ -189,6 +189,21 @@ def plain_json(value: Any) -> Any:
     return value
 
 
+def waiter_tables(wait: Any) -> dict[str, Any] | None:
+    """`add_waiters`' `wait` command's subcommands, and each waiter's table
+    as its parse builds it; None for a table with no such command."""
+    from awscli.argparser import ArgTableArgParser
+    from awscli.customizations.waiters import WaitCommand
+
+    if type(wait) is not WaitCommand:
+        return None
+    operations = {}
+    for name, waiter in wait.subcommand_table.items():
+        arguments = waiter.arg_table
+        operations[name] = describe_derived(ArgTableArgParser(arguments), arguments)
+    return {"choices": list(wait.subcommand_table), "operations": operations}
+
+
 def derived_tables(commands: list[str]) -> dict[str, Any]:
     """The root table's model commands, and each named root's command table
     and operation tables, from a CLI driver as `aws` builds one. Nothing is
@@ -229,6 +244,7 @@ def derived_tables(commands: list[str]) -> dict[str, Any]:
             "choices": list(children),
             "operations": operations,
             "modeled": modeled,
+            "waiters": waiter_tables(children.get("wait")),
         }
     return {"roots": roots, "services": services}
 
@@ -281,6 +297,39 @@ def compare_derived(upstream: dict[str, Any], native: dict[str, Any]) -> list[st
                 print(f"{name} {operation}: table customized; failures stay Python's")
             elif derived["arguments"] != arguments:
                 lines.append(f"{name} {operation}: " + diff_text(arguments, derived["arguments"]))
+        lines += compare_waiters(name, service, mine)
+    return lines
+
+
+def compare_waiters(name: str, service: dict[str, Any], mine: dict[str, Any]) -> list[str]:
+    """Every difference on `name`'s `wait` command and its waiters' tables,
+    and a note for each it leaves to Python: native has no waiters only
+    where it routes `wait` to Python by design."""
+    upstream, native = service["waiters"], mine.get("waiters", False)
+    if native is False:
+        return [f"{name} wait: native names no waiters"]
+    if upstream is None or native is None:
+        if upstream is None and native is None:
+            return []
+        if native is None and (reason := routed(service, mine, "wait")):
+            print(f"{name} wait: routed to Python ({reason})")
+            return []
+        return [f"{name} wait: waiters on one side only"]
+    lines = []
+    if mine["customized"] or native["customized"]:
+        print(f"{name} wait: command table customized; failures stay Python's")
+    elif upstream["choices"] != native["choices"]:
+        lines.append(f"{name} wait: " + diff_text(upstream["choices"], native["choices"]))
+    for waiter, arguments in upstream["operations"].items():
+        derived = native["operations"].get(waiter)
+        if derived is None:
+            lines.append(f"{name} wait {waiter}: not derived")
+        elif derived["customized"]:
+            print(f"{name} wait {waiter}: table customized; failures stay Python's")
+        elif derived["arguments"] != arguments:
+            lines.append(
+                f"{name} wait {waiter}: " + diff_text(arguments, derived["arguments"])
+            )
     return lines
 
 
