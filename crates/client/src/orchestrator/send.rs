@@ -213,7 +213,7 @@ fn sign(client: &Client, prepared: &Prepared, request: &mut HttpRequest) -> Resu
     if let Some(method) = resolver.method() {
         let mut features = prepared.features;
         features.extend(
-            botocore_runtime::user_agent::credential_features(method)
+            credentials::chain::credential_features(method)
                 .iter()
                 .copied(),
         );

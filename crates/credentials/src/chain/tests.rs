@@ -43,6 +43,30 @@ fn each_method_is_listed_once() {
     assert_eq!(provider("nonexistent"), None);
 }
 
+/// Each native provider names the feature ids botocore's registers, and
+/// only the instance metadata provider, whose `CREDENTIALS_IMDS` native
+/// leaves out, names none; a provider native lacks names none.
+#[test]
+fn each_native_provider_states_its_feature_ids() {
+    for info in PROVIDERS {
+        let none = !info.native || info.method == "iam-role";
+        assert_eq!(info.features.is_empty(), none, "{}", info.method);
+        assert_eq!(credential_features(info.method), info.features);
+    }
+    assert_eq!(
+        credential_features("custom-process"),
+        [
+            Feature::CredentialsProfileProcess,
+            Feature::CredentialsProcess
+        ]
+    );
+    assert_eq!(
+        credential_features("config-file"),
+        [Feature::CredentialsProfile]
+    );
+    assert!(credential_features("nonexistent").is_empty());
+}
+
 /// The variables the chain copies for its refreshes are the native
 /// providers' own, every one of them.
 #[test]
