@@ -34,12 +34,15 @@ pub fn source(env: &SnapshotEnv) -> Option<ServiceSource<'static>> {
     let edits = service_command::coverage::table_edits();
     let models =
         ModelSource::from_payload(view, env.var_os("AWS_DATA_PATH"), &expand, &edits).ok()?;
-    Some(ServiceSource::new(
-        models,
-        &customizations::TABLE,
-        cli_core::client_config::embedded_ca_bundle(payload),
-        cli_core::client_config::user_agent::NATIVE_VERSIONS,
-    ))
+    Some(
+        ServiceSource::new(
+            models,
+            &customizations::TABLE,
+            cli_core::client_config::embedded_ca_bundle(payload),
+            cli_core::client_config::user_agent::NATIVE_VERSIONS,
+        )
+        .with_services(crate::services::services),
+    )
 }
 
 /// The hand-written commands overlaid on the model's roots: each service's

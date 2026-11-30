@@ -45,7 +45,7 @@ pub use profile::{ConfigProvider, SharedCredentialsProvider};
 #[doc(inline)]
 pub use refresh::{Clock, RefreshError, Refreshable};
 #[doc(inline)]
-pub use services::{CredentialCache, Prompter, ServiceCall, Services};
+pub use services::{CredentialCache, Factory, Prompter, RegionalClients, ServiceCall, Services};
 
 use awscli_config::ParsedFiles;
 use botocore_runtime::exceptions;
@@ -221,6 +221,12 @@ pub enum LoadError {
     CredentialProcess { reason: String },
     /// The container provider's settings or answer are refused.
     Container(ContainerError),
+    /// botocore's `ClientError` from a call a provider made (STS, SSO,
+    /// SSO-OIDC): the service answered with the error `code`. `message`
+    /// is `str(ClientError)` as the call rendered it ("An error occurred
+    /// (AccessDenied) when calling the AssumeRole operation: ..."), which
+    /// the client owns; a provider branches on `code`.
+    Service { code: String, message: String },
 }
 
 impl fmt::Display for LoadError {
@@ -285,6 +291,7 @@ impl fmt::Display for LoadError {
                 write!(f, "credential process failed: {reason}")
             }
             Self::Container(error) => error.fmt(f),
+            Self::Service { message, .. } => f.write_str(message),
         }
     }
 }

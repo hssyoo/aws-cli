@@ -211,6 +211,7 @@ fn run_admitted(
         directory,
         payload: payload(),
         client: &native.client,
+        services: crate::services::services,
     };
     install_permanent_sigint_watcher();
     let streams = native.command.streams();

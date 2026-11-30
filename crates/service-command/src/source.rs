@@ -12,13 +12,15 @@ use command::{Admission, Binder, Bound, Needs};
 
 /// Every model operation the search path's models define, admitted with
 /// the client's customization table, its clients trusting the payload's CA
-/// bundle when nothing configures another.
+/// bundle when nothing configures another, their credential chains walking
+/// with the services [`ServiceSource::with_services`] builds.
 #[derive(Debug)]
 pub struct ServiceSource<'a> {
     models: ModelSource<'a>,
     customizations: &'static [&'static Customization],
     embedded_trust: Option<&'static [u8]>,
     versions: Versions<'static>,
+    services: crate::invoke::ServicesFactory,
 }
 
 impl<'a> ServiceSource<'a> {
@@ -33,7 +35,16 @@ impl<'a> ServiceSource<'a> {
             customizations,
             embedded_trust,
             versions,
+            services: offline,
         }
+    }
+    /// This source, its invocations' credential chains walking with the
+    /// services `services` builds: the binary's, which the `s3` commands'
+    /// chains walk with too. A source without them (the table tools')
+    /// reaches no metadata service.
+    #[must_use]
+    pub fn with_services(self, services: crate::invoke::ServicesFactory) -> Self {
+        Self { services, ..self }
     }
     pub const fn models(&self) -> &ModelSource<'a> {
         &self.models
@@ -146,10 +157,20 @@ impl ServiceSource<'_> {
             needs.service.clone().into_owned(),
             self.embedded_trust,
             self.versions,
+            self.services,
         )
         .with_query(query);
         Ok((invocation, needs))
     }
+}
+
+/// The services of a source the binary gave none: no metadata service.
+fn offline(
+    _: client::transport::crt::Trust,
+    _: &cli_core::SnapshotEnv,
+    _: bool,
+) -> ::credentials::Services {
+    ::credentials::Services::offline()
 }
 
 /// Whether a client with `endpoints` reads the `s3` block's settings: its
