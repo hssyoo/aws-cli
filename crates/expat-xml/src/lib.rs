@@ -3,8 +3,9 @@
 //! tag as ElementTree spells it (`{uri}local` in a namespace), attributes in
 //! order, the text before its first child, and its children.
 //!
-//! It rejects what expat rejects in the documents services send, with
-//! expat's message and position (`mismatched tag: line 1, column 5`), and
+//! It is the one XML reader of both client stacks (decision D10). It
+//! rejects what expat 2.8 rejects, with expat's message and position
+//! (`mismatched tag: line 1, column 5`), and
 //! decodes UTF-8 whatever the declaration says, as botocore's parser is
 //! told to. A document type declaration's internal subset is read as far
 //! as `doctype` says, and its literal entities expand. Two limits of its
