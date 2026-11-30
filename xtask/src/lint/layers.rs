@@ -61,6 +61,7 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
             "awscli-argparse",
             "awscli-config",
             "botocore-runtime",
+            "pyload",
             "pytext",
         ],
     ),

@@ -59,6 +59,7 @@ dependencies = [
  "awscli-config",
  "botocore-runtime",
  "libc",
+ "pyload",
  "pytext",
 ]
 
