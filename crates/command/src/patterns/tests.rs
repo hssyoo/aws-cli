@@ -62,6 +62,9 @@ const DOCUMENT: &str = r#"{
     [["awscli.w", "add"], [
       ["building-command-table.zother", "awscli.w._add", [["set", "wizard"]]],
       ["building-command-table.zsvc", "awscli.w._add", [["set", "wizard"]]]
+    ]],
+    [["awscli.n", "rename"], [
+      ["building-command-table.zsvc", "awscli.n._rename", [["op", "new-op", "op"], ["del", "op"]]]
     ]]
   ]
 }"#;
@@ -125,7 +128,11 @@ fn table_edits_follow_the_editors_listed_under_the_root_s_event() -> Result<(), 
     document["plugin_registry"] = serde_json::json!([
         [
             "building-command-table.zsvc",
-            [["awscli.r", "remove"], ["awscli.w", "add"]]
+            [
+                ["awscli.r", "remove"],
+                ["awscli.w", "add"],
+                ["awscli.n", "rename"]
+            ]
         ],
         ["building-command-table.zother", [["awscli.w", "add"]]]
     ]);
@@ -135,9 +142,19 @@ fn table_edits_follow_the_editors_listed_under_the_root_s_event() -> Result<(), 
     let edits = |command| -> Vec<TableEdit> {
         patterns.table_edits(command).into_iter().cloned().collect()
     };
+    let operation = TableEdit::Operation {
+        name: "new-op".into(),
+        operation: "op".into(),
+    };
     assert_eq!(
         edits("zsvc"),
-        [delete("gone"), delete("absent"), set("wizard")]
+        [
+            delete("gone"),
+            delete("absent"),
+            set("wizard"),
+            operation,
+            delete("op")
+        ]
     );
     assert_eq!(edits("zother"), [set("wizard")]);
     assert_eq!(edits("zunlisted"), []);
@@ -145,6 +162,8 @@ fn table_edits_follow_the_editors_listed_under_the_root_s_event() -> Result<(), 
     for broken in [
         serde_json::json!([["a", "f"], []]),
         serde_json::json!([[["a", "f"], [["e", "h", [["move", "x"]]]]]]),
+        serde_json::json!([[["a", "f"], [["e", "h", [["op", "x"]]]]]]),
+        serde_json::json!([[["a", "f"], [["e", "h", [["op", "x", 1]]]]]]),
         Json::Null,
     ] {
         document["command_table_edits"] = broken.clone();

@@ -22,6 +22,24 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// loopback proxy: a test's environment that names no service would
 /// otherwise send to the instance's own address, which is there a service
 /// that cannot be reached.
+/// The services this crate's command tests walk with: the binary's
+/// metadata sessions, reaching only the loopback address.
+pub(crate) fn services<E: cli_core::EnvMap>(
+    trust: crt::runtime::Trust,
+    env: &E,
+    debug: bool,
+) -> Services {
+    let connector = LoopbackOnly {
+        connector: crt::transport::metadata::MetadataConnector::new(trust, env, debug),
+        proxies: SnapshotEnv::from_pairs(
+            cli_core::proxy::VARIABLES
+                .iter()
+                .filter_map(|name| Some((*name, env.var_os(name)?.to_owned()))),
+        ),
+    };
+    Services::new(Arc::new(connector))
+}
+
 #[derive(Debug)]
 pub(crate) struct LoopbackOnly<C> {
     pub(crate) connector: C,
@@ -76,7 +94,7 @@ pub(crate) fn walk_with_clock(
     profile: Profile<'_>,
     clock: Option<Clock>,
 ) -> Result<Chain, LoadError> {
-    let mut services = super::services(crt::runtime::Trust::Platform, env, false);
+    let mut services = services(crt::runtime::Trust::Platform, env, false);
     if let Some(clock) = clock {
         services.clock = clock;
     }

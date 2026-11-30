@@ -55,8 +55,12 @@
 //! answers, never wait for one. Each wait ends at the service's configured
 //! timeout: see [`crt::http`].
 use ::credentials::{
-    Credentials, LoadError, Loaded, Profile, RefreshError, Resolver, Services, default_resolver,
+    Credentials, LoadError, Loaded, Profile, RefreshError, Resolver, default_resolver,
 };
+/// The credential chain's services bundle and what builds it, named here
+/// so the binary, which builds them for both command stacks, needs no
+/// `credentials` dependency.
+pub use ::credentials::{Factory, Services};
 use awscli_config::ParsedFiles;
 use cli_core::EnvMap;
 use crt::credentials::{Delegate, Query, Source, View};
@@ -168,26 +172,6 @@ impl Chain {
     pub fn refresh_error(&self) -> Option<RefreshError> {
         self.0.refresh_error()
     }
-}
-
-/// The services a command's walk has: sessions to the metadata services
-/// that verify TLS with `trust`, the trust the command's client has, take
-/// their proxies from `env`, and record under `--debug` (`debug`).
-pub fn services(trust: crt::runtime::Trust, env: &impl EnvMap, debug: bool) -> Services {
-    let connector = crt::transport::metadata::MetadataConnector::new(trust, env, debug);
-    // This crate's tests build clients for commands whose environment
-    // names no service, and none of them may reach the instance's own
-    // address: there the service is one that cannot be reached.
-    #[cfg(test)]
-    let connector = tests::LoopbackOnly {
-        connector,
-        proxies: cli_core::SnapshotEnv::from_pairs(
-            cli_core::proxy::VARIABLES
-                .iter()
-                .filter_map(|name| Some((*name, env.var_os(name)?.to_owned()))),
-        ),
-    };
-    Services::new(Arc::new(connector))
 }
 
 impl Delegate for Chain {
@@ -329,6 +313,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests;
+/// The services this crate's command tests walk with.
+#[cfg(test)]
+pub(crate) use tests::services as test_services;
 /// The test walks other modules' tests make.
 #[cfg(test)]
 pub(crate) use tests::walk;

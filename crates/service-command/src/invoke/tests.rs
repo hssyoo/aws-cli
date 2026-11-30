@@ -336,3 +336,48 @@ fn an_os_error_reads_as_python_s() {
     let other = std::io::Error::other("custom");
     assert_eq!(os_error(&other), "custom");
 }
+
+thread_local! {
+    /// The `--debug` of each walk [`recording`] built the services of.
+    static WALKS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn recording(
+    _: client::transport::crt::Trust,
+    _: &cli_core::SnapshotEnv,
+    debug: bool,
+) -> ::credentials::Services {
+    WALKS.with(|walks| walks.borrow_mut().push(debug));
+    ::credentials::Services::offline()
+}
+
+/// A client that signs walks its chain with the services the injected
+/// factory builds, the binary's, given the command's `--debug`; an
+/// unsigned client builds none.
+#[test]
+fn the_chain_walks_with_the_injected_services() -> crate::testing::Result<()> {
+    let files = crate::testing::files("", "");
+    let verdict = crate::testing::route(&["zjson", "ping"], &[], &files)?;
+    let cli_router::Verdict::Run(mut run) = verdict else {
+        return Err(format!("not native: {verdict:?}").into());
+    };
+    run.globals.debug = true;
+    let env = crate::testing::environment(&[]);
+    let variables = std::collections::HashMap::new();
+    for signing in [true, false] {
+        run.settings.signing.value = signing;
+        let preflight = Preflight {
+            env: &env,
+            variables: &variables,
+            shared_files: &files,
+            globals: &run.globals,
+            directory: std::path::Path::new("/"),
+            settings: &run.settings,
+            output: &run.output,
+            stdout_is_tty: false,
+        };
+        credentials(&preflight, None, recording);
+    }
+    assert_eq!(WALKS.with(|walks| walks.take()), [true]);
+    Ok(())
+}

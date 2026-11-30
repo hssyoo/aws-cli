@@ -8,8 +8,10 @@ library: the parsers and tables are built here, not by the AWS CLI.
 from __future__ import annotations
 
 import argparse
+import sys
 import types
 import unittest
+import unittest.mock
 from typing import Any
 
 import argtables
@@ -269,6 +271,68 @@ class Waiters(unittest.TestCase):
         self.assertEqual(self.differences(), [])
         del self.mine()["waiters"]["operations"]["gone"]
         self.assertEqual(self.differences(), ["svc wait gone: not derived"])
+
+
+class OneDriverPerRoot(unittest.TestCase):
+    """`derived_tables` over stand-in awscli and botocore modules whose
+    drivers share a lazily initialized remover, as the lazy emitter does:
+    building one root's table initializes it, and it then removes a command
+    from every later root's table in the same driver."""
+
+    def setUp(self) -> None:
+        class ServiceOperation:
+            def __init__(self, name: str) -> None:
+                self.arg_table: dict[str, Any] = {}
+                self._operation_model = types.SimpleNamespace(name=name)
+
+        class ServiceCommand:
+            def __init__(self, driver: Any) -> None:
+                self.driver = driver
+
+            def _get_command_table(self) -> dict[str, Any]:
+                table = {"kept": ServiceOperation("kept")}
+                if self.driver.initialized:
+                    del table["kept"]
+                self.driver.initialized = True
+                return table
+
+        class Driver:
+            def __init__(self) -> None:
+                self.initialized = False
+
+            def _get_command_table(self) -> dict[str, Any]:
+                return {"a": ServiceCommand(self), "b": ServiceCommand(self)}
+
+        self.shared = Driver()
+        stand_ins = {
+            "awscli.argparser": {
+                "ArgTableArgParser": lambda _arguments: argparse.ArgumentParser(add_help=False)
+            },
+            "awscli.clidriver": {
+                "ServiceCommand": ServiceCommand,
+                "ServiceOperation": ServiceOperation,
+                "create_clidriver": Driver,
+            },
+            "awscli.customizations.waiters": {"WaitCommand": type("WaitCommand", (), {})},
+            "botocore": {"xform_name": lambda name, _sep: name},
+        }
+        modules = {}
+        for name, attributes in stand_ins.items():
+            module = types.ModuleType(name)
+            module.__dict__.update(attributes)
+            modules[name] = module
+        patcher = unittest.mock.patch.dict(sys.modules, modules)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_each_root_keeps_what_a_run_of_it_alone_keeps(self) -> None:
+        services = argtables.derived_tables(["a", "b"])["services"]
+        self.assertEqual(services["a"]["choices"], ["kept"])
+        self.assertEqual(services["b"]["choices"], ["kept"])
+
+    def test_one_shared_driver_would_leak_the_removal(self) -> None:
+        services = argtables.derived_tables(["a", "b"], lambda: self.shared)["services"]
+        self.assertEqual(services["b"]["choices"], [])
 
 
 if __name__ == "__main__":

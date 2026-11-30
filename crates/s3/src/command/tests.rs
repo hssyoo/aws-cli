@@ -101,6 +101,7 @@ fn proxy_inputs_reach_options_for_the_selected_endpoint_scheme()
             ..Default::default()
         };
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -149,6 +150,7 @@ fn listing_endpoint_rule_errors_reach_the_general_handler_without_a_request()
             ..Default::default()
         };
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -176,6 +178,7 @@ fn refused_copy(
         ..Default::default()
     };
     let context = CommandContext {
+        services: crate::credentials::test_services,
         env,
         shared_files: &files,
         globals: &globals,
@@ -277,6 +280,7 @@ fn bypass_resolution_distinguishes_configured_regions_from_the_sdk_default()
                 env.insert("NO_PROXY".to_owned(), "s3.amazonaws.com".to_owned());
             }
             let context = CommandContext {
+                services: crate::credentials::test_services,
                 env: &env,
                 shared_files: &files,
                 globals: &globals,
@@ -395,6 +399,7 @@ fn client_proxy_bypass_uses_the_configured_client_host_for_each_scheme()
             ..Default::default()
         };
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -424,6 +429,7 @@ fn proxy_no_verify_peer_variable_changes_no_runtime_option()
     let options = |pairs: &[(&str, &str)]| {
         let env = cli_core::SnapshotEnv::from_pairs(pairs.iter().copied());
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -535,6 +541,7 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
     ]);
     let prepare = |env, client| {
         let context = CommandContext {
+            services: crate::credentials::test_services,
             env,
             shared_files: &files,
             globals: &globals,
@@ -610,6 +617,7 @@ fn credential_diagnostics_follow_selection_without_secrets() {
             ..Default::default()
         };
         let ctx = CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -714,6 +722,7 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
             ..ClientConfig::new(Command::Ls)
         };
         let context = crate::command::CommandContext {
+            services: crate::credentials::test_services,
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -725,4 +734,50 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
         embedded_ca(&context, &mut options);
         assert_eq!(options.trust, expected, "{:?}", client.settings.trust);
     }
+}
+
+thread_local! {
+    /// The `--debug` of each walk [`recording`] built the services of.
+    static WALKS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn recording(
+    _: crt::runtime::Trust,
+    _: &std::collections::BTreeMap<String, String>,
+    debug: bool,
+) -> ::credentials::Services {
+    WALKS.with(|walks| walks.borrow_mut().push(debug));
+    ::credentials::Services::offline()
+}
+
+/// A command that signs walks its chain with the services the context's
+/// factory builds, the binary's, given the command's `--debug`; an
+/// unsigned command builds none.
+#[test]
+fn the_chain_walks_with_the_services_the_context_injects() -> Result<(), CommandFailure> {
+    let env = std::collections::BTreeMap::from([
+        ("AWS_ACCESS_KEY_ID".to_owned(), "AKID".to_owned()),
+        ("AWS_SECRET_ACCESS_KEY".to_owned(), "SECRET".to_owned()),
+    ]);
+    let files = awscli_config::ParsedFiles::parse(Default::default());
+    let globals = cli_core::command::Globals {
+        debug: true,
+        ..Default::default()
+    };
+    let mut client = ClientConfig::new(Command::Ls);
+    for signing in [true, false] {
+        client.settings.signing.value = signing;
+        let context = CommandContext {
+            services: recording,
+            env: &env,
+            shared_files: &files,
+            globals: &globals,
+            client: &client,
+            directory: std::path::Path::new("/"),
+            payload: &[],
+        };
+        signing_credentials(&context)?;
+    }
+    assert_eq!(WALKS.with(|walks| walks.take()), [true]);
+    Ok(())
 }

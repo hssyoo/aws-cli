@@ -5,7 +5,9 @@
 //!
 //! The crate stays free of the network and the CRT: each slot is a trait
 //! the caller implements, over `crt` (the metadata services) or, for the
-//! slots no provider fills yet, over the model client.
+//! slots no provider fills yet, over the model client. The binary builds
+//! the bundle, through one [`Factory`] it hands both command stacks, so
+//! the `s3` commands' walk has every slot the model commands' walk has.
 use crate::{Clock, Credentials, LoadError, Runner};
 use http_wire::{Connector, HttpRequest, HttpResponse, Timeouts, Transport, TransportError};
 use serde_json::Value;
@@ -27,6 +29,17 @@ pub trait ServiceCall: Send + Sync + fmt::Debug {
     ) -> Result<Value, LoadError>;
 }
 
+/// The clients of one AWS API, by region: botocore's `client_creator`,
+/// which the providers call with the API's name and a config. The
+/// assume-role and web identity providers pass no region and get the
+/// session's (`None`); the SSO provider passes the profile's `sso_region`.
+pub trait RegionalClients: Send + Sync + fmt::Debug {
+    /// # Errors
+    /// The client could not be created, with the error botocore raises
+    /// from `create_client`.
+    fn client(&self, region: Option<&str>) -> Result<Arc<dyn ServiceCall>, LoadError>;
+}
+
 /// Asks the user for a value, botocore's `getpass.getpass` prompter (an
 /// MFA token code).
 pub trait Prompter: Send + Sync + fmt::Debug {
@@ -35,12 +48,22 @@ pub trait Prompter: Send + Sync + fmt::Debug {
     fn prompt(&self, text: &str) -> Result<String, LoadError>;
 }
 
-/// botocore's `JSONFileCache`: the assume-role and SSO caches under
-/// `~/.aws/cli/cache` and `~/.aws/sso/cache`.
+/// botocore's `JSONFileCache`, a directory of JSON documents by key: the
+/// credential cache under `~/.aws/cli/cache` or the token cache under
+/// `~/.aws/sso/cache`.
 pub trait CredentialCache: Send + Sync + fmt::Debug {
     fn get(&self, key: &str) -> Option<Value>;
     fn put(&self, key: &str, value: &Value);
 }
+
+/// What builds a command's [`Services`] from what only the command knows
+/// once its settings are resolved: the trust its client has, its
+/// environment `E` (the metadata sessions' proxies), and `--debug`.
+///
+/// It is a function, not a finished bundle, because those inputs are the
+/// command's: each stack calls the one the binary injects when its walk
+/// starts.
+pub type Factory<Trust, E> = fn(Trust, &E, bool) -> Services;
 
 /// The capabilities a walk of the chain has.
 ///
@@ -55,11 +78,20 @@ pub struct Services {
     pub runner: Runner,
     /// What expiries are compared with.
     pub clock: Clock,
-    pub sts: Option<Arc<dyn ServiceCall>>,
-    pub sso: Option<Arc<dyn ServiceCall>>,
-    pub oidc: Option<Arc<dyn ServiceCall>>,
+    /// STS, for the assume-role and web identity providers.
+    pub sts: Option<Arc<dyn RegionalClients>>,
+    /// The SSO portal, for the SSO provider's role credentials.
+    pub sso: Option<Arc<dyn RegionalClients>>,
+    /// SSO-OIDC, which refreshes the SSO provider's token.
+    pub oidc: Option<Arc<dyn RegionalClients>>,
     pub prompter: Option<Arc<dyn Prompter>>,
-    pub cache: Option<Arc<dyn CredentialCache>>,
+    /// The credential cache (`~/.aws/cli/cache`) the assume-role, web
+    /// identity and SSO providers keep their credentials in: botocore's
+    /// `cache`.
+    pub credential_cache: Option<Arc<dyn CredentialCache>>,
+    /// The token cache (`~/.aws/sso/cache`) the SSO provider reads its
+    /// token from: botocore's `sso_token_cache`.
+    pub token_cache: Option<Arc<dyn CredentialCache>>,
 }
 
 impl Services {
@@ -74,7 +106,8 @@ impl Services {
             sso: None,
             oidc: None,
             prompter: None,
-            cache: None,
+            credential_cache: None,
+            token_cache: None,
         }
     }
     /// The services of a walk that reaches no metadata service: each

@@ -45,7 +45,8 @@ pub struct Service {
     /// Shared: each invocation's client holds it without a copy.
     pub model: std::sync::Arc<Model>,
     /// The CLI names of the model operations the command table holds, in
-    /// model order: those its table editors neither delete nor set.
+    /// table order: those its table editors neither delete nor set, and
+    /// those they set to a model operation, by its new name.
     pub operations: Vec<String>,
     /// The command table's names: the model operations' names after the
     /// table editors' edits, then `wait` when the service has waiters
@@ -250,21 +251,23 @@ impl<'a> ModelSource<'a> {
         // leaves the service to Python, which fails as it reads it.
         let model = Model::load(&self.models, service).ok()?;
         let packed = self.models.packed(service).ok()?;
-        let mut table: Vec<(String, Option<usize>)> = (model.schema().service())
+        let modeled: Vec<String> = (model.schema().service())
             .operations()
-            .enumerate()
-            .map(|(index, operation)| {
-                (
-                    xform_name(operation.name(), "-", &self.special),
-                    Some(index),
-                )
-            })
+            .map(|operation| xform_name(operation.name(), "-", &self.special))
             .collect();
+        let mut table: Vec<(String, Option<usize>)> = modeled
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.clone(), Some(index)))
+            .collect();
+        // An edit naming an operation this model lacks was recorded over
+        // another model, so the table is not the one Python builds.
+        let mut reproduced = true;
         for edit in self.patterns.table_edits(command) {
-            edit_table(&mut table, edit);
+            reproduced &= edit_table(&mut table, &modeled, edit);
         }
         if model.overlay().has_waiters(&self.models) {
-            edit_table(&mut table, &TableEdit::Set(WAIT.into()));
+            edit_table(&mut table, &modeled, &TableEdit::Set(WAIT.into()));
         }
         let choices = table.iter().map(|(name, _)| name.clone()).collect();
         let (operations, indices): (Vec<String>, Vec<usize>) = table
@@ -273,7 +276,7 @@ impl<'a> ModelSource<'a> {
             .unzip();
         let tables = operations.iter().map(|_| OnceCell::new()).collect();
         Some(Service {
-            customized: self.edits(&[format!("building-command-table.{command}")]),
+            customized: !reproduced || self.edits(&[format!("building-command-table.{command}")]),
             packed,
             command: command.to_owned(),
             name: service.to_owned(),
@@ -444,14 +447,32 @@ impl<'a> ModelSource<'a> {
 /// last, and is no model operation from then on; a deleted name leaves
 /// (`OrderedDict.__setitem__`, `__delitem__`). Deleting a name the table
 /// lacks only logs (`_remove_commands`).
-fn edit_table(table: &mut Vec<(String, Option<usize>)>, edit: &TableEdit) {
-    match edit {
-        TableEdit::Set(name) => match table.iter_mut().find(|(held, _)| **held == **name) {
-            Some((_, index)) => *index = None,
-            None => table.push((name.to_string(), None)),
-        },
-        TableEdit::Delete(name) => table.retain(|(held, _)| **held != **name),
+/// `edit` applied to `table`, whose model operations' CLI names are
+/// `modeled`, as a dict assignment or deletion: a name set again keeps its
+/// place. False when it names an operation `modeled` lacks.
+fn edit_table(
+    table: &mut Vec<(String, Option<usize>)>,
+    modeled: &[String],
+    edit: &TableEdit,
+) -> bool {
+    let (name, value) = match edit {
+        TableEdit::Delete(name) => {
+            table.retain(|(held, _)| **held != **name);
+            return true;
+        }
+        TableEdit::Set(name) => (name, None),
+        TableEdit::Operation { name, operation } => {
+            match modeled.iter().position(|held| **held == **operation) {
+                Some(index) => (name, Some(index)),
+                None => return false,
+            }
+        }
+    };
+    match table.iter_mut().find(|(held, _)| **held == **name) {
+        Some((_, index)) => *index = value,
+        None => table.push((name.to_string(), value)),
     }
+    true
 }
 
 /// The argparse form of a derived argument.

@@ -20,6 +20,9 @@ pub struct CommandContext<'a, E: EnvMap> {
     pub directory: &'a Path,
     pub payload: &'a [u8],
     pub client: &'a ClientConfig,
+    /// What builds the services the command's credential chain walks with,
+    /// which the binary injects into both command stacks.
+    pub services: ::credentials::Factory<crt::runtime::Trust, E>,
 }
 
 /// Describe selected credential inputs without including their secret values.
@@ -140,8 +143,7 @@ fn signing_credentials(
     } else {
         ::credentials::Profile::Ambient(name)
     };
-    let services =
-        crate::credentials::services(command_trust(context), context.env, context.globals.debug);
+    let services = (context.services)(command_trust(context), context.env, context.globals.debug);
     Chain::walk(context.env, context.shared_files, profile, &services)
         .map(Some)
         .map_err(|error| failure(error.to_string()))

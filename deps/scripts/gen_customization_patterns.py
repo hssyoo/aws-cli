@@ -35,7 +35,8 @@ document is:
       },
       "command_table_edits": [
         [[module, function],
-         [[event, handler, [["set" | "del", name], ...]], ...]], ...
+         [[event, handler, [["set" | "del", name] |
+                            ["op", name, operation], ...]], ...]], ...
       ]
     }
 
@@ -53,11 +54,21 @@ is the filesystem's where an editor lists a directory
 entry's bytes are the same on any filesystem. This script runs each initializer against a
 registry that records what it registers, then runs each handler against
 a table that records the names it sets (`command_table[name] = ...`) and
-deletes (`del command_table[name]`), in its order. The pack refuses an
+deletes (`del command_table[name]`), in its order. A name set to one of the
+table's model operations, under whatever name it now has (a rename or a
+hidden alias, `utils.rename_command` and `alias_command`), is recorded as
+`["op", name, operation]`, `operation` being the name the model gave it
+(`xform_name`). A handler may read its table only where its initializer
+is all the registry lists under the event: the table then holds the
+model's operations, as `ServiceCommand._create_command_table` builds it,
+and nothing an earlier handler did, so what it reads is the model's alone.
+The pack refuses an
 initializer that registers anywhere else than a root command's own table
 event, or is listed under any other pattern, unless it is one of `MIXED`,
 whose other handlers are on the other patterns it is listed under and are
-not recorded; and it refuses a handler that reads its table, or uses its
+not recorded; and it refuses a handler that reads any other table, that
+leaves an operation under a name other than its own, sets anything of an
+operation but its name and `_UNDOCUMENTED` (help's alone), or uses its
 session for anything but a service's model, so what is recorded is all
 each does to a table.
 
@@ -84,6 +95,7 @@ import inspect
 import json
 import os
 import sys
+from collections import OrderedDict
 from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Any
@@ -239,7 +251,10 @@ def client_handlers() -> dict[str, Any]:
 # command with wizards (`_register_wizards_for_commands`) and `wizard-dev`
 # on `cli-dev` (`wizard.devcommands.register_dev_commands`), and the rest
 # set (or replace, or for rds delete and set) the hand-written commands of
-# one service's table. Some also register handlers on other events
+# one service's table; cloudwatch's and signin's rename operations
+# (`alias_command`, `rename_command`), and agent-toolkit's keeps three
+# operations, renames two and sets its hand-written commands, each reading
+# its table. Some also register handlers on other events
 # (`MIXED`); those are not recorded, and the native side leaves each to the
 # pattern it is listed under.
 TABLE_EDITORS = [
@@ -271,10 +286,14 @@ TABLE_EDITORS = [
     ("awscli.customizations.rds", "register_rds_modify_split"),
     ("awscli.customizations.servicecatalog", "register_servicecatalog_commands"),
     ("awscli.customizations.sessionmanager", "register_ssm_session"),
+    ("awscli.customizations.cloudwatch", "register_rename_otel_commands"),
+    ("awscli.customizations.signin", "register_rename_signin_commands"),
+    ("awscli.customizations.agenttoolkit", "register_agent_toolkit_commands"),
 ]
 # The editors above that also register on events other than a root's
 # table event, each on patterns the registry lists it under.
 MIXED = {
+    ("awscli.customizations.agenttoolkit", "register_agent_toolkit_commands"),
     ("awscli.customizations.cloudfront", "register"),
     ("awscli.customizations.codedeploy.codedeploy", "register_codedeploy"),
     ("awscli.customizations.datapipeline", "register_customizations"),
@@ -319,28 +338,69 @@ class RecordingRegistry:
         raise SystemExit(f"a table editor uses the emitter's {name}")
 
 
+class StandInOperation:
+    """A model operation of a table a handler may read (`ServiceOperation`),
+    by the name the model gives it: a handler may rename it (`name`, or
+    `_name`), copy it (`copy.copy`) and hide it from help
+    (`_UNDOCUMENTED`), and nothing else."""
+
+    WRITABLE = {"name": "name", "_name": "name", "_UNDOCUMENTED": "_UNDOCUMENTED"}
+
+    def __init__(self, operation: str) -> None:
+        object.__setattr__(self, "operation", operation)
+        object.__setattr__(self, "name", operation)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name not in self.WRITABLE:
+            raise SystemExit(f"a table editor sets an operation's {name}")
+        object.__setattr__(self, self.WRITABLE[name], value)
+
+    def __copy__(self) -> "StandInOperation":
+        copied = StandInOperation(self.operation)
+        for name, value in vars(self).items():
+            object.__setattr__(copied, name, value)
+        return copied
+
+    def __getattr__(self, name: str) -> Any:
+        raise SystemExit(f"a table editor reads an operation's {name}")
+
+
 class RecordingTable(MutableMapping):
     """A command table that keeps each name a handler sets or deletes, in
-    order, and refuses to be read: a handler's edits are then all it does
-    to the table, whatever the table holds."""
+    order. Without `held` it refuses to be read, and a handler's edits are
+    all it does to the table, whatever the table holds; with it, `held` is
+    the table, shared by the handlers of one event in turn."""
 
-    def __init__(self) -> None:
+    def __init__(self, held: "OrderedDict[str, Any] | None" = None) -> None:
         self.edits: list[list[str]] = []
+        self.held = held
+
+    def _read(self) -> "OrderedDict[str, Any]":
+        if self.held is None:
+            raise SystemExit("a table editor reads its table")
+        return self.held
 
     def __setitem__(self, name: str, value: Any) -> None:
-        self.edits.append(["set", name])
+        if isinstance(value, StandInOperation):
+            self.edits.append(["op", name, value.operation])
+        else:
+            self.edits.append(["set", name])
+        if self.held is not None:
+            self.held[name] = value
 
     def __delitem__(self, name: str) -> None:
+        if self.held is not None:
+            del self.held[name]
         self.edits.append(["del", name])
 
     def __getitem__(self, name: str) -> Any:
-        raise SystemExit(f"a table editor reads its table: {name!r}")
+        return self._read()[name]
 
     def __iter__(self) -> Any:
-        raise SystemExit("a table editor reads its table")
+        return iter(self._read())
 
     def __len__(self) -> int:
-        raise SystemExit("a table editor reads its table")
+        return len(self._read())
 
 
 class StandIn:
@@ -374,6 +434,21 @@ def own_pattern(pattern: str, commands: set[str]) -> bool:
     return len(parts) == 3 and parts[1] in commands
 
 
+def model_table(models: Any, service: str, registry: Any, event: str) -> Any:
+    """The table `ServiceCommand._create_command_table` builds for
+    `service` before it emits `event`, when `service` has a model and one
+    initializer is all the registry lists under the event; otherwise none,
+    and the table cannot be read."""
+    if len(registry.PLUGIN_REGISTRY.get(event, ())) != 1:
+        return None
+    if service not in models.get_available_services():
+        return None
+    from botocore import xform_name
+
+    names = models.get_service_model(service).operation_names
+    return OrderedDict((xform_name(name, "-"), StandInOperation(xform_name(name, "-"))) for name in names)
+
+
 def command_table_edits(registry: Any) -> list[Any]:
     """Each of `TABLE_EDITORS`: the handlers it registers on root table
     events, by event, and the names each sets and deletes in its event's
@@ -387,7 +462,9 @@ def command_table_edits(registry: Any) -> list[Any]:
     handlers before any other entry listed under those tables' events; it
     must be the only one, or the recorded order (the registry's) would not
     be the order they run in."""
-    session = StandInSession(isolated_session())
+    models = isolated_session()
+    session = StandInSession(models)
+    renamed = {op[2]: op[1] for op in table_ops(registry) if op[0] == "rename"}
     rows = []
     for module, function in TABLE_EDITORS:
         mixed = (module, function) in MIXED
@@ -408,6 +485,7 @@ def command_table_edits(registry: Any) -> list[Any]:
         recorder = RecordingRegistry()
         getattr(importlib.import_module(module), function)(recorder)
         handlers = []
+        tables: dict[str, Any] = {}
         for event, handler, options in recorder.registered:
             if not root_table_event(event):
                 if event not in others:
@@ -415,13 +493,20 @@ def command_table_edits(registry: Any) -> list[Any]:
                 continue
             if options or (mixed and event not in roots):
                 raise SystemExit(f"{module}.{function} registers on {event} with {options!r}")
-            table = RecordingTable()
+            command = event.split(".")[1]
+            if event not in tables:
+                tables[event] = model_table(models, renamed.get(command, command), registry, event)
+            table = RecordingTable(tables[event])
             handler(
                 command_table=table,
                 session=session,
-                command_object=StandIn(event.split(".")[1]),
+                command_object=StandIn(command),
             )
             handlers.append([event, handler_name(handler), table.edits])
+        for held in tables.values():
+            for name, value in (held or {}).items():
+                if isinstance(value, StandInOperation) and value.name != name:
+                    raise SystemExit(f"{module}.{function} leaves {value.name} under {name}")
         # A stable sort: each event's handlers keep the order they run in.
         handlers.sort(key=lambda row: row[0])
         rows.append([[module, function], handlers])
