@@ -129,9 +129,10 @@ class RoutedToPython(unittest.TestCase):
         mine = self.native["services"]["svc"]
         del mine["operations"]["replaced"]
         mine["routed"] = {"replaced": "unsupported_command"}
+        self.listed = {("svc", "replaced"): "unsupported_command"}
 
     def differences(self) -> list[str]:
-        return argtables.compare_derived(self.upstream, self.native)
+        return argtables.compare_derived(self.upstream, self.native, self.listed)
 
     def test_a_command_routed_by_design_passes(self) -> None:
         self.assertEqual(self.differences(), [])
@@ -158,6 +159,43 @@ class RoutedToPython(unittest.TestCase):
     def test_a_modeled_operation_cannot_be_routed_away(self) -> None:
         self.upstream["services"]["svc"]["modeled"] = ["op", "replaced"]
         self.assertEqual(self.differences(), ["svc replaced: not derived"])
+
+    def test_a_routed_command_that_is_not_listed_fails(self) -> None:
+        self.listed = {}
+        self.assertEqual(self.differences(), ["svc replaced: not derived"])
+
+    def test_a_listed_reason_must_be_the_router_s(self) -> None:
+        self.listed = {("svc", "replaced"): "model_source_unavailable"}
+        self.assertEqual(self.differences(), ["svc replaced: not derived"])
+
+    def test_a_listing_for_another_service_does_not_cover_it(self) -> None:
+        self.listed = {("other", "replaced"): "unsupported_command"}
+        self.assertEqual(self.differences(), ["svc replaced: not derived"])
+
+    def test_a_listed_command_native_now_derives_must_be_removed(self) -> None:
+        self.native["services"]["svc"]["operations"]["replaced"] = dict(
+            self.native["services"]["svc"]["operations"]["op"]
+        )
+        del self.native["services"]["svc"]["routed"]
+        self.assertEqual(
+            self.differences(),
+            [
+                "svc replaced: listed in ROUTED_ON_PURPOSE but not routed to Python;"
+                " remove it"
+            ],
+        )
+
+    def test_a_listed_command_python_no_longer_has_must_be_removed(self) -> None:
+        self.listed[("svc", "gone")] = "unsupported_command"
+        self.assertEqual(
+            self.differences(),
+            ["svc gone: listed in ROUTED_ON_PURPOSE but not routed to Python; remove it"],
+        )
+
+    def test_the_committed_list_names_commands_with_the_router_s_reason(self) -> None:
+        for (service, command), reason in argtables.ROUTED_ON_PURPOSE.items():
+            self.assertTrue(service and command, (service, command))
+            self.assertEqual(reason, "unsupported_command", (service, command))
 
 
 
@@ -215,11 +253,15 @@ class Waiters(unittest.TestCase):
         self.assertEqual(self.differences(), ["svc wait: waiters on one side only"])
 
     def test_wait_routed_by_design_passes_and_any_other_reason_fails(self) -> None:
+        listed = {("svc", "wait"): "unsupported_command"}
         self.mine()["waiters"] = None
         self.mine()["routed"] = {"wait": "unsupported_command"}
-        self.assertEqual(self.differences(), [])
-        self.mine()["routed"] = {"wait": "model_source_unavailable"}
+        differences = argtables.compare_derived(self.upstream, self.native, listed)
+        self.assertEqual(differences, [])
         self.assertEqual(self.differences(), ["svc wait: waiters on one side only"])
+        self.mine()["routed"] = {"wait": "model_source_unavailable"}
+        differences = argtables.compare_derived(self.upstream, self.native, listed)
+        self.assertEqual(differences, ["svc wait: waiters on one side only"])
 
     def test_a_customized_wait_skips_only_its_choices(self) -> None:
         self.mine()["waiters"]["customized"] = True
