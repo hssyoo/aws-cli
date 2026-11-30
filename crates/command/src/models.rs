@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 
 pub mod argedits;
 mod table;
+pub mod unpack;
 #[doc(inline)]
 pub use table::{
     ArgDefault, DerivedArgument, Origin, Paging, PagingToken, Table, Unpack, ValueType,
@@ -396,7 +397,7 @@ fn argparse(argument: &DerivedArgument) -> Argument<'_> {
         hidden: argument.hidden,
         value_type: argument.value_type,
         cli_type: match argument.unpack {
-            Unpack::AsIs | Unpack::File => None,
+            Unpack::AsIs | Unpack::File | Unpack::Shaped => None,
             Unpack::Integer => Some(CliType::UnboundedInteger),
             Unpack::Deferred => Some(CliType::Deferred),
         },

@@ -106,6 +106,16 @@ fn structure_is(shape: Schema<'_>, id: TraitId, expressed: ShapeType) -> bool {
     }
 }
 
+/// botocore's `StructureShape.is_document_type` (`awscli.utils.
+/// is_document_type`): a structure, union or document whose `document`
+/// key is truthy. Every other shape is none.
+pub fn is_document_type(shape: Schema<'_>) -> bool {
+    matches!(
+        shape.shape_type(),
+        ShapeType::Structure | ShapeType::Document | ShapeType::Union
+    ) && structure_is(shape, traits::DOCUMENT, ShapeType::Document)
+}
+
 /// Python truthiness of a JSON value.
 fn truthy(value: &serde_json::Value) -> bool {
     use serde_json::Value as Json;
@@ -141,11 +151,7 @@ impl Validator {
             self.json_value(params, name);
             return Ok(());
         }
-        let structure = matches!(
-            shape_type,
-            ShapeType::Structure | ShapeType::Document | ShapeType::Union
-        );
-        if structure && structure_is(shape, traits::DOCUMENT, ShapeType::Document) {
+        if is_document_type(shape) {
             self.document(params, name);
             return Ok(());
         }

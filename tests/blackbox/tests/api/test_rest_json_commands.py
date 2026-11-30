@@ -501,8 +501,8 @@ async def test_an_error_without_a_type_header(
 
 
 # Each command above, and the route the default run gives it once rest-json
-# is implemented: native for one whose arguments are scalars, and Python's,
-# naming the deferred option, for one with a list, map or structure.
+# is implemented: native, for scalar arguments and for a list, map or
+# structure alike, which the shape-directed unpacker binds.
 ROUTES: Final = {
     "get-item-scalars": (
         "get-item --id a --key b/c --filter f --limit 1 --verbose --trace t",
@@ -511,14 +511,14 @@ ROUTES: Final = {
     "get-item-no-verbose": ("get-item --id i --key k --no-verbose", None),
     "get-item-collections": (
         "get-item --id i --key k --tags a --meta k=v",
-        "unsupported_option",
+        None,
     ),
     "list-versions": ("list-versions --id i --limit 2", None),
     "put-item-scalars": ("put-item --id i --name n --count 3 --enabled", None),
     "put-item-empty": ("put-item --id i", None),
     "put-item-collections": (
         "put-item --id i --labels x y",
-        "unsupported_option",
+        None,
     ),
     "ping": ("ping", None),
     "delete-item": ("delete-item --id i --force", None),

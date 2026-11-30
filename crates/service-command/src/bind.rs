@@ -14,15 +14,32 @@
 //!
 //! The unpack loop already ran (`awscli_argparse::complete`): every value
 //! here is a string, an integer or a boolean member's, a streaming blob
-//! member's path or `outfile`'s, as the derived table says
+//! member's path, `outfile`'s, or a structured member's text after its
+//! parameter file was read, as the derived table says
 //! (`command::models::Unpack`), because any other supplied argument
-//! stopped it at its destination.
+//! stopped it at its destination. A structured member's value is unpacked
+//! here, in the table's order, as `CLIArgument.add_to_params` unpacks it
+//! (`command::models::unpack`); a `ParamError` or other exception it
+//! raises is the binding's.
 use awscli_argparse::ParseResult;
 use awscli_argparse::namespace::{Namespace, Value as Parsed};
 use cli_core::cli_error::{Category, CommandFailure, PythonReason};
 use client::paginate::PaginationConfig;
+use command::models::unpack::{self, Failed};
 use command::models::{DerivedArgument, Origin, Paging, Table, Unpack};
+use model::schema::SchemaSet;
 use model::value::{Map, Value};
+
+/// What a structured member's unpacking reads beyond the table: the
+/// schemas its members' ids index, and the names `process-cli-arg` is
+/// emitted with (botocore's service name and the operation as the CLI
+/// names it).
+#[derive(Debug, Clone, Copy)]
+pub struct Shapes<'s> {
+    pub schemas: &'s SchemaSet,
+    pub service: &'s str,
+    pub operation: &'s str,
+}
 
 /// What binding decided: the call, or what a paging handler raised first.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +67,9 @@ pub struct Call {
     pub files: Vec<InputFile>,
     /// `outfile`, when the output streams.
     pub outfile: Option<Outfile>,
+    /// `json.loads` built a dict of `input`, an `OrderedDict` Python's
+    /// validation report would print as such.
+    pub ordered: bool,
 }
 
 /// A streaming blob member's value: the path `unpack_scalar_cli_arg`
@@ -77,7 +97,11 @@ pub const MAX_ITEMS_WARNING: &str =
 
 /// The operation's call from the completed `parsed`, or why Python binds
 /// it.
-pub fn bind(table: &Table, parsed: &ParseResult<'_>) -> Result<Binding, PythonReason> {
+pub fn bind(
+    table: &Table,
+    parsed: &ParseResult<'_>,
+    shapes: &Shapes<'_>,
+) -> Result<Binding, PythonReason> {
     let paging = table.paging.as_ref();
     let raw = &parsed.args.namespace;
     if let Some(failure) = bool_conflict(table, raw) {
@@ -93,45 +117,23 @@ pub fn bind(table: &Table, parsed: &ParseResult<'_>) -> Result<Binding, PythonRe
     let shadowed = paging
         .filter(|_| !paginate)
         .map_or(&[][..], |paging| &paging.shadowed[..]);
-    let mut input = Map::new();
-    let mut warned = false;
-    let mut files = Vec::new();
-    let mut outfile = None;
+    let mut call = Building::default();
     for argument in table
         .arguments
         .iter()
         .map(|argument| restored(argument, shadowed))
     {
-        let dest = dest_of(argument);
-        if let Origin::BoolValue { member, value, .. } = &argument.origin {
-            if let Some(flag) = bool_value(*value, &parsed.values, &dest)? {
-                let value = Map::from_iter([("Value".to_owned(), Value::Bool(flag))]);
-                input.insert(member.to_string(), Value::Map(value));
-            }
-            continue;
-        }
-        let Some(value) = parsed.values.value(&dest).filter(|value| !value.is_null()) else {
-            continue;
-        };
-        match (&argument.origin, argument.unpack) {
-            (Origin::Member { member, .. }, Unpack::File) => {
-                input.insert(member.to_string(), Value::Blob(Vec::new()));
-                let (member, path) = (member.clone(), text(value)?);
-                files.push(InputFile { member, path });
-            }
-            (Origin::Outfile { response_key }, _) => {
-                let (path, response_key) = (text(value)?, response_key.clone());
-                outfile = Some(Outfile { path, response_key });
-            }
-            (Origin::Member { member, .. }, unpack) if unpack != Unpack::Deferred => {
-                input.insert(member.to_string(), scalar(value)?);
-            }
-            (Origin::StartingToken | Origin::PageSize | Origin::MaxItems, _) => {
-                warned |= page_option(&mut input, &argument.origin, value)?;
-            }
-            _ => return Err(PythonReason::UnsupportedOption),
+        if let Some(failure) = call.argument(argument, parsed, shapes)? {
+            return Ok(Binding::Raised(failure));
         }
     }
+    let Building {
+        mut input,
+        warned,
+        files,
+        outfile,
+        ordered,
+    } = call;
     paginate &= !paging.is_some_and(|paging| {
         input
             .keys()
@@ -144,7 +146,99 @@ pub fn bind(table: &Table, parsed: &ParseResult<'_>) -> Result<Binding, PythonRe
         warned,
         files,
         outfile,
+        ordered,
     }))
+}
+
+/// The call as `_build_call_parameters` builds it, one argument at a time.
+#[derive(Default)]
+struct Building {
+    input: Map,
+    warned: bool,
+    files: Vec<InputFile>,
+    outfile: Option<Outfile>,
+    ordered: bool,
+}
+
+impl Building {
+    /// `add_to_params` of one argument: what it raised, if anything.
+    fn argument(
+        &mut self,
+        argument: &DerivedArgument,
+        parsed: &ParseResult<'_>,
+        shapes: &Shapes<'_>,
+    ) -> Result<Option<CommandFailure>, PythonReason> {
+        let input = &mut self.input;
+        let dest = dest_of(argument);
+        if let Origin::BoolValue { member, value, .. } = &argument.origin {
+            if let Some(flag) = bool_value(*value, &parsed.values, &dest)? {
+                let value = Map::from_iter([("Value".to_owned(), Value::Bool(flag))]);
+                input.insert(member.to_string(), Value::Map(value));
+            }
+            return Ok(None);
+        }
+        let Some(value) = parsed.values.value(&dest).filter(|value| !value.is_null()) else {
+            return Ok(None);
+        };
+        match (&argument.origin, argument.unpack) {
+            (Origin::Member { member, .. }, Unpack::File) => {
+                input.insert(member.to_string(), Value::Blob(Vec::new()));
+                let (member, path) = (member.clone(), text(value)?);
+                self.files.push(InputFile { member, path });
+            }
+            (Origin::Outfile { response_key }, _) => {
+                let (path, response_key) = (text(value)?, response_key.clone());
+                self.outfile = Some(Outfile { path, response_key });
+            }
+            (Origin::Member { member, shape }, Unpack::Shaped) => {
+                match unpack_member(argument, *shape, value, shapes) {
+                    Ok(unpacked) => {
+                        self.ordered |= unpacked.ordered;
+                        input.insert(member.to_string(), unpacked.value);
+                    }
+                    // A streaming blob's file check or `--max-items`'
+                    // warning came first, which only Python reports
+                    // together with what failed.
+                    Err(Some(failure)) if !self.warned && self.files.is_empty() => {
+                        return Ok(Some(failure));
+                    }
+                    Err(_) => return Err(PythonReason::UnsupportedValue),
+                }
+            }
+            (Origin::Member { member, .. }, unpack) if unpack != Unpack::Deferred => {
+                input.insert(member.to_string(), scalar(value)?);
+            }
+            (Origin::StartingToken | Origin::PageSize | Origin::MaxItems, _) => {
+                self.warned |= page_option(input, &argument.origin, value)?;
+            }
+            _ => return Err(PythonReason::UnsupportedOption),
+        }
+        Ok(None)
+    }
+}
+
+/// A structured member's value unpacked, or what it raises: a failure
+/// native reports, or `None` for Python's.
+fn unpack_member(
+    argument: &DerivedArgument,
+    shape: model::schema::SchemaId,
+    value: &Parsed,
+    shapes: &Shapes<'_>,
+) -> Result<unpack::Unpacked, Option<CommandFailure>> {
+    let old_list = unpack::old_list_case(shapes.service, shapes.operation, &argument.name);
+    let schema = shapes.schemas.schema(shape);
+    unpack::unpack(schema, value, old_list).map_err(|failed| match failed {
+        Failed::Param(message) => Some(CommandFailure {
+            message: format!("Error parsing parameter '--{}': {message}", argument.name)
+                .into_bytes(),
+            ..CommandFailure::new(Category::ParamValidation)
+        }),
+        Failed::General(message) => Some(CommandFailure {
+            message: message.into_bytes(),
+            ..CommandFailure::new(Category::General)
+        }),
+        Failed::Python => None,
+    })
 }
 
 /// The text of a streaming blob member's path or of `outfile`.
@@ -352,9 +446,16 @@ fn scalar(value: &Parsed) -> Result<Value, PythonReason> {
 /// `--max-items`' `add_to_params`, which warns when `int()` of its value is
 /// not positive and raises when `int()` does, only when it comes before
 /// the failing argument in the table.
-pub fn precedes_unpack_failure(table: &Table, parsed: &ParseResult<'_>) -> bool {
+pub fn precedes_unpack_failure(
+    table: &Table,
+    parsed: &ParseResult<'_>,
+    shapes: &Shapes<'_>,
+) -> bool {
     let raw = &parsed.args.namespace;
-    if bool_conflict(table, raw).is_some() || streamed_first(table, parsed) {
+    if bool_conflict(table, raw).is_some()
+        || streamed_first(table, parsed)
+        || shaped_first(table, parsed, shapes)
+    {
         return true;
     }
     let Some(paging) = table.paging.as_ref() else {
@@ -390,6 +491,45 @@ fn streamed_first(table: &Table, parsed: &ParseResult<'_>) -> bool {
                 .value(&dest_of(argument))
                 .is_some_and(|value| !value.is_null())
             && before(table, &argument.name, failed)
+    })
+}
+
+/// Whether a structured member before the argument the unpack loop
+/// stopped at fails to unpack, which `_build_call_parameters` reaches
+/// first: what fails first is then Python's to report. The loop keeps no
+/// values once it fails, so a member is judged by its raw value, and one
+/// naming a parameter file counts as failing.
+fn shaped_first(table: &Table, parsed: &ParseResult<'_>, shapes: &Shapes<'_>) -> bool {
+    let Some(failed) = parsed.stopped_dest.as_deref() else {
+        return false;
+    };
+    let raw = &parsed.args.namespace;
+    table.arguments.iter().any(|argument| {
+        let Origin::Member { shape, .. } = argument.origin else {
+            return false;
+        };
+        let Some(value) = raw
+            .value(&dest_of(argument))
+            .filter(|value| !value.is_null())
+        else {
+            return false;
+        };
+        argument.unpack == Unpack::Shaped
+            && before(table, &argument.name, failed)
+            && (names_paramfile(value) || unpack_member(argument, shape, value, shapes).is_err())
+    })
+}
+
+/// Whether `load-cli-arg` would read a parameter file for the value: a
+/// text, or a list of one, starting `file://` or `fileb://`.
+fn names_paramfile(value: &Parsed) -> bool {
+    let text = match value {
+        Parsed::Array(items) if items.len() == 1 => items[0].as_os_str(),
+        other => other.as_os_str(),
+    };
+    text.is_some_and(|text| {
+        let bytes = text.as_encoded_bytes();
+        bytes.starts_with(b"file://") || bytes.starts_with(b"fileb://")
     })
 }
 
