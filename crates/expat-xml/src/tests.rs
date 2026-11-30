@@ -143,6 +143,15 @@ fn corpus() -> Vec<Vec<u8>> {
 /// Document type declarations, XML declarations, and the tokens expat
 /// reads around and inside markup.
 const PROLOG: &[&[u8]] = &[
+    // The bodies crt's error-body reader read differently from expat.
+    b"<!DOCTYPE Error [<!ENTITY c \"AccessDenied\">]><Error><Code>&c;</Code></Error>",
+    b"<Error xmlns:x=\"u\"><x:Code>AccessDenied</x:Code></Error>",
+    b"<Error><x:Code>AccessDenied</x:Code></Error>",
+    b"<Error xmlns=\"u\"><Code>AccessDenied</Code></Error>",
+    b"<Error a=\"1\" a=\"2\"><Code>AccessDenied</Code></Error>",
+    b"<Error><Code\xc3\x97/></Error>",
+    b"<?xml version=\"2.0\"?><Error/>",
+    b"<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\" />",
     // Document type declarations: the internal subset and its entities.
     b"<!DOCTYPE a [<!ENTITY e \"x\">]><a x=\"&e;\">&e;&e;</a>",
     b"<!DOCTYPE a [<!-- c ]> --><!ENTITY e \"]>\"><?pi x?>]><a>&e;</a>",

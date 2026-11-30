@@ -74,6 +74,7 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
             "botocore-runtime",
             "cli-core",
             "crt-sys",
+            "expat-xml",
             "http-wire",
             "numa",
             "sigv4",

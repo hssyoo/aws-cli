@@ -157,7 +157,7 @@ fn names_decode_xml_entities_before_any_url_decoding() {
             Operation::ListBuckets,
         ),
     ] {
-        assert_fails_whole(body, operation, ListLocalError::InvalidXmlText);
+        assert_fails_whole(body, operation, ListLocalError::MalformedXml);
     }
 }
 
@@ -418,7 +418,7 @@ fn an_object_page_that_is_not_utf8_fails_whole_before_any_entry() {
         assert_fails_whole(
             &objects_around(bad),
             Operation::ListObjectsV2,
-            ListLocalError::InvalidXmlText,
+            ListLocalError::MalformedXml,
         );
     }
     let page = parse_page(
@@ -444,7 +444,7 @@ fn a_bucket_page_that_is_not_utf8_fails_whole_before_any_entry() {
         ),
         (
             b"<Bucket><Name>b&#xDFFF;</Name></Bucket>",
-            ListLocalError::InvalidXmlText,
+            ListLocalError::MalformedXml,
         ),
     ] {
         let body = [
@@ -533,7 +533,7 @@ fn a_character_xml_does_not_allow_fails_the_whole_page_raw_or_by_reference() {
             assert_fails_whole(
                 &body,
                 Operation::ListObjectsV2,
-                ListLocalError::InvalidXmlText,
+                ListLocalError::MalformedXml,
             );
         }
     }
@@ -564,7 +564,7 @@ fn a_character_xml_does_not_allow_fails_the_whole_page_raw_or_by_reference() {
             Operation::ListObjectsV2,
         ),
     ] {
-        assert_fails_whole(body, operation, ListLocalError::InvalidXmlText);
+        assert_fails_whole(body, operation, ListLocalError::MalformedXml);
     }
 }
 
@@ -608,13 +608,13 @@ fn an_object_page_with_a_character_xml_does_not_allow_fails_whole_before_any_ent
         assert_fails_whole(
             &objects_around(bad),
             Operation::ListObjectsV2,
-            ListLocalError::InvalidXmlText,
+            ListLocalError::MalformedXml,
         );
     }
     assert_fails_whole(
         b"<html>\x01",
         Operation::ListObjectsV2,
-        ListLocalError::InvalidXmlText,
+        ListLocalError::MalformedXml,
     );
     let page = parse_page(
         &objects_around(
@@ -645,11 +645,7 @@ fn a_bucket_page_with_a_character_xml_does_not_allow_fails_whole_before_any_entr
             b"</ListAllMyBucketsResult>",
         ]
         .concat();
-        assert_fails_whole(
-            &body,
-            Operation::ListBuckets,
-            ListLocalError::InvalidXmlText,
-        );
+        assert_fails_whole(&body, Operation::ListBuckets, ListLocalError::MalformedXml);
     }
 }
 
@@ -756,7 +752,7 @@ fn botocore_retries_a_page_whose_characters_it_rejects_not_one_it_cannot_use() {
             ListLocalError::InvalidUtf8,
             true,
         ),
-        (b"<ETag>&#x1;</ETag>", ListLocalError::InvalidXmlText, true),
+        (b"<ETag>&#x1;</ETag>", ListLocalError::MalformedXml, true),
         (b"<Size>x</Size>", ListLocalError::InvalidNumber, false),
         (
             b"<LastModified>not-a-date</LastModified>",
@@ -776,5 +772,24 @@ fn botocore_retries_a_page_whose_characters_it_rejects_not_one_it_cannot_use() {
         assert_eq!(page.parsed.local_error, Some(error), "{field}");
         assert_eq!(page.parsed.document_malformed(), malformed, "{field}");
         assert!(page.entries.is_empty(), "{field}");
+    }
+}
+
+/// An empty listing S3 may send as one self-closing root reads as an empty
+/// final page, as botocore reads it; the CRT's parser could not read it.
+#[test]
+fn a_self_closing_root_is_an_empty_final_page() {
+    for (body, operation) in [
+        (
+            b"<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\" />".as_slice(),
+            Operation::ListObjectsV2,
+        ),
+        (b"<ListAllMyBucketsResult/>", Operation::ListBuckets),
+    ] {
+        let page = parse_page(body, operation);
+        assert_eq!(page.result, Ok(()));
+        assert!(page.entries.is_empty());
+        assert!(!page.parsed.has_more_results);
+        assert_eq!(page.parsed.local_error, None);
     }
 }

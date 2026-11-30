@@ -97,6 +97,7 @@ dependencies = [
  "botocore-runtime",
  "cli-core",
  "crt-sys",
+ "expat-xml",
  "http-wire",
  "libc",
  "numa",
