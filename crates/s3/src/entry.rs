@@ -8,7 +8,7 @@
 //! ([`Invocation::session_started`]) and the `--debug` preamble.
 use crate::client_config::{self, ClientConfig, Persona, Platform};
 use crate::command::CommandContext;
-use crate::{AdmissionReason, cp_args, ls, mv, rm, sync};
+use crate::{AdmissionReason, config, cp, cp_args, ls, mv, rm, sync};
 use ::command::{
     Admission, Binder, Bound, ClientStage, Context, Entry, Global, Invocation, Needs, Output,
     Scope, Spec, StreamPolicy,
@@ -257,6 +257,22 @@ impl Args {
             Lineage::Root => return Err(AdmissionReason::UnsupportedOperand),
         })
     }
+    /// The transfer whose native-only `s3` keys the handler reads, if it
+    /// reads any: a listing reads none, a removal only `max_in_flight`.
+    fn settings_operation(&self) -> Option<config::Operation> {
+        let copy = |args: &cp_args::Args| {
+            cp_args::copy_plan(args)
+                .ok()
+                .map(|plan| cp::config_operation(plan.operation))
+        };
+        match self {
+            Self::Ls(_) => None,
+            Self::Rm(_) => Some(config::Operation::Other),
+            Self::Cp(args) => copy(args),
+            Self::Mv(args) => copy(&args.to_copy_args()),
+            Self::Sync(args) => copy(&args.to_copy_args()),
+        }
+    }
     /// The record command whose client settings the handler runs with.
     pub const fn record(&self) -> client_config::Command {
         match self {
@@ -305,6 +321,12 @@ impl Invocation for S3Invocation {
             },
             move || probe(),
         )?;
+        // Upstream ignores the `s3` keys only native reads, so a value native
+        // refuses is Python's to ignore, not native's to fail on.
+        if let Some(operation) = self.args.settings_operation() {
+            config::load(&cx.env, cx.files, operation, cx.globals.profile.as_deref())
+                .map_err(|_| PythonReason::TransferSetting)?;
+        }
         let settings = client.settings.clone();
         self.client = Some(client);
         Ok(settings)

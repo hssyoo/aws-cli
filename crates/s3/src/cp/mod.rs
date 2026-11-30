@@ -6,7 +6,9 @@ mod producer;
 pub mod recursive;
 mod runner;
 pub use native::run;
-pub(crate) use native::{CopyMode, load_settings, prepare_runtime, run_copy, run_request};
+pub(crate) use native::{
+    CopyMode, config_operation, load_settings, prepare_runtime, run_copy, run_request,
+};
 
 /// Stable filesystem error names used in user-visible native diagnostics. An
 /// OS error is named by its errno, for the errnos named alike whichever call
