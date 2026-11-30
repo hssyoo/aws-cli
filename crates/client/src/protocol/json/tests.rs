@@ -281,11 +281,26 @@ fn an_error_body_of_any_shape_parses_as_botocore_s() -> Result<(), Box<dyn std::
         ("[1]", "'list' object has no attribute 'get'"),
         ("\"text\"", "'str' object has no attribute 'get'"),
         ("7", "'int' object has no attribute 'get'"),
-        (r#"{"__type":5}"#, "argument of type 'int' is not a container or iterable"),
-        (r#"{"__type":true}"#, "argument of type 'bool' is not a container or iterable"),
-        (r#"{"__type":1.5}"#, "argument of type 'float' is not a container or iterable"),
-        (r#"{"__type":[":"]}"#, "'list' object has no attribute 'split'"),
-        (r##"{"__type":{"#":1}}"##, "'dict' object has no attribute 'rsplit'"),
+        (
+            r#"{"__type":5}"#,
+            "argument of type 'int' is not a container or iterable",
+        ),
+        (
+            r#"{"__type":true}"#,
+            "argument of type 'bool' is not a container or iterable",
+        ),
+        (
+            r#"{"__type":1.5}"#,
+            "argument of type 'float' is not a container or iterable",
+        ),
+        (
+            r#"{"__type":[":"]}"#,
+            "'list' object has no attribute 'split'",
+        ),
+        (
+            r##"{"__type":{"#":1}}"##,
+            "'dict' object has no attribute 'rsplit'",
+        ),
     ] {
         let failure = parse(body).err().ok_or(body)?;
         assert_eq!(failure.to_string(), message, "{body}");
