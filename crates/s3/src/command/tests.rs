@@ -654,28 +654,14 @@ fn payload_cli_bundle_is_raw_complete_and_borrowed() -> Result<(), Box<dyn std::
 )]
 fn only_an_embedded_trust_takes_the_payload_bundle() {
     use crate::client_config::{ClientConfig, Command};
-    use cli_core::client_config::{Resolved, Source, Trust};
+    use cli_core::client_config::{CACERT_ENTRY_NAME, Resolved, Source, Trust, embedded_ca_bundle};
+    use pyload::format::{flags, testing};
     let pem = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
-    let with = pyload::format::testing::blob(
-        &[pyload::format::testing::entry(
-            cli_core::client_config::CACERT_ENTRY_NAME.as_bytes(),
-            pem,
-            pyload::format::flags::RESOURCE,
-        )],
-        false,
-        2,
-    );
-    let without = pyload::format::testing::blob(
-        &[pyload::format::testing::entry(
-            b"a",
-            b"{}",
-            pyload::format::flags::RESOURCE,
-        )],
-        false,
-        2,
-    );
-    assert!(cli_core::client_config::embedded_ca_bundle(&with).is_some());
-    assert!(!cli_core::client_config::embedded_ca_bundle(&without).is_some());
+    let bundle = testing::entry(CACERT_ENTRY_NAME.as_bytes(), pem, flags::RESOURCE);
+    let with = testing::blob(&[bundle], false, 2);
+    let without = testing::blob(&[testing::entry(b"a", b"{}", flags::RESOURCE)], false, 2);
+    assert!(embedded_ca_bundle(&with).is_some());
+    assert!(embedded_ca_bundle(&without).is_none());
     let file = crt::runtime::Trust::File {
         path: "ca.pem".into(),
         setting: "AWS_CA_BUNDLE",

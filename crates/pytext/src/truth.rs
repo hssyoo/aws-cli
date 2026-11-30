@@ -15,7 +15,7 @@ pub fn number(text: &str) -> bool {
     if integer {
         return text.bytes().any(|byte| matches!(byte, b'1'..=b'9'));
     }
-    text.parse::<f64>().map_or(true, |value| value != 0.0)
+    text.parse::<f64>() != Ok(0.0)
 }
 
 /// `bool(value)` of what `json.loads` gives for `value`.
