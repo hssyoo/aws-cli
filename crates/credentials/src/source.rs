@@ -81,14 +81,4 @@ impl CredentialSource {
         }
         Self::DefaultChain
     }
-    /// The name `--debug` reports for the source.
-    pub fn describe(self) -> &'static str {
-        match self {
-            Self::Environment => "environment",
-            Self::SharedProfile => "shared profile",
-            Self::Process => "credential_process",
-            Self::Container => "container provider",
-            Self::DefaultChain => "default provider chain",
-        }
-    }
 }
