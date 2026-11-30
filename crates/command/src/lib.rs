@@ -3,9 +3,13 @@
 //! an [`OperationSource`], which supplies their tables, and a [`Binder`],
 //! which binds a completed parse; hand-written commands come from an
 //! [`Entry`], which supplies its tables, its [`Spec`] and its binder, and
-//! overlays the model's roots at any depth. No service, operation or member
-//! is named here. The `s3` commands keep the router's own enum path and are
-//! registered only as a pinned grammar ([`Registry::new`]).
+//! overlays the model's commands below a root (a root itself is never an
+//! entry's). No service, operation or member is named here except in
+//! awscli's own tables copied into [`models`] (argument renames, hidden
+//! aliases, the old list cases, the `toplevelbool` event), each recorded
+//! with its reason in `xtask/lint/service-exemptions.tsv`.
+//! The `s3` commands keep the router's own enum path and are registered
+//! only as a pinned grammar ([`Registry::new`]).
 #![forbid(unsafe_code)]
 pub mod models;
 pub mod output;
