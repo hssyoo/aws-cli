@@ -21,7 +21,6 @@
 //! children is written `<name />`; a lone surrogate is a decimal character
 //! reference (`xmlcharrefreplace`). There is no XML declaration.
 use crate::protocol::{base64_in, special_float, timestamp_out};
-use crate::python::truthy;
 use model::pyrepr::{py_repr, py_short_type_name, py_str};
 use model::schema::{Flag, Schema};
 use model::serde::{
@@ -385,7 +384,7 @@ impl ShapeSerializer for XmlSerializer {
     /// `_serialize_type_boolean`: `true` when the value is truthy.
     fn write_boolean(&mut self, schema: Schema<'_>, value: &Value) -> SerdeResult {
         self.scalar(schema, value, |value| {
-            let text = if truthy(value) { "true" } else { "false" };
+            let text = if value.truthy() { "true" } else { "false" };
             Ok(Value::String(text.into()))
         })
     }

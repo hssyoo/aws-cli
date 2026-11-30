@@ -139,3 +139,26 @@ fn values_and_keys_keep_their_size() {
     assert_eq!(std::mem::size_of::<Key>(), std::mem::size_of::<String>());
     assert_eq!(std::mem::size_of::<(Key, Value)>(), 56);
 }
+
+/// `bool()` of each kind, as the toolchain CPython reads the same
+/// document: zero of any magnitude, `-0.0`, an overflowing float, empty
+/// containers and strings.
+#[test]
+fn truth_is_python_bool_of_each_kind() -> Result<()> {
+    let document = br#"[null, true, false, 0, 7, 0.0, -0.0, 1e400, 1e-400,
+        12345678901234567890, "", "x", [], [0], {}, {"a": 0}]"#;
+    let script =
+        "import json,sys\nprint(''.join(str(int(bool(v))) for v in json.loads(sys.stdin.read())))";
+    let expected = crate::testing::python(script, document)?;
+    let Value::List(items) = Value::from_json(document)? else {
+        return Err("not a list".into());
+    };
+    let got: String = items
+        .iter()
+        .map(|v| if v.truthy() { '1' } else { '0' })
+        .collect();
+    assert_eq!(String::from_utf8(expected)?.trim_end(), got);
+    let empty = [Value::Blob(Vec::new()), Value::Blob(vec![0])];
+    assert_eq!(empty.map(|value| value.truthy()), [false, true]);
+    Ok(())
+}

@@ -58,6 +58,13 @@ pub fn digit_limit_message(digits: usize) -> String {
     )
 }
 
+/// The ValueError `int()` raises for a literal it cannot read, given the
+/// literal's `repr`, which its `%.200R` cuts to 200 characters.
+pub fn invalid_int_literal(repr: &str) -> String {
+    let repr: String = repr.chars().take(200).collect();
+    format!("invalid literal for int() with base 10: {repr}")
+}
+
 /// `int(text)` in base 10 of [`ascii_literal`] text, stripped of
 /// [`C_SPACE`]: a sign and ASCII digits with single underscores between
 /// them, as canonical decimal text (no leading zeros, no `-0`) of any

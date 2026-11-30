@@ -81,3 +81,32 @@ fn the_committed_copies_read() -> Result<(), TaskError> {
     assert!(!copies(COPIES)?.is_empty());
     Ok(())
 }
+
+/// Evasions of a per-type owner: a sibling whose name starts with the
+/// owner file, a crate whose name starts with an owner crate, an owner
+/// file defining another concept, and a copy behind a platform cfg, each
+/// fail; the owner file itself and the owner crate pass.
+#[test]
+fn an_owner_holds_its_own_concept_in_its_own_file_only() -> Result<(), TaskError> {
+    let truthy = "pub fn truthy(&self) -> bool { true }\n";
+    assert!(found("crates/model/src/value.rs", truthy, "")?.is_empty());
+    assert!(found("crates/awscli-argparse/src/json.rs", truthy, "")?.is_empty());
+    assert!(found("crates/pytext/src/truth.rs", truthy, "")?.is_empty());
+    for evading in [
+        "crates/model/src/value_extra.rs",
+        "crates/model/src/value.rs.in/x.rs",
+        "crates/awscli-argparse/src/jsonx.rs",
+        "crates/pytext-extra/src/lib.rs",
+    ] {
+        let hits = found(evading, truthy, "")?;
+        assert_eq!(hits.len(), 1, "{evading}: {hits:?}");
+    }
+    let strerror = "fn strerror(n: i32) -> String { String::new() }\n";
+    assert_eq!(found("crates/model/src/value.rs", strerror, "")?.len(), 1);
+    let repr = "fn py_repr(v: &V) -> String { String::new() }\n";
+    assert!(found("crates/model/src/pyrepr.rs", repr, "")?.is_empty());
+    assert_eq!(found("crates/model/src/value.rs", repr, "")?.len(), 1);
+    let windows = "#[cfg(windows)]\nfn strerror(n: i32) -> String { String::new() }\n";
+    assert_eq!(found("crates/s3/src/transfer.rs", windows, "")?.len(), 1);
+    Ok(())
+}

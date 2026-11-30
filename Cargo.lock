@@ -78,6 +78,8 @@ dependencies = [
  "awscli-config",
  "botocore-runtime",
  "libc",
+ "pyload",
+ "pytext",
 ]
 
 [[package]]
@@ -140,9 +142,12 @@ name = "credentials"
 version = "0.1.0"
 dependencies = [
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "http-wire",
+ "pytext",
  "serde_json",
+ "timestamp",
 ]
 
 [[package]]
@@ -158,6 +163,7 @@ dependencies = [
  "libc",
  "model",
  "numa",
+ "pytext",
  "sha256",
  "sigv4",
  "timestamp",
@@ -347,6 +353,9 @@ dependencies = [
 [[package]]
 name = "pytext"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "python-fallback"
@@ -394,6 +403,7 @@ dependencies = [
  "pytext",
  "serde_json",
  "sigv4",
+ "timestamp",
 ]
 
 [[package]]
@@ -467,6 +477,7 @@ dependencies = [
  "jmespath",
  "model",
  "pyload",
+ "pytext",
  "service-errors",
  "timestamp",
 ]
@@ -502,6 +513,7 @@ version = "0.1.0"
 name = "sigv4"
 version = "0.1.0"
 dependencies = [
+ "pytext",
  "sha256",
  "timestamp",
 ]

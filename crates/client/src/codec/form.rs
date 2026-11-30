@@ -22,6 +22,7 @@ use model::serde::{
     ShapeDeserializer, ShapeSerializer,
 };
 use model::value::{Key, Value};
+use pytext::urllib::quote_plus;
 use std::borrow::Cow;
 
 /// The form codec of one [`Dialect`]. It writes only.
@@ -188,8 +189,8 @@ impl FormSerializer {
                 .map_err(|error| SerdeError::new(error.to_string()))?;
             pairs.push(format!(
                 "{}={}",
-                quote_plus(name.as_bytes()),
-                quote_plus(&value)
+                quote_plus(name.as_bytes(), ""),
+                quote_plus(&value, "")
             ));
         }
         Ok(pairs.join("&"))
@@ -271,11 +272,7 @@ impl ShapeSerializer for FormSerializer {
     }
 
     fn write_boolean(&mut self, schema: Schema<'_>, value: &Value) -> SerdeResult {
-        let text = if crate::python::truthy(value) {
-            "true"
-        } else {
-            "false"
-        };
+        let text = if value.truthy() { "true" } else { "false" };
         self.scalar(schema, text.as_bytes().to_vec())
     }
 
@@ -379,23 +376,6 @@ impl MapSerializer for Entries<'_, '_> {
         let value_field = Frame::Slot(Some(format!("{entry}.{}", self.value_name)));
         self.form.within(value_field, |form| value(form))
     }
-}
-
-/// `urllib.parse.quote_plus` with no extra safe characters, of text
-/// already encoded as UTF-8: a space as `+`, and every byte but letters,
-/// digits and `-_.~` as `%XX`.
-fn quote_plus(text: &[u8]) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for &byte in text {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(char::from(byte));
-        } else if byte == b' ' {
-            encoded.push('+');
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
 }
 
 #[cfg(test)]

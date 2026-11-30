@@ -227,22 +227,6 @@ fn utf8(value: &Value) -> Result<Option<std::borrow::Cow<'_, [u8]>>, SerdeError>
     }
 }
 
-/// Python's truth of a value, `bool(value)`.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Integer(number) => *number != 0,
-        Value::Float(number) => *number != 0.0,
-        Value::String(text) => !text.is_empty(),
-        Value::PyString(text) => !text.as_bytes().is_empty(),
-        Value::Blob(bytes) => !bytes.is_empty(),
-        Value::List(items) => !items.is_empty(),
-        Value::Map(map) => !map.is_empty(),
-        Value::BigInteger(_) | Value::Timestamp(_) => true,
-    }
-}
-
 impl FinishSerializer for CborSerializer {
     fn finish(self: Box<Self>) -> Result<Vec<u8>, SerdeError> {
         if !self.open.is_empty() {
@@ -345,7 +329,7 @@ impl ShapeSerializer for CborSerializer {
     fn write_boolean(&mut self, schema: Schema<'_>, value: &Value) -> SerdeResult {
         if self.member(schema, Some(value)) {
             self.out
-                .push(SIMPLE << 5 | if truthy(value) { 21 } else { 20 });
+                .push(SIMPLE << 5 | if value.truthy() { 21 } else { 20 });
         }
         Ok(())
     }

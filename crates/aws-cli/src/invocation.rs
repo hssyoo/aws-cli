@@ -292,7 +292,7 @@ fn payload() -> &'static [u8] {
     pyload::embedded()
 }
 fn payload_embeds_trust() -> bool {
-    s3::command::embeds_trust_bundle(payload())
+    cli_core::client_config::embedded_ca_bundle(payload()).is_some()
 }
 fn install_permanent_sigint_watcher() {
     if let Ok(watcher) = cli_core::interrupt::install_process_watcher() {

@@ -1,5 +1,4 @@
 //! Shared endpoint and credential inputs for admitted native S3 commands.
-mod cacert;
 
 use crate::client_config::ClientConfig;
 use crate::credentials::Chain;
@@ -206,25 +205,15 @@ fn refused_runtime(
     }
 }
 
-/// Whether the payload embeds botocore's CA bundle, which a native client
-/// trusts when nothing configures another. The entrypoint, which holds the
-/// payload, tells the router (`cli_router::Configuration::embedded_trust`).
-pub fn embeds_trust_bundle(payload: &[u8]) -> bool {
-    cacert::find(payload).is_some()
-}
-
-/// botocore's CA bundle as the payload embeds it, which a model operation's
-/// client trusts as the s3 commands do when nothing configures another.
-pub fn embedded_trust_bundle(payload: &[u8]) -> Option<&[u8]> {
-    cacert::find(payload)
-}
-
 fn embedded_ca(context: &CommandContext<'_, impl EnvMap>, options: &mut RuntimeOptions) {
     let embedded = matches!(
         context.client.settings.trust.value,
         cli_core::client_config::Trust::Embedded
     );
-    if let Some(pem) = embedded.then(|| cacert::find(context.payload)).flatten() {
+    if let Some(pem) = embedded
+        .then(|| cli_core::client_config::embedded_ca_bundle(context.payload))
+        .flatten()
+    {
         options.trust = crt::runtime::Trust::Pem(pem.to_vec());
     }
 }

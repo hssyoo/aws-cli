@@ -3,28 +3,5 @@
 # The list only shrinks: a row whose copy is gone fails, and its length is
 # ratcheted (ratchets.txt).
 # concept	file	item	reason
-python-truthiness	crates/client/src/codec/cbor.rs	truthy	pytext has no such function yet; the value type is the crate's own (Theme G: move into pytext)
-python-truthiness	crates/client/src/paginate/object.rs	truthy	JMESPath truthiness over the paginator's object, which pytext cannot see
-python-truthiness	crates/client/src/paginate/py.rs	truthy	pytext has no such function yet; the value type is the crate's own (Theme G: move into pytext)
-python-truthiness	crates/client/src/python.rs	truthy	pytext has no such function yet; the value type is the crate's own (Theme G: move into pytext)
-python-truthiness	crates/credentials/src/process.rs	truthy	pytext has no such function yet; the value type is the crate's own; it reads a number with no f64 as true where validate reads it as false (Theme G drift)
+python-truthiness	crates/client/src/paginate/object.rs	truthy	bool() of the paginator's own JMESPath object, whose lists and dicts are its own; a value is Value::truthy
 python-truthiness	crates/endpoint-rules/src/ir.rs	truthy	the rules engine's own truthiness, which Smithy's rules language defines
-python-truthiness	crates/model/src/frontend/c2j/traits.rs	truthy	pytext has no such function yet; the value type is the crate's own (Theme G: move into pytext)
-python-truthiness	crates/model/src/schema/projection.rs	truthy	pytext has no such function yet; the value type is the crate's own (Theme G: move into pytext)
-python-truthiness	crates/model/src/validate.rs	truthy	pytext has no such function yet; the value type is the crate's own (Theme G: move into pytext)
-python-truthiness	crates/service-command/src/bind.rs	truthy	pytext has no such function yet; the value type is the crate's own (Theme G: move into pytext)
-oserror-text	crates/cli-core/src/cli_error/stdout_flush.rs	errno_text	pytext has no OSError text yet (Theme G: move into pytext)
-oserror-text	crates/format/src/pager.rs	spawn_error	pytext has no OSError text yet (Theme G: move into pytext)
-oserror-text	crates/s3/src/mime/errors.rs	message	pytext has no OSError text yet (Theme G: move into pytext)
-oserror-text	crates/s3/src/transfer.rs	source_removal_failure	pytext has no OSError text yet (Theme G: move into pytext)
-oserror-text	crates/service-command/src/invoke.rs	os_error	pytext has no OSError text yet (Theme G: move into pytext)
-oserror-strerror	crates/cli-core/src/cli_error/stdout_flush.rs	errno_text	pytext has no strerror yet (Theme G: move into pytext)
-oserror-strerror	crates/cli-core/src/cli_error/stdout_flush.rs	os_error_text	pytext has no OSError text yet (Theme G: move into pytext)
-oserror-strerror	crates/s3/src/transfer/directory_open.rs	strerror	the C library's strerror per platform, which pytext has no binding for yet
-urllib-quote	crates/client/src/codec/form.rs	quote_plus	sigv4 exports quote but not quote_plus (Theme G: move into sigv4 or pytext)
-http-reason-phrase	crates/client/src/protocol/compat.rs	reason_phrase	pytext has no reason phrases yet (Theme G: move into pytext)
-http-reason-phrase	crates/client/src/protocol/rest_xml/parse.rs	reason_phrase	pytext has no reason phrases yet (Theme G: move into pytext)
-civil-date	crates/credentials/src/expiry.rs	days_from_civil	timestamp's is private; credentials' layer row may use timestamp once it exports one
-civil-date	crates/s3/src/object_settings/http_date.rs	days_from_civil	timestamp's is private (Theme G: export it from timestamp)
-civil-date	crates/s3/src/object_settings/http_date.rs	civil_from_days	timestamp's is private (Theme G: export it from timestamp)
-python-repr	crates/model/src/pyrepr.rs	py_repr	the repr of the model's own Value, which pytext cannot see; it builds on pytext's str_repr
