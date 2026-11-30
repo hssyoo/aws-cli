@@ -287,9 +287,16 @@ fn days_in_month(year: i32, month: u8) -> u8 {
     }
 }
 
+/// [`days_from_civil`] of a date the calendar has: `None` for a month
+/// outside 1 to 12 or a day outside its month.
+pub fn checked_days_from_civil(year: i32, month: u8, day: u8) -> Option<i64> {
+    let valid = (1..=12).contains(&month) && (1..=days_in_month(year, month)).contains(&day);
+    valid.then(|| days_from_civil(year, month, day))
+}
+
 /// Days from 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's
 /// `days_from_civil`).
-fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
+pub fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let year = i64::from(year) - i64::from(month <= 2);
     let era = year.div_euclid(400);
     let year_of_era = year.rem_euclid(400);
@@ -302,7 +309,7 @@ fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
 
 /// The proleptic Gregorian date `days` after 1970-01-01 (Howard Hinnant's
 /// `civil_from_days`).
-fn civil_from_days(days: i64) -> (i32, u8, u8) {
+pub fn civil_from_days(days: i64) -> (i32, u8, u8) {
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);
     let day_of_era = shifted.rem_euclid(146_097);

@@ -101,7 +101,7 @@ fn display_name(name: &str) -> &str {
 /// unless a reference changed it (then it is a cold `c2j#` trait).
 fn structure_is(shape: Schema<'_>, id: TraitId, expressed: ShapeType) -> bool {
     match shape.cold_trait(id.as_str()) {
-        Some(value) => truthy(value),
+        Some(value) => pytext::truth::json(value),
         None => shape.shape_type() == expressed,
     }
 }
@@ -114,19 +114,6 @@ pub fn is_document_type(shape: Schema<'_>) -> bool {
         shape.shape_type(),
         ShapeType::Structure | ShapeType::Document | ShapeType::Union
     ) && structure_is(shape, traits::DOCUMENT, ShapeType::Document)
-}
-
-/// Python truthiness of a JSON value.
-fn truthy(value: &serde_json::Value) -> bool {
-    use serde_json::Value as Json;
-    match value {
-        Json::Null => false,
-        Json::Bool(value) => *value,
-        Json::Number(number) => number.as_f64().is_some_and(|value| value != 0.0),
-        Json::String(text) => !text.is_empty(),
-        Json::Array(items) => !items.is_empty(),
-        Json::Object(map) => !map.is_empty(),
-    }
 }
 
 /// A shape whose children are missing, which no front-end builds: Python

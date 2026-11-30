@@ -454,7 +454,7 @@ fn traits_view(schema: Schema<'_>) -> TraitsView<'_> {
     for (name, id) in COLD_FLAGS {
         let typed = typed.iter().find(|(key, _)| *key == name);
         let on = match schema.cold_trait(id.as_str()) {
-            Some(value) => truthy(value),
+            Some(value) => pytext::truth::json(value),
             None => typed.is_some_and(|(_, ty)| schema.shape_type() == *ty),
         };
         if on {
@@ -484,19 +484,6 @@ fn traits_view(schema: Schema<'_>) -> TraitsView<'_> {
         context_param: schema.context_param(),
         result_wrapper: schema.result_wrapper(),
         cold,
-    }
-}
-
-/// Python truthiness of a JSON value.
-fn truthy(value: &serde_json::Value) -> bool {
-    use serde_json::Value as Json;
-    match value {
-        Json::Null => false,
-        Json::Bool(value) => *value,
-        Json::Number(number) => number.as_f64().is_some_and(|value| value != 0.0),
-        Json::String(text) => !text.is_empty(),
-        Json::Array(items) => !items.is_empty(),
-        Json::Object(map) => !map.is_empty(),
     }
 }
 

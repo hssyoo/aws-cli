@@ -1,5 +1,5 @@
 # Shrink-only ratchets (xtask/src/lint/ratchets.rs): name count.
 service-name-exemptions 40
-primitive-copies 25
+primitive-copies 2
 carve-outs 3
 python-only-globals 5

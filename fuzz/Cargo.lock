@@ -59,6 +59,8 @@ dependencies = [
  "awscli-config",
  "botocore-runtime",
  "libc",
+ "pyload",
+ "pytext",
 ]
 
 [[package]]
@@ -83,9 +85,12 @@ name = "credentials"
 version = "0.1.0"
 dependencies = [
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "http-wire",
+ "pytext",
  "serde_json",
+ "timestamp",
 ]
 
 [[package]]
@@ -99,7 +104,7 @@ dependencies = [
  "http-wire",
  "libc",
  "numa",
- "sigv4",
+ "pytext",
 ]
 
 [[package]]
@@ -246,6 +251,9 @@ dependencies = [
 [[package]]
 name = "pytext"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "quote"
@@ -289,7 +297,7 @@ dependencies = [
  "pyload",
  "pytext",
  "serde_json",
- "sigv4",
+ "timestamp",
 ]
 
 [[package]]
@@ -349,6 +357,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "sigv4"
 version = "0.1.0"
 dependencies = [
+ "pytext",
  "sha256",
  "timestamp",
 ]

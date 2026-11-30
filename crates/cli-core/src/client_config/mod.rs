@@ -38,9 +38,29 @@ const TRUST_PATH_BYTES_MAX: usize = if cfg!(target_vendor = "apple") {
     4096
 };
 /// The payload entry that holds botocore's CA bundle, as `_zippy_finder.get_data`
-/// names it in crates/python-fallback/python/runtime.py. The s3 crate borrows it
-/// from the payload, and the trust record names it.
+/// names it in crates/python-fallback/python/runtime.py. A native client
+/// borrows it from the payload ([`embedded_ca_bundle`]), and the trust
+/// record names it.
 pub const CACERT_ENTRY_NAME: &str = "awscli/botocore/cacert.pem";
+
+/// botocore's CA bundle as `payload` embeds it ([`CACERT_ENTRY_NAME`]),
+/// which a native client trusts when nothing configures another; `None`
+/// for a payload without one. The entrypoint holds the payload.
+pub fn embedded_ca_bundle(payload: &[u8]) -> Option<&[u8]> {
+    let view = pyload::View::new(payload).ok()?;
+    let entry = view.find(CACERT_ENTRY_NAME.as_bytes()).ok()??.entry;
+    debug_assert!(
+        !entry.is_compressed(),
+        "the packer stores the CA bundle uncompressed"
+    );
+    let pem = view.stored_bytes(entry).ok()?;
+    debug_assert_eq!(
+        pem.len() as u64,
+        entry.uncompressed_len,
+        "a raw entry stores its whole length"
+    );
+    Some(pem)
+}
 const _: () = {
     assert!(TRUST_PATH_BYTES_MAX > 1);
     assert!(TIMEOUT_SECONDS_MAX <= i64::MAX / 1000);

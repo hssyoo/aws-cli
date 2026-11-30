@@ -459,3 +459,40 @@ fn only_a_zoned_iso_8601_expiry_is_read() {
         assert_eq!(reads_expiry(expiry), read, "{expiry:?}");
     }
 }
+
+/// An IMDS setting `int()` cannot read is reported in CPython's words: the
+/// value's repr escapes what `str.isprintable` refuses, not only ASCII
+/// controls, and `%.200R` cuts it to 200 characters.
+#[test]
+fn an_unreadable_metadata_integer_is_cpython_s_value_error()
+-> Result<(), Box<dyn std::error::Error>> {
+    let values = [
+        "1.5",
+        "",
+        "it's",
+        "\x1c4",
+        "a\tb\\",
+        "\u{85}\u{a0}é",
+        &"x\u{2028}".repeat(150),
+    ];
+    let script = r"
+import sys
+for v in sys.stdin.read().split('\0'):
+    try:
+        int(v)
+    except ValueError as e:
+        print(e)
+";
+    let expected = pytext::testing::python(script, values.join("\0").as_bytes())?;
+    let got: String = values
+        .iter()
+        .map(|value| {
+            let error = LoadError::InstanceMetadataInteger {
+                value: (*value).into(),
+            };
+            format!("{error}\n")
+        })
+        .collect();
+    assert_eq!(String::from_utf8(expected)?, got);
+    Ok(())
+}

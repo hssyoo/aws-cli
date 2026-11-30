@@ -435,21 +435,15 @@ fn read_failure(arg: &Argument, uri: &str, path: &OsStr, error: std::io::Error) 
     let errno = error.raw_os_error()?;
     #[cfg(windows)]
     let errno = windows::errno(&error)?;
-    let text = match errno {
-        1 => "Operation not permitted",
-        2 => "No such file or directory",
-        11 => "Resource temporarily unavailable",
-        13 => "Permission denied",
-        20 => "Not a directory",
-        21 => "Is a directory",
-        23 => "Too many open files in system",
-        26 => "Text file busy",
-        _ => return None,
-    };
+    // The errnos a paramfile read reports natively; Python reports others.
+    if ![1, 2, 11, 13, 20, 21, 23, 26].contains(&errno) {
+        return None;
+    }
+    let text = pytext::oserror::errno_text(errno, &pytext::oserror::strerror(errno)?);
     Some(Failure::new(FailureKind::ParamfileLoad {
         name: arg.spelling(),
         uri: uri.into(),
-        errno_text: format!("[Errno {errno}] {text}: {}", pyrepr::os(path)),
+        errno_text: format!("{text}: {}", pyrepr::os(path)),
     }))
 }
 /// The path as Python's stderr writes the str it decoded with surrogate
