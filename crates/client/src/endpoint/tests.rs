@@ -6,23 +6,10 @@ use model::value::{Map, Value};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-/// `ClientCreator._normalize_fips_region`: `fips-` and `-fips` go, wherever
-/// they are, and FIPS is then on.
+/// A FIPS pseudo-region (`botocore_runtime::region::normalize_fips_region`)
+/// turns FIPS on.
 #[test]
-fn fips_pseudo_regions_normalize_and_turn_fips_on() {
-    for (region, normalized, pseudo) in [
-        ("us-east-1", "us-east-1", false),
-        ("fips-us-east-1", "us-east-1", true),
-        ("us-east-1-fips", "us-east-1", true),
-        ("fips-us-gov-west-1-fips", "us-gov-west-1", true),
-        ("aws-global", "aws-global", false),
-    ] {
-        assert_eq!(
-            normalize_fips_region(region),
-            (normalized.to_owned(), pseudo),
-            "{region}"
-        );
-    }
+fn fips_pseudo_regions_turn_fips_on() {
     let config = EndpointConfig::new(&EndpointInputs {
         region: Some("fips-us-east-1"),
         use_fips: Some(false),

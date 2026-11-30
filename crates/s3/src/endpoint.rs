@@ -252,9 +252,9 @@ pub fn resolve(
     if !botocore_runtime::region::is_valid_name(region) {
         return Err(EndpointError::InvalidEndpoint);
     }
-    let normalized = fips_pseudo_region(region);
-    let region = normalized.as_deref().unwrap_or(region);
-    if normalized.is_some() && options.endpoint.is_none() {
+    let (normalized, pseudo) = botocore_runtime::region::normalize_fips_region(region);
+    let region = normalized.as_str();
+    if pseudo && options.endpoint.is_none() {
         options.use_fips = true;
     }
     let rules = crate::endpoint_rules::Rules::load(view, "s3").map_err(EndpointError::Rules)?;
@@ -436,13 +436,6 @@ pub fn is_s3_accelerate_url(url: &str) -> bool {
     let labels = host.split('.').collect::<Vec<_>>();
     labels.first() == Some(&"s3-accelerate")
         && (labels.len() <= 3 || (labels.len() == 4 && labels[1] == ACCELERATE_FEATURE_LABEL))
-}
-/// The region a FIPS pseudo-region names, which botocore's client resolves
-/// with `use_fips_endpoint` on (`ClientCreator._normalize_fips_region`): every
-/// `fips-`, then every `-fips`, removed. None when there is none to remove.
-pub fn fips_pseudo_region(region: &str) -> Option<String> {
-    let normalized = region.replace("fips-", "").replace("-fips", "");
-    (normalized != region).then_some(normalized)
 }
 /// The rule messages botocore translates into its older exception types
 /// (`EndpointRulesetResolver.ruleset_error_to_botocore_exception`), each with

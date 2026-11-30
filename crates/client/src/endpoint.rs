@@ -14,6 +14,7 @@ use model::schema::{OperationSchema, ServiceSchema};
 use model::shapes::Model;
 use model::source::{Kind, LoadError, Source, load_data_bytes, load_service_bytes};
 use model::value::Value;
+use botocore_runtime::region::normalize_fips_region;
 use std::sync::{Arc, OnceLock};
 
 /// A rule parameter's value, of a kind a rule set declares.
@@ -252,14 +253,6 @@ fn partition_endpoint(endpoints: &Value, prefix: &str) -> Result<Option<String>,
             _ => None,
         },
     )
-}
-
-/// `ClientCreator._normalize_fips_region`: the region without `fips-` and
-/// `-fips`, and whether it had either, which turns FIPS on.
-pub fn normalize_fips_region(region: &str) -> (String, bool) {
-    let normalized = region.replace("fips-", "").replace("-fips", "");
-    let pseudo = normalized != region;
-    (normalized, pseudo)
 }
 
 /// What a client's endpoint settings are given.

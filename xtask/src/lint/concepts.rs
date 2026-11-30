@@ -1,6 +1,7 @@
 //! One owner per shared primitive: Python truthiness, `OSError` text,
 //! urllib quoting, HTTP reason phrases, civil-date arithmetic, Python's
-//! `repr`, the expat-compatible XML reader and botocore's exception texts
+//! `repr`, the expat-compatible XML reader, region-name validation, FIPS
+//! pseudo-regions and botocore's exception texts
 //! each live in one crate. A definition of one elsewhere in a product
 //! crate's non-test source is a copy, a diagnostic unless
 //! `xtask/lint/primitive-copies.tsv` lists it, by (concept, file, item),
@@ -32,7 +33,7 @@ struct Concept {
 
 /// The concepts and their owners (the design review's Theme G); where no
 /// owner exists yet, the prefix names where it will live.
-const CONCEPTS: [Concept; 9] = [
+const CONCEPTS: [Concept; 11] = [
     // `bool()` of each kind and of a `json.loads` value in pytext; of the
     // model's `Value` and argparse's `JsonValue` with each type, which
     // pytext cannot see, built on pytext's number rule.
@@ -86,6 +87,23 @@ const CONCEPTS: [Concept; 9] = [
             "parse_reference",
         ]),
         &["crates/expat-xml/"],
+    ),
+    // botocore's `validate_region_name` and `_normalize_fips_region`, which
+    // both client stacks apply as a client is created.
+    concept(
+        "region-name-validation",
+        Defines::Function(&[
+            "is_valid_name",
+            "valid_region",
+            "is_valid_region",
+            "validate_region_name",
+        ]),
+        &["crates/botocore-runtime/"],
+    ),
+    concept(
+        "fips-pseudo-region",
+        Defines::Function(&["normalize_fips_region", "fips_pseudo_region"]),
+        &["crates/botocore-runtime/"],
     ),
     concept(
         "botocore-exception-text",

@@ -104,8 +104,10 @@ pub fn copy_runtime_options(
     options.region = region.to_owned();
     // The rules' signing region, else the region a FIPS pseudo-region
     // names, which botocore's client signs with.
-    options.signing_region =
-        (endpoint.signing_region).or_else(|| crate::endpoint::fips_pseudo_region(region));
+    options.signing_region = (endpoint.signing_region).or_else(|| {
+        let (normalized, pseudo) = botocore_runtime::region::normalize_fips_region(region);
+        pseudo.then_some(normalized)
+    });
     options.endpoint_url = endpoint_url;
     options.credentials = credentials;
     embedded_ca(context, &mut options);

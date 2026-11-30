@@ -63,10 +63,19 @@ pub fn target_region(error: &ServiceError) -> Target<'_> {
     } else {
         return Target::Missing;
     };
-    if text.is_truncated() || !valid_region(text.as_bytes()) {
-        return Target::Invalid;
+    // botocore's `validate_region_name` (`get_bucket_region`), within the
+    // shim's buffer; the empty name that regex accepts names no region here.
+    match std::str::from_utf8(text.as_bytes()) {
+        Ok(region)
+            if !text.is_truncated()
+                && !region.is_empty()
+                && region.len() <= REGION_MAX
+                && botocore_runtime::region::is_valid_name(region) =>
+        {
+            Target::Region(region)
+        }
+        _ => Target::Invalid,
     }
-    std::str::from_utf8(text.as_bytes()).map_or(Target::Invalid, Target::Region)
 }
 
 /// Whether a failed request may recover through a discovered region. Missing
@@ -116,19 +125,6 @@ fn is_redirect_response(result: &TransferResult) -> bool {
             b"HeadBucket" => error.region_header.is_present(),
             _ => false,
         }
-}
-
-fn valid_region(region: &[u8]) -> bool {
-    let (Some(first), Some(last)) = (region.first(), region.last()) else {
-        return false;
-    };
-    region.len() <= REGION_MAX
-        && first.is_ascii_alphanumeric()
-        && last.is_ascii_alphanumeric()
-        && region
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
-        && !region.iter().all(u8::is_ascii_digit)
 }
 
 #[cfg(test)]

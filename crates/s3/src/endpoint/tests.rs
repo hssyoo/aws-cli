@@ -262,12 +262,7 @@ fn addressing_style_and_acceleration_follow_botocore() {
     }
 }
 #[test]
-fn fips_pseudo_regions_and_netloc_keep_target_string_semantics() {
-    assert_eq!(fips_pseudo_region("us-east-1"), None);
-    assert_eq!(
-        fips_pseudo_region("fips-us-east-1-fips"),
-        Some("us-east-1".into())
-    );
+fn netloc_keeps_target_string_semantics() {
     for (url, expected) in [
         ("https://s3.amazonaws.com", "s3.amazonaws.com"),
         ("http://user:pw@host:80/base?x=1#y", "user:pw@host:80"),
