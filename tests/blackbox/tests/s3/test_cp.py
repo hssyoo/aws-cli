@@ -2186,9 +2186,9 @@ async def test_cp_recursive_repeated_long_continuation_token_is_reported_whole(
 # (utils.py:404-405), and dateutil's `tzlocal` takes it to `time.localtime`.
 # On Windows the UCRT's `localtime_s` refuses a time before 1970, so the
 # listing fails with `[Errno 22] Invalid argument` before any GET; native
-# downloads the object there too.
+# downloads the object there too, a native divergence on Windows in
+# failures.txt.
 @pytest.mark.asyncio
-@pytest.mark.native_only(os.name == "nt")
 async def test_cp_recursive_download_restores_pre_epoch_mtime(
     aws_cli: str,
     transfer_runtime: tuple[AsyncHTTPTestServer, dict[str, str]],

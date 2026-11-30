@@ -208,3 +208,87 @@ fn a_command_without_its_client_s_record_fails() {
     assert!(failed.is_err());
     assert!(stdout.is_empty() && stderr.is_empty());
 }
+
+/// The client stage's refusal of `args` under the default profile's `s3`
+/// block holding `block`.
+fn client_refusal(block: &str, args: &[&str]) -> Option<PythonReason> {
+    let s3 = S3Commands::new(Host::detached());
+    let env = SnapshotEnv::default();
+    let globals = cli_core::command::Globals::default();
+    let text = format!("[default]\ns3 =\n  {block}\n");
+    let files = awscli_config::ParsedFiles::parse(awscli_config::Inputs {
+        config: Some(awscli_config::Contents {
+            source: "config",
+            bytes: text.as_bytes(),
+        }),
+        ..Default::default()
+    });
+    let Ok(Bound { mut invocation, .. }) = bound(&s3, args) else {
+        panic!("{args:?} binds");
+    };
+    invocation.client(&stage(&env, &files, &globals)).err()
+}
+
+const DOWNLOADS: [&[&str]; 3] = [
+    &["s3", "cp", "s3://bucket/key", "a"],
+    &["s3", "sync", "s3://bucket/p", "a"],
+    &["s3", "mv", "s3://bucket/key", "a"],
+];
+
+/// Upstream ignores the `s3` keys only native reads, so a download key
+/// whose value native refuses, alone or beside another, is Python's before
+/// any request; an upload, a removal or a listing never reads it.
+#[test]
+fn a_download_key_native_refuses_is_python_s() {
+    let others: [&[&str]; 3] = [
+        &["s3", "cp", "a", "s3://bucket/key"],
+        &["s3", "rm", "s3://bucket/key"],
+        &["s3", "ls"],
+    ];
+    for block in [
+        "download_writer = other",
+        "download_writer_copy = other",
+        "download_writer_prefault = yes",
+        "download_writer_numa = other",
+        "download_writer_node = bad",
+        "download_numa_pool = other",
+        "io_workers = 0",
+        "download_writer = crt\n  io_workers = 2",
+    ] {
+        for args in DOWNLOADS {
+            let refused = client_refusal(block, args);
+            assert_eq!(
+                refused,
+                Some(PythonReason::TransferSetting),
+                "{block} {args:?}"
+            );
+        }
+        for args in others {
+            assert_eq!(client_refusal(block, args), None, "{block} {args:?}");
+        }
+    }
+}
+
+/// `max_in_flight` is read by every transfer and removal, not a listing;
+/// valid values stay native.
+#[test]
+fn an_in_flight_limit_native_refuses_is_python_s_and_valid_keys_stay_native() {
+    let readers: [&[&str]; 3] = [
+        DOWNLOADS[0],
+        &["s3", "cp", "a", "s3://bucket/key"],
+        &["s3", "rm", "s3://bucket/key"],
+    ];
+    for args in readers {
+        let refused = client_refusal("max_in_flight = 0", args);
+        assert_eq!(refused, Some(PythonReason::TransferSetting), "{args:?}");
+        assert_eq!(client_refusal("max_in_flight = 8", args), None, "{args:?}");
+    }
+    assert_eq!(client_refusal("max_in_flight = 0", &["s3", "ls"]), None);
+    for block in [
+        "download_writer = pwrite",
+        "io_workers = 4",
+        "download_numa_pool = disabled",
+    ] {
+        assert_eq!(client_refusal(block, DOWNLOADS[0]), None, "{block}");
+    }
+}

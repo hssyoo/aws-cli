@@ -87,7 +87,7 @@ async def test_an_operation_the_editors_leave_runs(
     assert len(run.calls) == 1
 
 
-@pytest.mark.native_only
+@pytest.mark.native_only(route="which command table forced native runs")
 @pytest.mark.parametrize("case", FREED)
 async def test_an_operation_the_editors_leave_runs_natively(
     api: ApiSession, case: str
@@ -132,7 +132,7 @@ async def test_a_removed_operation_is_an_invalid_choice(
 
 # A removed operation's failure renders natively: each table here is
 # edited by table editors alone, emr's by removals and its command adder.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="which command table forced native runs")
 @pytest.mark.parametrize("case", REMOVED)
 async def test_a_removed_operation_s_failure_renders_natively(
     api: ApiSession, case: str
@@ -153,7 +153,7 @@ async def test_wizard_is_among_the_close_matches(
     assert failed(run) == ("", expected, 0), run.describe()
 
 
-@pytest.mark.native_only
+@pytest.mark.native_only(route="which command table forced native runs")
 async def test_wizard_s_close_match_renders_natively(api: ApiSession) -> None:
     api.env[ROUTER] = "native"
     run = await api.run("lambda wizar", expected_rc=252)
@@ -177,7 +177,7 @@ async def test_wizard_runs_under_python(api: ApiSession, command: str) -> None:
     assert failed(run) == ("", expected, 0), run.describe()
 
 
-@pytest.mark.native_only
+@pytest.mark.native_only(route="which command table forced native runs")
 async def test_wizard_is_no_native_command(api: ApiSession) -> None:
     api.env[ROUTER] = "native"
     run = await api.run("lambda wizard", expected_rc=255)

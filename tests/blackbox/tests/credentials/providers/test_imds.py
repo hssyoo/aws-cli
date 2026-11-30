@@ -596,7 +596,7 @@ async def test_imds_v2_signs_a_model_operation(scenario: Scenario) -> None:
     assert requests_seen(without_caller_identity(run)) == credential_round()
 
 
-@pytest.mark.native_only
+@pytest.mark.native_only(route="the credentials leave a model operation native")
 async def test_imds_credentials_leave_a_model_operation_native(
     scenario: Scenario,
 ) -> None:
@@ -1418,7 +1418,6 @@ async def test_imds_endpoint_urllib3_refuses_fails_listing(
 # A username and password in the endpoint's URL. The native route asks the
 # endpoint without them, and nothing it prints, `--debug` included, has
 # the password.
-@pytest.mark.native_only
 async def test_imds_endpoint_login_is_dropped_and_never_shown(
     scenario: Scenario, forwarder: AsyncHTTPTestServer
 ) -> None:
@@ -1457,7 +1456,6 @@ async def test_imds_invalid_endpoint_with_login_is_named_as_configured(
     assert run.requests == ()
 
 
-@pytest.mark.native_only
 async def test_imds_invalid_endpoint_is_named_without_its_login(
     scenario: Scenario,
 ) -> None:
@@ -1477,7 +1475,6 @@ async def test_imds_invalid_endpoint_is_named_without_its_login(
 # is sent, with an error that says the form is not supported. Neither has
 # a test on the AWS CLI's route, where it would look up a name or leave
 # loopback.
-@pytest.mark.native_only
 @pytest.mark.parametrize(
     "template",
     [" http://{host}", "http://[fe80::1%eth0]"],
@@ -1498,7 +1495,6 @@ async def test_imds_unsupported_endpoint_form_fails_listing(
     assert run.requests == ()
 
 
-@pytest.mark.native_only
 async def test_imds_unsupported_endpoint_form_is_unused_with_env_credentials(
     scenario: Scenario,
 ) -> None:
@@ -1554,8 +1550,7 @@ async def tls_front(
 # against botocore's own bundle (httpsession.py:96-103) and no stand-in can
 # serve one to the AWS CLI. The built binary deliberately verifies it with
 # the command's trust, the bundle AWS_CA_BUNDLE names here, which is the
-# TLS proxy's CA. So these tests are `native_only`.
-@pytest.mark.native_only
+# TLS proxy's CA. So these tests are native divergences in failures.txt.
 async def test_imds_https_endpoint_trusted_by_ca_bundle_signs_listing(
     scenario: Scenario, stub: Stub
 ) -> None:
@@ -1575,7 +1570,6 @@ async def test_imds_https_endpoint_trusted_by_ca_bundle_signs_listing(
 # finds no credentials, and neither the stub nor S3 sees a request. The
 # command ends at once: s2n, the CRT's TLS on Linux, would otherwise hold
 # each connection whose handshake it failed open for 10 to 30 s.
-@pytest.mark.native_only
 @pytest.mark.parametrize("fault", ["untrusted-ca", "wrong-name"])
 async def test_imds_https_endpoint_unverified_finds_no_credentials(
     scenario: Scenario, stub: Stub, fault: str
@@ -1674,7 +1668,6 @@ async def test_imds_proxy_with_credentials_refusing_finds_no_credentials(
 # configured, and the chain ends with no credentials, as it does for a
 # service that cannot be reached. The proxy here is the metadata stub,
 # which would answer.
-@pytest.mark.native_only
 @pytest.mark.parametrize(
     "template",
     ["http://{login}@{host}", "https://{host}"],
@@ -1703,7 +1696,6 @@ async def test_imds_unsupported_proxy_finds_no_credentials(
 
 # `--debug` says once why the service was not asked, and nothing the
 # command prints names the proxy's password.
-@pytest.mark.native_only
 async def test_imds_unsupported_proxy_is_named_in_debug_output(
     scenario: Scenario,
 ) -> None:
@@ -1726,7 +1718,6 @@ async def test_imds_unsupported_proxy_is_named_in_debug_output(
 # A proxy in front of an `https` endpoint would be a tunnel, which the
 # native route does not build. The endpoint is one the user named, so the
 # fetch fails before any request, with an error that says why.
-@pytest.mark.native_only
 async def test_imds_https_endpoint_through_proxy_fails_listing(
     scenario: Scenario,
 ) -> None:

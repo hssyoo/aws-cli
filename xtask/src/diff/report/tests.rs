@@ -34,6 +34,16 @@ fn rows(ids: &[&str]) -> Result<Vec<Row>, TaskError> {
     corpus::parse("rows", &lines.join("\n"))
 }
 
+/// Rows the native route declines for `unsupported_option`.
+fn refused(rows: Vec<Row>) -> Vec<Row> {
+    rows.into_iter()
+        .map(|row| Row {
+            refusal: Some("unsupported_option".to_owned()),
+            ..row
+        })
+        .collect()
+}
+
 /// Rows that declare they send no request.
 fn silent(ids: &[&str]) -> Result<Vec<Row>, TaskError> {
     let mut rows = rows(ids)?;
@@ -73,10 +83,20 @@ fn capture(id: &str, stdout: &str, target: &str, date: &str) -> Result<Capture, 
     )
 }
 
+/// The fields every entry dates itself with.
+const DATED: &str = r#""owner": "o", "temporary": false, "expires": "2099-01-01""#;
+
+/// `text` with each `{DATED}` filled.
+fn dated(text: &str) -> String {
+    text.replace("{DATED}", DATED)
+}
+
 const KNOWN: &str = r#"[
-  {"fingerprint": "stdout:$.A", "cases": ["known"], "mode": "determinism", "reason": "documented"},
-  {"fingerprint": "stdout:$.A", "cases": "*", "mode": "oracle", "reason": "only between routes"},
-  {"fingerprint": "exit:0->1", "cases": "*", "mode": "determinism", "reason": "never seen"}
+  {"fingerprint": "stdout:$.A", "cases": ["known"], "mode": "determinism", "reason": "documented",
+   {DATED}},
+  {"fingerprint": "stdout:$.A", "cases": "*", "mode": "oracle", "reason": "only between routes",
+   {DATED}},
+  {"fingerprint": "exit:0->1", "cases": "*", "mode": "determinism", "reason": "never seen", {DATED}}
 ]"#;
 
 const DATE: &str = "20261125T120000Z";
@@ -99,7 +119,7 @@ fn report(b: Route) -> Result<Report, TaskError> {
             capture("new", "{\"A\": 2}", "T.B", DATE)?,
         ),
     ];
-    Ok(build(&run(b), &rows, &pairs, &known(KNOWN)?))
+    Ok(build(&run(b), &rows, &pairs, &known(&dated(KNOWN))?))
 }
 
 fn fingerprints(report: &Report) -> Vec<&str> {
@@ -198,11 +218,15 @@ fn the_known_differences_need_cases_a_mode_and_a_reason() {
     };
     assert_eq!(known("[]").ok(), Some(Vec::new()));
     assert_eq!(
-        failure(r#"[{"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": " "}]"#),
+        failure(&dated(
+            r#"[{"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": " ", {DATED}}]"#
+        )),
         "the known difference f gives no reason"
     );
     assert_eq!(
-        failure(r#"[{"fingerprint": "f", "cases": "*", "mode": "route", "reason": "r"}]"#),
+        failure(&dated(
+            r#"[{"fingerprint": "f", "cases": "*", "mode": "route", "reason": "r", {DATED}}]"#
+        )),
         "the known difference f has mode \"route\", not one of oracle, baseline, determinism"
     );
     for text in [
@@ -215,47 +239,78 @@ fn the_known_differences_need_cases_a_mode_and_a_reason() {
     }
 }
 
-/// A temporary entry needs an owner and an expiry, and fails once that day
-/// is past; the evasions (no owner, a blank one, no expiry, a malformed or
-/// impossible date, a past one) all fail.
+/// Every entry names an owner, whether it is temporary, and an expiry,
+/// and fails once that day is past; the evasions (no owner, a blank one, no
+/// temporary flag, no expiry, a malformed or impossible date, a past one)
+/// all fail, and "temporary" in the reason is no flag.
 #[test]
-fn temporary_known_differences_name_an_owner_and_expire() -> Result<(), TaskError> {
-    let entry = |reason: &str, owner: Option<&str>, expires: Option<&str>| {
+fn known_differences_name_an_owner_and_expire() -> Result<(), TaskError> {
+    let entry = |owner: Option<&str>, temporary: Option<bool>, expires: Option<&str>| {
         let mut value =
-            json!({"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": reason});
+            json!({"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": "temporary: x"});
         if let Some(owner) = owner {
             value["owner"] = json!(owner);
+        }
+        if let Some(temporary) = temporary {
+            value["temporary"] = json!(temporary);
         }
         if let Some(expires) = expires {
             value["expires"] = json!(expires);
         }
-        let known: Vec<Known> = serde_json::from_value(json!([value]))
-            .map_err(|error| deps::error(error.to_string()))?;
-        Ok::<_, TaskError>(known)
+        let known: Result<Vec<Known>, _> = serde_json::from_value(json!([value]));
+        known.map_err(|error| deps::error(error.to_string()))
     };
     let today = epoch_day("2026-11-29").ok_or_else(|| deps::error("date"))?;
     assert_eq!(epoch_day("1970-01-01"), Some(0));
     assert_eq!(epoch_day("2000-03-01"), Some(11_017));
-    let passes = [
-        entry("temporary: x", Some("me"), Some("2026-11-29"))?,
-        entry("temporary: x", Some("me"), Some("2027-02-28"))?,
-        entry("lasting", None, None)?,
-    ];
-    for known in passes {
-        assert!(temporary_entries(&known, today).is_ok(), "{known:?}");
+    for (temporary, expires) in [
+        (true, "2026-11-29"),
+        (true, "2027-02-28"),
+        (false, "2027-11-30"),
+    ] {
+        let known = entry(Some("me"), Some(temporary), Some(expires))?;
+        assert!(known[0].temporary == temporary);
+        assert!(dated_entries(&known, today).is_ok(), "{known:?}");
     }
-    let fails = [
-        entry("temporary: x", None, Some("2027-01-01"))?,
-        entry("temporary: x", Some(" "), Some("2027-01-01"))?,
-        entry(" temporary: x", Some("me"), None)?,
-        entry("temporary: x", Some("me"), Some("2027-1-01"))?,
-        entry("temporary: x", Some("me"), Some("2027-02-29"))?,
-        entry("temporary: x", Some("me"), Some("2026-11-28"))?,
-        entry("lasting", Some("me"), Some("2026-13-01"))?,
-    ];
-    for known in fails {
-        assert!(temporary_entries(&known, today).is_err(), "{known:?}");
+    for unread in [
+        entry(None, Some(true), Some("2027-01-01")),
+        entry(Some("me"), None, Some("2027-01-01")),
+        entry(Some("me"), Some(false), None),
+    ] {
+        assert!(unread.is_err(), "{unread:?}");
     }
+    Ok(())
+}
+
+/// A blank owner, or an expiry that is malformed, impossible or past, fails.
+#[test]
+fn a_known_difference_with_a_blank_owner_or_a_bad_expiry_fails() -> Result<(), TaskError> {
+    let today = epoch_day("2026-11-29").ok_or_else(|| deps::error("date"))?;
+    let entry = |owner: &str, expires: &str| {
+        let value = json!([{"fingerprint": "f", "cases": "*", "mode": "oracle", "reason": "r",
+                            "owner": owner, "temporary": false, "expires": expires}]);
+        let known: Result<Vec<Known>, _> = serde_json::from_value(value);
+        known.map_err(|error| deps::error(error.to_string()))
+    };
+    for (owner, expires) in [
+        ("me", "2027-1-01"),
+        ("me", "2027-02-29"),
+        ("me", "2026-11-28"),
+        ("me", "2026-13-01"),
+        (" ", "2027-01-01"),
+    ] {
+        let known = entry(owner, expires)?;
+        assert!(dated_entries(&known, today).is_err(), "{known:?}");
+    }
+    Ok(())
+}
+
+/// Only the run's own mode's unused entries fail it.
+#[test]
+fn an_unused_entry_of_the_run_s_mode_fails_a_whole_run() -> Result<(), TaskError> {
+    let report = report(Route::Native)?;
+    let error = report.unused_verdict().err().map(|error| error.to_string());
+    assert!(error.is_some_and(|text| text.contains("exit:0->1") && !text.contains("stdout")));
     Ok(())
 }
 
@@ -435,9 +490,8 @@ fn two_causes_in_a_request_are_two_fingerprints() -> Result<(), TaskError> {
 
 /// Known differences of one entry for every row.
 fn entry(fingerprint: &str, mode: &str) -> String {
-    format!(
-        r#"[{{"fingerprint": "{fingerprint}", "cases": "*", "mode": "{mode}", "reason": "r"}}]"#
-    )
+    let fields = format!(r#""cases": "*", "mode": "{mode}", "reason": "r", {DATED}"#);
+    format!(r#"[{{"fingerprint": "{fingerprint}", {fields}}}]"#)
 }
 
 #[test]
@@ -650,7 +704,7 @@ fn admission_changes_and_opaque_bodies_for_every_row_are_never_known() -> Result
         .map_err(|error| deps::error(error.to_string()))?;
     let report = build(&run(Route::Native), &silent(&["r"])?, &pairs, &changed);
     assert_eq!((report.not_native, report.mismatched), (0, 1));
-    let oracle = build(&run(Route::Python), &silent(&["r"])?, &pairs, &[]);
+    let oracle = build(&run(Route::Python), &refused(silent(&["r"])?), &pairs, &[]);
     assert_eq!(
         (
             oracle.not_native,
@@ -677,7 +731,7 @@ fn a_bad_signature_on_both_sides_is_a_mismatch_no_entry_covers() -> Result<(), T
                   (unsupported_option); Python fallback disabled\n";
     let declined = run_of("r", json!({"exit": 255, "stderr": stderr}))?;
     let pairs = [(declined, vanilla(tampered)?)];
-    let report = build(&run(Route::Python), &rows(&["r"])?, &pairs, &[]);
+    let report = build(&run(Route::Python), &refused(rows(&["r"])?), &pairs, &[]);
     assert_eq!((report.not_native, report.mismatched), (0, 1));
     assert_eq!(fingerprints(&report), ["sig:bad:b"]);
     Ok(())
@@ -713,6 +767,7 @@ fn no_entry_covers_the_differences_past_the_named_ones() -> Result<(), TaskError
         .iter()
         .map(|fingerprint| {
             let fields = r#""cases": ["r"], "mode": "determinism", "reason": "r""#;
+            let fields = format!("{fields}, {DATED}");
             format!(r#"{{"fingerprint": {fingerprint:?}, {fields}}}"#)
         })
         .collect();
@@ -822,7 +877,7 @@ fn a_declined_hung_or_unseen_run_is_left_to_its_own_fingerprint() -> Result<(), 
     // The oracle: the native side declined, the Python side sent.
     let oracle = build(
         &run(Route::Python),
-        &rows(&["r"])?,
+        &refused(rows(&["r"])?),
         &[(declined.clone(), run_of("r", sends_one())?)],
         &[],
     );
@@ -830,7 +885,7 @@ fn a_declined_hung_or_unseen_run_is_left_to_its_own_fingerprint() -> Result<(), 
     // Both declined alike: not native, not a missing request.
     let alike = build(
         &run(Route::Native),
-        &rows(&["r"])?,
+        &refused(rows(&["r"])?),
         &[(declined.clone(), declined)],
         &[],
     );
@@ -838,7 +893,7 @@ fn a_declined_hung_or_unseen_run_is_left_to_its_own_fingerprint() -> Result<(), 
     // But a declined side does not excuse the other's silence.
     let silent_python = build(
         &run(Route::Python),
-        &rows(&["r"])?,
+        &refused(rows(&["r"])?),
         &[(
             run_of("r", json!({"exit": 255, "stderr": stderr}))?,
             run_of("r", json!({}))?,
@@ -866,7 +921,7 @@ fn a_run_that_compares_no_row_says_so() -> Result<(), TaskError> {
     let declined = || run_of("r", json!({"exit": 255, "stderr": stderr}));
     let none = build(
         &run(Route::Native),
-        &rows(&["r"])?,
+        &refused(rows(&["r"])?),
         &[(declined()?, declined()?)],
         &[],
     );

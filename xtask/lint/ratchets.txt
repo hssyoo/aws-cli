@@ -4,3 +4,4 @@ primitive-copies 2
 carve-outs 3
 python-only-globals 5
 never-reached 1
+native-only-routes 21

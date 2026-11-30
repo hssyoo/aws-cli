@@ -46,6 +46,7 @@ use options::{Binary, Options, Route, SideSpec};
 
 const CORPUS_DIRECTORY: &str = "tests/diff/corpus";
 const KNOWN_DIFFERENCES: &str = "tests/diff/known-differences.json";
+const REFUSALS: &str = "tests/diff/refusals.tsv";
 /// The corpus `tests/diff/convert_parity.py` makes from the parity cases.
 pub const PARITY_CORPUS: &str = "tests/diff/corpus/parity.jsonl";
 
@@ -109,6 +110,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), TaskError> {
         return seeded::run(root, &options.aws_binary);
     }
     let run = plan(root, &options)?;
+    // A run of the whole corpus against the committed list must use every
+    // entry of its mode.
+    let whole = options.corpus.is_empty() && options.filter.is_none() && options.known.is_none();
     let report = execute(root, &run)?;
     let mut stdout = io::stdout().lock();
     write!(stdout, "{}", report.summary())?;
@@ -117,7 +121,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), TaskError> {
         "diff: report in {}",
         run.out.join("report.json").display()
     )?;
-    report.verdict()
+    report.verdict()?;
+    if whole {
+        report.unused_verdict()?;
+    }
+    Ok(())
 }
 
 /// The comparison `options` ask for.
@@ -202,7 +210,12 @@ pub fn execute(root: &Path, run: &Run) -> Result<report::Report, TaskError> {
             _ => {}
         }
     }
-    let rows = corpus::load(root, &run.corpus, run.filter.as_deref())?;
+    let mut rows = corpus::load(root, &run.corpus, run.filter.as_deref())?;
+    let whole = run.filter.is_none()
+        && corpus::files(root, Path::new(CORPUS_DIRECTORY))?
+            .iter()
+            .all(|file| run.corpus.contains(file));
+    corpus::apply_refusals(&mut rows, &fs::read_to_string(root.join(REFUSALS))?, whole)?;
     let known = match &run.known {
         Some(path) => report::known(&fs::read_to_string(root.join(path))?)?,
         None => Vec::new(),

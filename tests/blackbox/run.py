@@ -29,12 +29,14 @@ client depend on its siblings.
 
 Every test must pass against the public AWS CLI, except the upstream tests
 `--upstream-failures` lists, which it fails in upstream's own environment,
-and the repo tests marked `native_only`, which assert behavior only the
-built binary has, everywhere or where the marker's condition holds, such as
-on Windows alone. `--binary-kind external` says the binary is another AWS
-CLI, so the run skips the `native_only` tests, as a run whose `--env` forces
-the built binary's Python route does. `--known-gaps` names the ledger of
-tests the built binary fails and the public AWS CLI passes. The run marks
+the repo tests marked `native_only(route=...)`, which check which route
+ran, and the native divergences of this directory's failures.txt, whose
+tests assert a deliberate native difference, on every platform or on the
+one each names. `--binary-kind external` says the binary is another AWS
+CLI, so the run skips both, as a run whose `--env` forces the built
+binary's Python route does, whatever ledgers it applies. `--known-gaps`
+names the ledger of tests the built binary fails and the public AWS CLI
+passes. The run marks
 the entries of both ledgers as strict expected failures on the route they
 fail on: a native gap's test passes on the Python route; `--run-all`
 ignores them.
@@ -490,7 +492,8 @@ def main() -> None:
 
     env = test_environment(source, harness_dir, cache_dir)
     env["AWS_TEST_COMMAND"] = str(aws_binary)
-    # The plugin skips the `native_only` tests for an external binary.
+    # The plugin skips the `native_only` tests and the native divergences
+    # for an external binary.
     env[BINARY_KIND_ENV_VAR] = args.binary_kind
     env[BUILD_ENV_VAR] = json.dumps(build_description(args))
     env.pop(EXPECTATIONS_ENV_VAR, None)
@@ -513,6 +516,7 @@ def main() -> None:
             also=(
                 ExpectationKind.DEFECT,
                 ExpectationKind.ACCEPTED_DIVERGENCE,
+                ExpectationKind.NATIVE_DIVERGENCE,
                 ExpectationKind.UPSTREAM_ISSUE,
                 ExpectationKind.LAUNCHER_DIFFERENCE,
             ),

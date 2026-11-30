@@ -80,7 +80,7 @@ async def test_no_sign_request_sends_no_signature(api: ApiSession) -> None:
     assert json.loads(run.stdout) == IDENTITY
 
 
-@pytest.mark.native_only
+@pytest.mark.native_only(route="the native route sends the request")
 async def test_the_native_route_sends_the_request(api: ApiSession) -> None:
     run = await api.run(COMMAND, replies=IDENTITY)
     (call,) = run.calls

@@ -47,6 +47,9 @@ from venv_paths import venv_python_path
 
 VENV_DEPS_REVISION = "2"
 DEFAULT_TESTS_PATH = "tests/integration/customizations/s3/test_plugin.py"
+# What integ_ledger.py reads: the ledger, and whether the run is whole.
+LEDGER_ENV_VAR = "AWS_INTEG_LEDGER"
+WHOLE_ENV_VAR = "AWS_INTEG_LEDGER_WHOLE"
 UPSTREAM_RUNTIME_REQUIREMENTS = (
     "requirements/download-deps/system-sandbox-lock.txt"
 )
@@ -353,11 +356,10 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
     return parser.parse_known_args()
 
 
-def deselected_node_ids(harness_dir: Path, run_all: bool) -> list[str]:
-    """Node ids to pass to pytest as --deselect, in manifest order."""
+def deselected_node_ids(harness_dir: Path) -> list[str]:
+    """Node ids to pass to pytest as --deselect, in manifest order: the
+    tests that cannot execute on this platform."""
     node_ids: list[str] = []
-    if not run_all:
-        node_ids += read_node_ids(harness_dir / "integ_expected_failures.txt")
     # Tests upstream declares POSIX-only cannot execute here at all, so
     # they are not a baseline --run-all should re-measure.
     unsupported = UNSUPPORTED_MANIFESTS.get(sys.platform)
@@ -388,6 +390,15 @@ def main() -> None:
         harness_dir / "integ_test_requirements.txt",
     )
     env = source_environment(source, cache_dir)
+    # The conformance ledger's entries are strict expected failures
+    # (integ_ledger.py); --run-all leaves them unmarked to rebaseline.
+    env["PYTHONPATH"] = f"{harness_dir}{os.pathsep}{env['PYTHONPATH']}"
+    env.pop(LEDGER_ENV_VAR, None)
+    env.pop(WHOLE_ENV_VAR, None)
+    if not args.run_all:
+        env[LEDGER_ENV_VAR] = str(harness_dir / "integ_expected_failures.txt")
+        if args.tests_path == DEFAULT_TESTS_PATH and not pytest_args:
+            env[WHOLE_ENV_VAR] = "1"
     env["AWS_TEST_COMMAND"] = shell_quote(aws_binary)
     # Collection never talks to AWS, so `--collect-only` runs without
     # credentials.
@@ -404,9 +415,11 @@ def main() -> None:
         f"--rootdir={source}",
         "-p",
         "no:cacheprovider",
+        "-p",
+        "integ_ledger",
         f"--basetemp={cache_dir / 'pytest-temp'}",
     ]
-    for node_id in deselected_node_ids(harness_dir, args.run_all):
+    for node_id in deselected_node_ids(harness_dir):
         command.extend(["--deselect", node_id])
     command.append(args.tests_path)
     command.extend(pytest_args)
