@@ -14,7 +14,7 @@ pub use disposition::{Environment, command_failure_format, dispose_failure, disp
 pub use stdout_flush::{
     FLUSH_FAILURE_STATUS, NO_STDOUT_MESSAGE, StandardStream, StdoutFailure, Termination,
     UNREPORTED_FAILURE_STATUS, WRITE_FAILED_MESSAGE, flush_pending_stdout, flush_streams_at_exit,
-    forget_unkept_stderr, report_stdout_flush_failure, stdout_write_failure_message,
+    forget_unkept_stderr, os_error_text, report_stdout_flush_failure, stdout_write_failure_message,
     stream_buffer_len,
 };
 

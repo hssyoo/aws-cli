@@ -39,7 +39,7 @@ mod host;
 pub mod testing;
 
 pub use host::host_header;
-use pytext::urllib::quote;
+pub use pytext::urllib::{quote, quote_bytes};
 
 use timestamp::Timestamp;
 

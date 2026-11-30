@@ -90,6 +90,8 @@ fn errno(_: &io::Error) -> Option<i32> {
     None
 }
 
+pub use pytext::oserror::os_error_text;
+
 /// What the Python CLI raises for a stdout write that failed with `error`:
 /// the None stdout of a process that started without one, the OSError of
 /// an errno CPython raises it for, or else Python's broken pipe. Any other

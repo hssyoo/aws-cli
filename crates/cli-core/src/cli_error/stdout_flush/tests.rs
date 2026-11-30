@@ -6,7 +6,6 @@
     )
 )]
 use super::*;
-use pytext::oserror::os_error_text;
 
 #[cfg(unix)]
 #[test]
