@@ -41,14 +41,24 @@ impl<'a> ServiceSource<'a> {
 }
 
 impl Binder for ServiceSource<'_> {
-    /// The paging handlers' (`bind::precedes_unpack_failure`).
+    /// The paging handlers' and the structured members' unpacking
+    /// (`bind::precedes_unpack_failure`).
     fn precedes_unpack_failure(&self, parsed: &ParseResult<'_>) -> bool {
         let [command, operation] = parsed.lineage.as_slice() else {
             return false;
         };
-        self.models
-            .table(&command.name, &operation.name)
-            .is_some_and(|table| crate::bind::precedes_unpack_failure(table, parsed))
+        let (Some(service), Some(table)) = (
+            self.models.service(&command.name),
+            self.models.table(&command.name, &operation.name),
+        ) else {
+            return false;
+        };
+        let shapes = crate::bind::Shapes {
+            schemas: service.model.schema(),
+            service: &service.name,
+            operation: &operation.name,
+        };
+        crate::bind::precedes_unpack_failure(table, parsed, &shapes)
     }
     /// Admission, then the invocation: the call's, or one that reports what
     /// a paging handler raised. That one makes no client, but the router

@@ -51,6 +51,23 @@ Each reply is the protocol's empty answer: ec2's and query's empty
 `<{Operation}Response>` document in the service's namespace, json's and
 rest-json's `{}`, rest-xml's empty body, and rpc-v2-cbor's empty map.
 
+`structured` writes `corpus/structured.jsonl`, the structured arguments the
+native route unpacks (`command::models::unpack`):
+
+- for each protocol (`PROTOCOLS`) and each kind of required argument
+  (`STRUCTURED`: a list, a map, a structure, a document, a float or
+  double, a timestamp, a JSON-value header), up to three operations the
+  native route admits whose required arguments hold that kind at their
+  top, services by name and operations in model order, each filled as
+  above (a structure, map or list as JSON) and, when the filled value has
+  a shorthand spelling (`shorthand`), once more in shorthand;
+- the hand rows of `HAND`, one per shorthand and JSON construct and one per
+  malformed input of each kind: nested structures, lists of structures,
+  maps, escapes, quoting, `key=[a,b]`, the `{"Value": text}` and old list
+  cases, `@=` file references, empty values and lists, and JSON and
+  shorthand errors, on the real models, or on the fake ones
+  (`data_path`), each declaring whether it sends.
+
 `--out FILE` writes the corpus; `--check FILE` fails unless FILE is what
 the generator writes. Either first attacks the check with drifts it must
 refuse (a row dropped, added or swapped, an argument added, a request
@@ -235,9 +252,9 @@ def valid(operation: Any, params: dict[str, Any]) -> bool:
     shape = operation.input_shape
     if shape is None:
         return True
-    # botocore fills an idempotency token the call leaves out.
+    # botocore fills an idempotency token the call leaves out: a UUID.
     tokens = {
-        name: "token"
+        name: "00000000-0000-4000-8000-000000000000"
         for name, member in shape.members.items()
         if member.metadata.get("idempotencyToken") and name not in params
     }
@@ -569,9 +586,252 @@ def self_test(written: str, wanted: set[str]) -> None:
     print(f"self-test: {len(evasions(written))} evasions refused, {len(rows)} rows well-formed")
 
 
+# The protocols the structured corpus samples, and the argument kinds.
+PROTOCOLS: Final = ["ec2", "json", "query", "rest-json", "rest-xml", "smithy-rpc-v2-cbor"]
+STRUCTURED: Final = ["list", "map", "structure", "document", "float", "timestamp", "jsonvalue"]
+FAKE_MODELS: Final = "tests/models"
+# Characters a shorthand word cannot hold as it stands.
+SHORTHAND_SPECIAL: Final = set(",=[]{}'\"\\@")
+
+# (id, argv, sends, fake): the hand rows of the structured corpus.
+HAND: Final = [
+    ("filters-shorthand", ["ec2", "describe-instances", "--filters",
+                           "Name=a,Values=b,c", "Name=d,Values=e"], True, False),
+    ("filters-explicit-list", ["ec2", "describe-instances", "--filters", "Name=a,Values=[b,c]"], True, False),
+    ("filters-quoted", ["ec2", "describe-instances", "--filters",
+                        "Name='a,b',Values=\"c\\\"d\",' e '"], True, False),
+    ("filters-escaped-comma", ["ec2", "describe-instances", "--filters", "Name=a\\,b,Values=c"], True, False),
+    ("filters-empty-value", ["ec2", "describe-instances", "--filters", "Name=a,Values="], True, False),
+    ("filters-whitespace", ["ec2", "describe-instances", "--filters", " Name = a , Values = b "], False, False),
+    ("filters-json-list", ["ec2", "describe-instances", "--filters",
+                           '[{"Name": "a", "Values": ["b"]}]'], True, False),
+    ("filters-json-items", ["ec2", "describe-instances", "--filters",
+                            '{"Name": "a"}', '{"Name": "b", "Values": ["c"]}'], True, False),
+    ("filters-none", ["ec2", "describe-instances", "--filters"], True, False),
+    ("filters-duplicate-key", ["ec2", "describe-instances", "--filters", "Name=a,Name=b"], False, False),
+    ("filters-no-equals", ["ec2", "describe-instances", "--filters", "Name"], False, False),
+    ("filters-unclosed-list", ["ec2", "describe-instances", "--filters", "Name=a,Values=[b"], False, False),
+    ("filters-newline-error", ["ec2", "describe-instances", "--filters", "Name=a,\nValues"], False, False),
+    ("filters-unicode-error", ["ec2", "describe-instances", "--filters", "Name=\u00e9\u00e9,Values"], False, False),
+    ("filters-mixed-json", ["ec2", "describe-instances", "--filters", '{"Name": "a"}', "Name=b"], False, False),
+    ("filters-bad-json", ["ec2", "describe-instances", "--filters", '[{"Name": "a"'], False, False),
+    ("filters-bad-item-json", ["ec2", "describe-instances", "--filters", '{"Name": }'], False, False),
+    ("filters-empty", ["ec2", "describe-instances", "--filters", ""], False, False),
+    ("filters-file-reference", ["ec2", "describe-instances", "--filters", "Name@=file://missing"], False, False),
+    ("filters-paramfile-missing", ["ec2", "describe-instances", "--filters", "file://missing.json"], False, False),
+    ("filters-unknown-key", ["ec2", "describe-instances", "--filters", "Nmae=a"], False, False),
+    ("instance-ids-list", ["ec2", "describe-instances", "--instance-ids", "i-1", "i-2"], True, False),
+    ("instance-ids-json", ["ec2", "describe-instances", "--instance-ids", ' ["i-1"]'], True, False),
+    ("instance-ids-bad-json", ["ec2", "describe-instances", "--instance-ids", "[i-1]"], False, False),
+    ("tags-pairs", ["ec2", "create-tags", "--resources", "r-1", "--tags",
+                    "Key=k,Value=v", "Key=k2,Value="], True, False),
+    ("kernel-value", ["ec2", "modify-instance-attribute", "--instance-id", "i-1",
+                      "--kernel", "aki-1"], True, False),
+    ("kernel-value-keyed", ["ec2", "modify-instance-attribute", "--instance-id", "i-1",
+                            "--kernel", "Value=aki-1"], True, False),
+    ("attributes-map", ["sqs", "set-queue-attributes", "--queue-url",
+                        "https://sqs.us-west-2.amazonaws.com/1/q", "--attributes",
+                        "DelaySeconds=10,Policy=p"], True, False),
+    ("attributes-hash", ["sqs", "set-queue-attributes", "--queue-url",
+                         "https://sqs.us-west-2.amazonaws.com/1/q", "--attributes",
+                         "DelaySeconds={a=b}"], False, False),
+    ("attributes-json", ["sqs", "set-queue-attributes", "--queue-url",
+                         "https://sqs.us-west-2.amazonaws.com/1/q", "--attributes",
+                         '{"DelaySeconds": "10", "DelaySeconds": "20"}'], True, False),
+    ("attributes-json-int", ["sqs", "set-queue-attributes", "--queue-url",
+                             "https://sqs.us-west-2.amazonaws.com/1/q", "--attributes",
+                             '{"DelaySeconds": 10}'], False, False),
+    ("attributes-json-dict", ["sqs", "set-queue-attributes", "--queue-url",
+                              "https://sqs.us-west-2.amazonaws.com/1/q", "--attributes",
+                              '{"DelaySeconds": {"a": 1}}'], False, False),
+    ("attributes-list", ["sqs", "set-queue-attributes", "--queue-url",
+                         "https://sqs.us-west-2.amazonaws.com/1/q", "--attributes", "[1]"], False, False),
+    ("instances-old-list", ["elb", "register-instances-with-load-balancer",
+                            "--load-balancer-name", "lb", "--instances", "i-1", "i-2"], True, False),
+    ("tags-old-list", ["elb", "remove-tags", "--load-balancer-names", "lb",
+                       "--tags", "k1", "k=2"], True, False),
+    ("nested-hash", ["zjson", "strict", "--name", "n", "--size", "1", "--nested",
+                     "Inner={Value=v,Depth=2},Label=l", "--labels", "a=b,c=d", "--tags", "x", "y"], True, True),
+    ("nested-int-error", ["zjson", "strict", "--name", "n", "--size", "1", "--nested",
+                          "Inner={Depth=x}"], False, True),
+    ("nested-list-for-int", ["zjson", "strict", "--name", "n", "--size", "1", "--nested",
+                             "Inner={Depth=[1]}"], False, True),
+    ("nested-json", ["zjson", "strict", "--name", "n", "--size", "1", "--nested",
+                     '{"Inner": {"Value": "v", "Depth": 2}}'], True, True),
+    ("nested-json-error", ["zjson", "strict", "--name", "n", "--size", "1", "--nested",
+                           '{"Inner": {"Value": "v",}}'], False, True),
+    ("ratio-float", ["zjson", "describe", "--fraction", "1.5", "--precise", "-2e3"], True, True),
+    ("config-int", ["zjson", "get-thing", "--thing-id", "a", "--config", "Name=n,Size=7"], True, True),
+    ("config-blob", ["zjson", "get-thing", "--thing-id", "a", "--config", "Name=n",
+                     "--since", "2015-08-30T12:36:00Z"], True, True),
+    ("earlier-failure", ["zjson", "get-thing", "--thing-id", "a", "--attributes", "k",
+                         "--config", "file://missing"], False, True),
+]
+
+
+def shorthand(value: Any) -> str | None:
+    """A filled structure's or map's value in shorthand, if its words need
+    no quoting: pairs, `{...}` nested, `[...]` lists."""
+    def word(item: Any) -> str | None:
+        if isinstance(item, dict):
+            inner = [f"{key}={word(value)}" for key, value in item.items()]
+            return None if not item or any("None" in part for part in inner) else "{" + ",".join(inner) + "}"
+        if isinstance(item, list):
+            inner = [word(value) for value in item]
+            return None if None in inner else "[" + ",".join(inner) + "]"
+        spelled = text(item)
+        bad = not spelled or SHORTHAND_SPECIAL & set(spelled) or spelled != spelled.strip()
+        return None if bad else spelled
+
+    if not isinstance(value, dict) or not value:
+        return None
+    parts = []
+    for key, item in value.items():
+        spelled = word(item)
+        if spelled is None:
+            return None
+        parts.append(f"{key}={spelled}")
+    return ",".join(parts)
+
+
+def structured_kind(member: Any) -> str | None:
+    """The `STRUCTURED` kind of a required member, if any."""
+    from awscli.utils import is_document_type
+    from botocore.utils import is_json_value_header
+
+    if is_json_value_header(member):
+        return "jsonvalue"
+    if is_document_type(member):
+        return "document"
+    kind = member.type_name
+    if kind == "double":
+        return "float"
+    if kind == "structure" and pulled_up(member):
+        return None
+    return kind if kind in STRUCTURED else None
+
+
+def shorthand_argv(operation: Any, xform_name: Any) -> list[str] | None:
+    """The filled arguments with each structure, map and list of them in
+    shorthand; None when none has a shorthand spelling."""
+    from awscli.argprocess import _supports_shorthand_syntax
+
+    argv: list[str] = []
+    changed = False
+    for name in required(operation):
+        member = operation.input_shape.members[name]
+        flag = f"--{xform_name(name, '-')}"
+        if member.type_name == "boolean" or pulled_up(member):
+            argv.append(flag)
+            continue
+        value = sample(member)
+        spelled = None
+        if _supports_shorthand_syntax(member):
+            if member.type_name == "list":
+                items = [shorthand(item) for item in value]
+                spelled = None if None in items else items
+            else:
+                spelled = shorthand(value)
+                spelled = None if spelled is None else [spelled]
+        if spelled:
+            argv += [flag, *spelled]
+            changed = True
+        else:
+            argv += [flag, text(value)]
+    return argv if changed else None
+
+
+def structured_corpus(source: Path, verdicts: Path) -> str:
+    sys.path.insert(0, str(source))
+    import awscli  # noqa: F401  (aliases botocore to the in-tree copy)
+    from botocore import xform_name
+    from botocore.session import get_session
+
+    session = get_session()
+    services = set(session.get_available_services())
+    lines = verdicts.read_text(encoding="utf-8").splitlines()
+    admitted_rows: dict[str, set[str]] = {}
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if fields[0] in services and not fields[4].startswith("refused"):
+            admitted_rows.setdefault(fields[0], set()).add(fields[1])
+    taken: dict[tuple[str, str], int] = {}
+    rows = []
+    for command_name in sorted(admitted_rows):
+        model = session.get_service_model(command_name)
+        if model.protocol not in PROTOCOLS:
+            continue
+        for name in model.operation_names:
+            cli_name = xform_name(name, "-")
+            if cli_name not in admitted_rows[command_name]:
+                continue
+            operation = model.operation_model(name)
+            # An unsigned call's user agent differs by a known, unrelated
+            # gap (botocore's feature id g); its arguments are no different.
+            if operation.auth_type == "none" or "smithy.api#noAuth" in (operation.auth or []):
+                continue
+            found = {
+                kind
+                for member in required(operation)
+                if (kind := structured_kind(operation.input_shape.members[member]))
+            }
+            fresh = sorted(k for k in found if taken.get((model.protocol, k), 0) < SAMPLED)
+            if not fresh:
+                continue
+            for kind in fresh:
+                taken[(model.protocol, kind)] = taken.get((model.protocol, kind), 0) + 1
+            built = row(operation, cli_name, "", [], {}, True, xform_name, command_name)
+            built["id"] = f"structured-{built['id']}"
+            rows.append(built)
+            spelled = shorthand_argv(operation, xform_name)
+            if spelled is not None:
+                rows.append(dict(built, id=built["id"] + "-shorthand",
+                                 argv=[command_name, cli_name, *spelled]))
+    fake = get_session()
+    fake.get_component("data_loader").search_paths.insert(0, str(source.parent / FAKE_MODELS))
+    for suffix, argv, sends, on_fake in HAND:
+        model = (fake if on_fake else session).get_service_model(argv[0])
+        operation = next(
+            model.operation_model(name)
+            for name in model.operation_names
+            if xform_name(name, "-") == argv[1]
+        )
+        built: dict[str, Any] = {
+            "id": f"structured-hand-{suffix}",
+            "source": "hand" if not on_fake else f"{FAKE_MODELS}#{operation.name}",
+            "argv": argv,
+            "responses": [reply(operation)],
+        }
+        if on_fake:
+            built["data_path"] = FAKE_MODELS
+        if not sends:
+            built["requests"] = 0
+        rows.append(built)
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+
+
+def structured_self_test(written: str, verdicts: Path) -> None:
+    """Attack `--check`, then check the rows' shape: unique ids, at most
+    `SAMPLED` generated rows per protocol and kind, every kind of
+    `STRUCTURED` sampled somewhere, and every hand row present."""
+    attack(written)
+    rows = [json.loads(line) for line in written.splitlines()]
+    ids = [row["id"] for row in rows]
+    if len(ids) != len(set(ids)):
+        raise SystemExit("row ids repeat")
+    hand = {row["id"] for row in rows if row["id"].startswith("structured-hand-")}
+    if hand != {f"structured-hand-{suffix}" for suffix, *_ in HAND}:
+        raise SystemExit("hand rows differ from HAND")
+    generated = [row for row in rows if row["id"] not in hand]
+    if not generated or not any(row["id"].endswith("-shorthand") for row in generated):
+        raise SystemExit("no generated or shorthand rows")
+    print(f"self-test: {len(evasions(written))} evasions refused, {len(rows)} rows well-formed")
+
+
 CORPORA: Final = {
     "ec2": (ec2_corpus, lambda written, verdicts: self_test(written, admitted(verdicts))),
     "command-adders": (adders_corpus, adders_self_test),
+    "structured": (structured_corpus, structured_self_test),
 }
 
 

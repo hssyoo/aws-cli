@@ -671,20 +671,6 @@ const CASES: &[(&str, Case)] = &[
             &["dsql", "generate-db-connect-auth-token", "--hostname", "h"],
         ),
     ),
-    (
-        ".register_param_shorthand_parser",
-        with_argv(
-            GET_THING,
-            &[
-                "zjson",
-                "get-thing",
-                "--thing-id",
-                "a",
-                "--attributes",
-                "k=v",
-            ],
-        ),
-    ),
 ];
 
 fn case(entry: &str) -> Option<&'static Case> {
