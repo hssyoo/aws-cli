@@ -109,9 +109,10 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     // The generic service command: admission, binding and the call, over
     // the command API, the client and the CLI's error rendering.
     ("service-command", 4, SERVICE_COMMAND),
-    // L5: routing. The binary assembles the registry; the router resolves
-    // a parse against it (its `command` edge) and keeps the `s3` commands'
-    // own enum path (its `s3` edge) until they move onto `command::Entry`.
+    // L5: routing. The binary assembles the registry, and the router
+    // resolves a parse against it (its `command` edge). Its `s3` edge stays
+    // only while the s3 commands keep the router's own enum path, not
+    // `command::Entry`.
     ("cli-router", 5, ROUTER),
     // L6: the binary and the embedded interpreter.
     ("aws-cli", 6, BINARY),
