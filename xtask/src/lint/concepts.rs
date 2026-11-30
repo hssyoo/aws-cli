@@ -19,10 +19,10 @@ enum Defines {
     Literal(&'static str),
 }
 
-/// A shared primitive: its name, how a definition shows, and its owners'
-/// path prefixes. A concept has more than one owner only where it is
-/// defined per value type, and the type's crate is the only one that can
-/// see it.
+/// A shared primitive: its name, how a definition shows, and its owners:
+/// a crate directory (ending in `/`) or one file. A concept has more than
+/// one owner only where it is defined per value type, and the file that
+/// defines the type is the only one that can see it.
 #[derive(Debug, Clone, Copy)]
 struct Concept {
     name: &'static str,
@@ -41,8 +41,8 @@ const CONCEPTS: [Concept; 9] = [
         Defines::Function(&["truthy", "py_truthy"]),
         &[
             "crates/pytext/",
-            "crates/model/src/value",
-            "crates/awscli-argparse/src/json",
+            "crates/model/src/value.rs",
+            "crates/awscli-argparse/src/json.rs",
         ],
     ),
     concept(
@@ -75,12 +75,12 @@ const CONCEPTS: [Concept; 9] = [
     concept(
         "python-repr",
         Defines::Function(&["py_repr", "repr_str", "python_repr"]),
-        &["crates/pytext/", "crates/model/src/pyrepr"],
+        &["crates/pytext/", "crates/model/src/pyrepr.rs"],
     ),
     concept(
         "expat-xml-reader",
         Defines::Function(&["decode_entity", "decode_entities", "parse_xml_document"]),
-        &["crates/client/src/xml"],
+        &["crates/client/src/xml.rs"],
     ),
     concept(
         "botocore-exception-text",
@@ -134,12 +134,10 @@ fn copies(text: &str) -> Result<Vec<Copy<'_>>, TaskError> {
 fn definitions<'s>(relative: &str, source: &'s str) -> Vec<(&'static str, &'s str, usize)> {
     let tokens = lexical_tokens(source);
     let mut found = Vec::new();
-    for concept in CONCEPTS.iter().filter(|concept| {
-        !concept
-            .owners
-            .iter()
-            .any(|owner| relative.starts_with(owner))
-    }) {
+    for concept in CONCEPTS
+        .iter()
+        .filter(|concept| !concept.owners.iter().any(|owner| owns(owner, relative)))
+    {
         for (index, token) in tokens.iter().enumerate() {
             let hit = match concept.defines {
                 Defines::Function(names) => {
@@ -157,6 +155,16 @@ fn definitions<'s>(relative: &str, source: &'s str) -> Vec<(&'static str, &'s st
         }
     }
     found
+}
+
+/// Whether `owner`, a crate directory (ending in `/`) or one file, holds
+/// `relative`.
+fn owns(owner: &str, relative: &str) -> bool {
+    if owner.ends_with('/') {
+        relative.starts_with(owner)
+    } else {
+        relative == owner
+    }
 }
 
 /// The concept-owner diagnostics of `sources`, files under `root`.
