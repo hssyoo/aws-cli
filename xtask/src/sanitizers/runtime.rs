@@ -101,7 +101,7 @@ fn probe(
             .arg("-o")
             .arg(&binary),
     )?;
-    let output = deps::tool_command(root, &binary)?.output()?;
+    let output = process::output_unchecked(&mut deps::tool_command(root, &binary)?)?;
     if output.status.success()
         || !String::from_utf8_lossy(&output.stderr).contains("ubsan: add-overflow")
     {

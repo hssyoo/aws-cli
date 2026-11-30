@@ -30,6 +30,7 @@ fn outcome<'a>(stdout: &'a str, requests: Vec<Normal>) -> Outcome<'a> {
         stderr: b"",
         connects: &[],
         requests,
+        metadata: Vec::new(),
     }
 }
 

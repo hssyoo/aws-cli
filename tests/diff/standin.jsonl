@@ -7,3 +7,6 @@
 {"id":"standin-no-request","source":"tests/diff/standin.py","argv":["sleep","0"],"responses":[]}
 {"id":"standin-declared-none","source":"tests/diff/standin.py","argv":["get","1"],"responses":[{"status":200}],"requests":0}
 {"id":"standin-header-uuid","source":"tests/diff/standin.py","argv":["uuid"],"responses":[{"status":200}]}
+{"id":"standin-imds","source":"tests/diff/standin.py","argv":["imds"],"responses":[],"requests":0,"credentials":"imds"}
+{"id":"standin-container","source":"tests/diff/standin.py","argv":["container"],"responses":[],"requests":0,"credentials":"container"}
+{"id":"standin-container-env","source":"tests/diff/standin.py","argv":["env"],"responses":[],"requests":0,"credentials":"container"}

@@ -1,6 +1,6 @@
 """Provision the differential harness's venv and run one of this
 directory's scripts in it: `run.py --venv DIR --aws-cli-source DIR SCRIPT
-ARGS...`, SCRIPT being `capture.py` or `convert_parity.py`.
+ARGS...`, SCRIPT being `capture.py`, `convert_parity.py` or `gen_corpus.py`.
 
 `cargo xtask diff` runs this on the host's python3. Any other caller may
 too: capture.py's job names the binaries, routes and rows, and it writes
@@ -27,7 +27,7 @@ import harness_venv  # noqa: E402
 
 VENV_DEPS_REVISION: Final = "1"
 RUNTIME_LOCK: Final = "requirements/download-deps/system-sandbox-lock.txt"
-SCRIPTS: Final = ("capture.py", "convert_parity.py")
+SCRIPTS: Final = ("capture.py", "convert_parity.py", "gen_corpus.py")
 
 
 def main() -> None:

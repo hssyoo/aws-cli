@@ -40,6 +40,9 @@ pub struct Capture {
     #[serde(default)]
     pub connects: Vec<String>,
     pub requests: Vec<Request>,
+    /// Each request the metadata endpoint received.
+    #[serde(default)]
+    pub metadata: Vec<Request>,
 }
 
 /// A request as the stub received it.
@@ -114,8 +117,10 @@ pub fn run(root: &Path, run: &Run, rows: &[Row]) -> Result<Vec<Capture>, TaskErr
     parse(&fs::read_to_string(&captures)?)
 }
 
-/// Fails unless the parity corpus is what its converter writes now.
-pub fn check_corpus(root: &Path) -> Result<(), TaskError> {
+/// Fails unless the parity corpus is what its converter writes now, and
+/// each corpus `tests/diff/gen_corpus.py` lists is what it writes. Returns
+/// the generated corpora's names.
+pub fn check_corpus(root: &Path) -> Result<Vec<String>, TaskError> {
     let mut command = runner(root, "convert_parity.py");
     command
         .arg("--aws-cli-source")
@@ -126,7 +131,84 @@ pub fn check_corpus(root: &Path) -> Result<(), TaskError> {
         .arg(root.join("tests/models"))
         .arg("--check")
         .arg(root.join(super::PARITY_CORPUS));
-    process::run(&mut command)
+    process::run(&mut command)?;
+    let listed = process::output(runner(root, GENERATOR).arg("--list"))?;
+    let corpora = generated(
+        &String::from_utf8_lossy(&listed.stdout),
+        &root.join(super::CORPUS_DIRECTORY),
+    )?;
+    let mut drifted = Vec::new();
+    for (name, path) in &corpora {
+        let mut command = runner(root, GENERATOR);
+        command
+            .arg(name)
+            .arg("--aws-cli-source")
+            .arg(root.join("aws-cli"))
+            .arg("--verdicts")
+            .arg(root.join(VERDICTS))
+            .arg("--check")
+            .arg(path);
+        // Each corpus is checked, so one run names every drift.
+        if let Err(error) = process::run(&mut command) {
+            drifted.push(format!("{name}: {error}"));
+        }
+    }
+    if !drifted.is_empty() {
+        return Err(deps::error(format!(
+            "diff: generated corpora drifted from {GENERATOR}:\n  {}",
+            drifted.join("\n  ")
+        )));
+    }
+    Ok(corpora.into_iter().map(|(name, _)| name).collect())
+}
+
+/// The generator of the corpora `generated` reads.
+const GENERATOR: &str = "gen_corpus.py";
+/// The verdicts the generator reads which operations native admits from.
+const VERDICTS: &str = "crates/model-tools/tests/verdicts/verdicts.tsv";
+
+/// Each corpus `listing` (the generator's `--list`) names, with its file
+/// under `directory`. Fails closed: on an empty listing, a name that is
+/// not a plain lowercase word, a name listed twice, the parity corpus
+/// (which has its own converter), or a listed corpus with no file.
+pub fn generated(listing: &str, directory: &Path) -> Result<Vec<(String, PathBuf)>, TaskError> {
+    let mut corpora: Vec<(String, PathBuf)> = Vec::new();
+    for name in listing.lines() {
+        let plain = !name.is_empty()
+            && !name.starts_with('-')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !plain {
+            return Err(deps::error(format!(
+                "diff: {GENERATOR} --list printed {name:?}, not a corpus name"
+            )));
+        }
+        if corpora.iter().any(|(seen, _)| seen == name) {
+            return Err(deps::error(format!(
+                "diff: {GENERATOR} --list names {name} twice"
+            )));
+        }
+        let path = directory.join(format!("{name}.jsonl"));
+        if name == "parity" {
+            return Err(deps::error(format!(
+                "diff: {GENERATOR} --list names the parity corpus, which convert_parity.py writes"
+            )));
+        }
+        if !path.is_file() {
+            return Err(deps::error(format!(
+                "diff: {GENERATOR} generates {name}, but {} is missing",
+                path.display()
+            )));
+        }
+        corpora.push((name.to_owned(), path));
+    }
+    if corpora.is_empty() {
+        return Err(deps::error(format!(
+            "diff: {GENERATOR} --list names no corpus"
+        )));
+    }
+    Ok(corpora)
 }
 
 /// `tests/diff/run.py` running `script` in the harness venv.
