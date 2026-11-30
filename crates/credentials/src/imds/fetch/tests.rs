@@ -1,11 +1,12 @@
 use super::*;
 use crate::tests::{TestResult, Time};
 use crate::{Loaded, RoleFetcher};
+use http_wire::{Headers, HttpRequest, HttpResponse, Timeouts};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
-type Answer = Result<Response, TransportError>;
+type Answer = Result<HttpResponse, TransportError>;
 /// A request's method, its path under the default base URL, and its token
 /// header.
 type Seen = (&'static str, String, Option<String>);
@@ -20,9 +21,10 @@ struct Script {
 }
 
 impl Transport for Script {
-    fn send(&self, request: &Request, timeout: Duration) -> Answer {
+    fn send(&self, request: &HttpRequest, timeouts: Timeouts) -> Answer {
+        assert_eq!(timeouts.connect, timeouts.read, "one timeout for both");
         let mut sent = self.sent.lock().unwrap_or_else(|lock| lock.into_inner());
-        sent.push((request.clone(), timeout));
+        sent.push((crate::tests::sent(request), timeouts.read));
         let mut answers = self.answers.lock().unwrap_or_else(|lock| lock.into_inner());
         answers.pop_front().unwrap_or(Err(TransportError::Client {
             reason: "the test scripted no answer".into(),
@@ -66,8 +68,9 @@ const DOCUMENT: &str = r#"{"Code": "Success", "AccessKeyId": "AKIDIMDS",
 const EXPIRY: u64 = 2_139_722_880;
 
 fn answer(status: u16, body: &str) -> Answer {
-    Ok(Response {
+    Ok(HttpResponse {
         status,
+        headers: Headers::new(),
         body: body.into(),
     })
 }
@@ -546,8 +549,9 @@ fn an_expiry_near_the_clock_is_moved_only_in_the_services_form() -> TestResult {
 #[test]
 fn a_token_or_a_name_that_is_not_utf8_is_refused() {
     let bytes = |body: &[u8]| {
-        Ok(Response {
+        Ok(HttpResponse {
             status: 200,
+            headers: Headers::new(),
             body: body.to_vec(),
         })
     };

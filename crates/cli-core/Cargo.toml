@@ -9,8 +9,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The CA bundle fixtures, for the tests of crates built on these settings.
+testing = []
+
 [dependencies]
 awscli-config = { path = "../awscli-config" }
+botocore-runtime = { path = "../botocore-runtime" }
 awscli-argparse = { path = "../awscli-argparse" }
 
 [target.'cfg(unix)'.dependencies]

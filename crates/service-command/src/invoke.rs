@@ -47,7 +47,7 @@ pub struct ServiceInvocation {
     pub output_epochs: bool,
     /// The payload's CA bundle, trusted when nothing configures another.
     pub embedded_trust: Option<&'static [u8]>,
-    pub versions: cli_core::client_config::user_agent::Versions<'static>,
+    pub versions: botocore_runtime::user_agent::Versions<'static>,
     /// `--query`, which the formatter searches the response with.
     pub query: Option<crate::query::Query>,
     ready: OnceCell<Ready>,
@@ -87,7 +87,7 @@ impl ServiceInvocation {
         customizations: &'static [&'static Customization],
         service_id: String,
         embedded_trust: Option<&'static [u8]>,
-        versions: cli_core::client_config::user_agent::Versions<'static>,
+        versions: botocore_runtime::user_agent::Versions<'static>,
     ) -> Self {
         let output_epochs = (model.schema().service())
             .operation(&admitted.operation)
@@ -139,7 +139,7 @@ impl Invocation for ServiceInvocation {
             other => Ok(service_errors::call_failure(&other, &self.model)),
         };
         let input = self.input(cx)?;
-        let credentials = credentials(cx)?;
+        let credentials = credentials(cx, self.embedded_trust);
         let call = match self.client(cx, Arc::clone(&credentials))? {
             Ok(client) => match self.prepare(client, input) {
                 Ok(call) => Ok(call),
@@ -527,17 +527,17 @@ impl ServiceInvocation {
             model: Arc::clone(&self.model),
             endpoints: self.admitted.endpoints.clone(),
             endpoint,
-            settings: settings.clone(),
+            config: client::ClientConfig::from(settings),
             credentials,
             transport,
-            runtime: Arc::new(client::runtime::SystemRuntime::new(
+            runtime: Arc::new(crate::runtime::SystemRuntime::new(
                 cli_core::interrupt::process_state(),
             )),
             customizations: self.customizations,
             parse: cli_parse_hooks(cx.output.timestamps),
             user_agent: UserAgentContext {
-                host: cli_core::client_config::user_agent::host(),
-                distribution: cli_core::client_config::user_agent::distribution(),
+                host: botocore_runtime::user_agent::host(),
+                distribution: botocore_runtime::user_agent::distribution(),
                 versions: self.versions,
                 extras: session_extras(settings),
             },
@@ -565,7 +565,7 @@ fn cli_parse_hooks(timestamps: TimestampParser) -> client::protocol::ParseHooks 
 fn session_extras(
     settings: &cli_core::client_config::ClientSettings,
 ) -> client::useragent::SessionExtras {
-    use cli_core::client_config::user_agent::{INSTALLER, PROMPT};
+    use botocore_runtime::user_agent::{INSTALLER, PROMPT};
     client::useragent::SessionExtras {
         installer: INSTALLER,
         prompt: PROMPT,
@@ -575,12 +575,14 @@ fn session_extras(
 
 /// The client's credential source: botocore's chain for the selected
 /// profile, walked when the client first signs (`crate::credentials`), or
-/// none for an unsigned call. A chain that would ask the container's
-/// endpoint or the instance metadata service is Python's. No credential
-/// provider runs here.
-fn credentials(cx: &Preflight<'_>) -> Result<Arc<dyn CredentialSource>, PythonReason> {
+/// none for an unsigned call. The metadata services' sessions verify TLS
+/// with the client's trust. No credential provider runs here.
+fn credentials(
+    cx: &Preflight<'_>,
+    embedded_trust: Option<&'static [u8]>,
+) -> Arc<dyn CredentialSource> {
     if !cx.settings.signing.value {
-        return Ok(Arc::new(ChainCredentials::new(None)));
+        return Arc::new(ChainCredentials::new(None));
     }
     let selected = cx.globals.profile.as_deref();
     let profile = crate::credentials::Selected {
@@ -590,14 +592,18 @@ fn credentials(cx: &Preflight<'_>) -> Result<Arc<dyn CredentialSource>, PythonRe
             .to_owned(),
         explicit: aws_profile::is_explicit(selected),
     };
-    if crate::credentials::reaches_metadata(cx.env, cx.shared_files, &profile) {
-        return Err(PythonReason::CredentialForm);
-    }
-    Ok(Arc::new(crate::credentials::LazyChain::new(
+    let connector = client::transport::crt::MetadataConnector::new(
+        trust(cx.settings, embedded_trust),
+        cx.env,
+        cx.globals.debug,
+    );
+    let services = ::credentials::Services::new(Arc::new(connector));
+    Arc::new(crate::credentials::LazyChain::new(
         cx.env,
         cx.shared_files,
         profile,
-    )))
+        services,
+    ))
 }
 
 /// Python's UTF-8 mode, which `PYTHONUTF8=1` turns on.
@@ -675,7 +681,9 @@ impl Transport for LazyTransport {
             client::transport::crt::CrtTransport::new(
                 trust,
                 keep_alive,
-                env,
+                client::transport::crt::Proxies::new(move |url| {
+                    cli_core::proxy::Environment::from_map(&env).forward(url)
+                }),
                 client::transport::crt::Logger::new(debug),
             )
         });

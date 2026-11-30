@@ -1,4 +1,8 @@
 use super::*;
+use http_wire::{
+    Connector, Headers, HttpRequest, HttpResponse, Timeouts, Transport, TransportError,
+};
+use std::sync::{Arc, Mutex};
 
 fn files(config: &str) -> ParsedFiles {
     ParsedFiles::parse(awscli_config::Inputs {
@@ -17,33 +21,82 @@ fn ambient() -> Selected {
     }
 }
 
-/// The chain reaches the metadata services only when nothing before them
-/// answers; a configured process answers first, without being run.
+/// A connector whose sessions answer every request with `body` and note
+/// each URL they are sent.
+#[derive(Debug)]
+struct Answering {
+    body: &'static str,
+    sent: Arc<Mutex<Vec<String>>>,
+}
+
+impl Connector for Answering {
+    fn session(&self, _base_url: &str, _proxies: bool) -> Arc<dyn Transport> {
+        Arc::new(Self {
+            body: self.body,
+            sent: Arc::clone(&self.sent),
+        })
+    }
+}
+
+impl Transport for Answering {
+    fn send(&self, request: &HttpRequest, _: Timeouts) -> Result<HttpResponse, TransportError> {
+        self.sent
+            .lock()
+            .map_err(|_| TransportError::Connect)?
+            .push(request.url.to_string());
+        Ok(HttpResponse {
+            status: 200,
+            headers: Headers::new(),
+            body: self.body.as_bytes().to_vec(),
+        })
+    }
+}
+
+/// A walk that reaches the container provider asks the container's
+/// endpoint through the walk's own services, and signs with what it
+/// answers: the model client fetches as the s3 commands do.
 #[test]
-fn only_an_unanswered_chain_reaches_the_metadata_services() {
-    let reaches = |pairs: &[(&str, &str)], config: &str| {
-        reaches_metadata(
-            &SnapshotEnv::from_pairs(pairs.iter().copied()),
-            &files(config),
-            &ambient(),
-        )
+fn a_walk_that_reaches_the_container_asks_it_through_the_services() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let connector = Answering {
+        body: r#"{"AccessKeyId": "AKIDCONTAINER", "SecretAccessKey": "s", "Token": "t",
+            "Expiration": "2099-01-01T00:00:00Z"}"#,
+        sent: Arc::clone(&sent),
     };
-    let keys = [("AWS_ACCESS_KEY_ID", "a"), ("AWS_SECRET_ACCESS_KEY", "b")];
-    assert!(!reaches(&keys, ""));
-    let static_keys = "[default]\naws_access_key_id = a\naws_secret_access_key = b\n";
-    assert!(!reaches(&[], static_keys));
-    // Never run: the path names nothing.
-    assert!(!reaches(
-        &[],
-        "[default]\ncredential_process = /nonexistent/never-run\n"
-    ));
-    assert!(reaches(&[], ""));
-    assert!(!reaches(&[("AWS_EC2_METADATA_DISABLED", "true")], ""));
-    let container = [
-        ("AWS_EC2_METADATA_DISABLED", "true"),
-        ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/creds"),
-    ];
-    assert!(reaches(&container, ""));
+    let env = SnapshotEnv::from_pairs([(
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+        "http://127.0.0.1:9/creds",
+    )]);
+    let chain = LazyChain::new(
+        &env,
+        &files(""),
+        ambient(),
+        Services::new(Arc::new(connector)),
+    );
+    let found = chain.credentials();
+    assert!(
+        matches!(&found, Ok(Some(found)) if found.access_key_id == "AKIDCONTAINER"),
+        "{found:?}"
+    );
+    assert_eq!(chain.method(), Some("container-role"));
+    assert_eq!(
+        sent.lock().map(|sent| sent.clone()).ok(),
+        Some(vec!["http://127.0.0.1:9/creds".to_owned()])
+    );
+}
+
+/// With no way to the services, a walk that reaches the instance metadata
+/// provider finds nothing, as one whose service cannot be reached does.
+#[test]
+fn a_walk_with_no_route_to_the_instance_finds_nothing() {
+    let chain = LazyChain::new(
+        &SnapshotEnv::default(),
+        &files(""),
+        ambient(),
+        Services::offline(),
+    );
+    assert!(matches!(chain.credentials(), Ok(None)));
+    assert_eq!(chain.method(), None);
 }
 
 /// Building the source runs nothing; the first request for credentials
@@ -67,7 +120,12 @@ fn the_chain_is_walked_once_on_the_first_request() -> std::io::Result<()> {
     std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
     std::fs::set_permissions(&script, permissions)?;
     let config = format!("[default]\ncredential_process = {}\n", script.display());
-    let chain = LazyChain::new(&SnapshotEnv::default(), &files(&config), ambient());
+    let chain = LazyChain::new(
+        &SnapshotEnv::default(),
+        &files(&config),
+        ambient(),
+        Services::offline(),
+    );
     assert!(!runs.exists());
     assert_eq!(chain.method(), None);
     let first = chain.credentials();

@@ -249,7 +249,7 @@ pub fn resolve(
 ) -> Result<Resolved, EndpointError> {
     // botocore validates the region as configured, before it normalizes it
     // (`Session._resolve_region_name`).
-    if !cli_core::region::is_valid_name(region) {
+    if !botocore_runtime::region::is_valid_name(region) {
         return Err(EndpointError::InvalidEndpoint);
     }
     let normalized = fips_pseudo_region(region);

@@ -1,4 +1,4 @@
-use crate::client_config::user_agent::{self, Distribution};
+use super::*;
 use std::path::Path;
 use std::{fs, io, os::unix::fs::PermissionsExt, path::PathBuf};
 
@@ -27,22 +27,19 @@ fn os_release_falls_back_skips_nonfiles_and_keeps_only_complete_bounded_lines() 
     fs::write(&second, "ID=rhel\nVERSION_ID=9.4")?;
     let paths = [&first as &Path, &second];
     assert_eq!(
-        user_agent::read_distribution(&paths),
+        read_distribution(&paths),
         Distribution {
             id: "rhel".into(),
             version_major: "9".into()
         }
     );
-    assert_eq!(
-        user_agent::read_distribution(&paths[..1]),
-        Distribution::default()
-    );
+    assert_eq!(read_distribution(&paths[..1]), Distribution::default());
     fs::write(
         &first,
         format!("ID=arch\nVERSION_ID={}\n", "7".repeat(4096)),
     )?;
     assert_eq!(
-        user_agent::read_distribution(&paths),
+        read_distribution(&paths),
         Distribution {
             id: "arch".into(),
             version_major: String::new()
@@ -50,17 +47,17 @@ fn os_release_falls_back_skips_nonfiles_and_keeps_only_complete_bounded_lines() 
     );
     fs::remove_file(&first)?;
     fs::create_dir(&first)?;
-    assert_eq!(user_agent::read_distribution(&paths).id, "rhel");
+    assert_eq!(read_distribution(&paths).id, "rhel");
     fs::remove_dir(&first)?;
     let fifo = std::ffi::CString::new(first.as_os_str().as_encoded_bytes())?;
     // SAFETY: the owned CString is NUL-terminated and mkfifo only reads it during the call.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-    assert_eq!(user_agent::read_distribution(&paths).id, "rhel");
+    assert_eq!(read_distribution(&paths).id, "rhel");
     assert_eq!(
-        user_agent::read_distribution(&[Path::new("/dev/null"), &first]),
+        read_distribution(&[Path::new("/dev/null"), &first]),
         Distribution::default()
     );
-    let _ = user_agent::distribution();
+    let _ = distribution();
     Ok(())
 }
 
@@ -73,10 +70,7 @@ fn unreadable_os_release_reports_unknown_without_falling_back() -> io::Result<()
     fs::write(&fallback, "ID=fallback\n")?;
     fs::set_permissions(&denied, fs::Permissions::from_mode(0o000))?;
     if fs::File::open(&denied).is_err() {
-        assert_eq!(
-            user_agent::read_distribution(&[&denied, &fallback]).id,
-            "unknown"
-        );
+        assert_eq!(read_distribution(&[&denied, &fallback]).id, "unknown");
     }
     fs::set_permissions(&denied, fs::Permissions::from_mode(0o600))?;
     Ok(())
@@ -90,7 +84,7 @@ fn os_release_that_is_not_utf8_reports_unknown() -> io::Result<()> {
     fs::write(&invalid, b"ID=caf\xc3\nVERSION_ID=7\n")?;
     fs::write(&fallback, "ID=fallback\n")?;
     assert_eq!(
-        user_agent::read_distribution(&[&invalid, &fallback]),
+        read_distribution(&[&invalid, &fallback]),
         Distribution {
             id: "unknown".into(),
             version_major: String::new()
@@ -106,13 +100,10 @@ fn os_release_cut_by_the_bounded_read_keeps_its_complete_assignments() -> io::Re
     let cut = directory.0.join("cut");
     fs::write(
         &cut,
-        format!(
-            "{head}{}\nLinux\"\n",
-            "x".repeat(user_agent::OS_RELEASE_BYTES_MAX)
-        ),
+        format!("{head}{}\nLinux\"\n", "x".repeat(OS_RELEASE_BYTES_MAX)),
     )?;
     assert_eq!(
-        user_agent::read_distribution(&[&cut]),
+        read_distribution(&[&cut]),
         Distribution {
             id: "ubuntu".into(),
             version_major: "22".into()
@@ -120,6 +111,6 @@ fn os_release_cut_by_the_bounded_read_keeps_its_complete_assignments() -> io::Re
     );
     let open = directory.0.join("open");
     fs::write(&open, head)?;
-    assert_eq!(user_agent::read_distribution(&[&open]).id, "unknown");
+    assert_eq!(read_distribution(&[&open]).id, "unknown");
     Ok(())
 }

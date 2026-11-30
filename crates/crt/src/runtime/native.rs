@@ -2,10 +2,10 @@ use super::{
     HTTP_STAGES, Lifecycle, RuntimeLifecycleOps, RuntimeOptions, STAGES, Stage, Trust,
     effective_signing_region,
 };
+use super::{RETRY_ATTEMPTS_MAX, RETRY_ATTEMPTS_MIN};
 use crate::crt_error::{check_keeping_status, check_pointer};
 use crate::s3::TransferResult;
 use crate::signal::{ShutdownSignal, lock};
-use cli_core::client_config::{RETRY_ATTEMPTS_MAX, RETRY_ATTEMPTS_MIN};
 use crt_sys::{self as ffi, native as c};
 use std::ffi::{CString, c_int, c_void};
 use std::ptr::NonNull;

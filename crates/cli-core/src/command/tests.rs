@@ -34,44 +34,6 @@ fn columns_over_cpythons_digit_limit_is_unset() {
     assert_eq!(formatter_width(&env, None), 78);
 }
 #[test]
-fn credential_diagnostics_follow_selection_without_secrets() {
-    let files = awscli_config::ParsedFiles::parse(awscli_config::Inputs {
-        config: Some(awscli_config::Contents {
-            source: "config",
-            bytes: concat!(
-                "[profile work]\naws_access_key_id = secret\n",
-                "[profile process]\ncredential_process = cmd"
-            )
-            .as_bytes(),
-        }),
-        ..Default::default()
-    });
-    let env = SnapshotEnv::from_pairs([
-        ("AWS_ACCESS_KEY_ID", "key"),
-        ("AWS_SECRET_ACCESS_KEY", "secret"),
-    ]);
-    for (profile, source) in [
-        (None, "environment"),
-        (Some("work"), "shared profile"),
-        (Some("process"), "credential_process"),
-        (Some("missing"), "default provider chain"),
-    ] {
-        let globals = Globals {
-            profile: profile.map(str::to_owned),
-            ..Default::default()
-        };
-        let ctx = CommandContext {
-            env: &env,
-            shared_files: &files,
-            globals: &globals,
-            directory: Path::new("."),
-            payload: &[],
-            client: &crate::client_config::ClientConfig::default(),
-        };
-        assert_eq!(credential_source(&ctx), source);
-    }
-}
-#[test]
 fn argv_drops_the_program_name() {
     assert_eq!(command_argv(&["aws", "s3", "ls"]), &["s3", "ls"]);
     assert_eq!(command_argv::<&str>(&[]), &[] as &[&str]);

@@ -20,6 +20,13 @@ name = "awscli-config"
 version = "0.1.0"
 
 [[package]]
+name = "botocore-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "build-support"
 version = "0.1.0"
 dependencies = [
@@ -50,6 +57,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "libc",
 ]
 
@@ -57,10 +65,11 @@ dependencies = [
 name = "client"
 version = "0.1.0"
 dependencies = [
- "cli-core",
+ "botocore-runtime",
  "credentials",
  "crt",
  "endpoint-rules",
+ "http-wire",
  "jmespath",
  "model",
  "pytext",
@@ -75,6 +84,7 @@ version = "0.1.0"
 dependencies = [
  "awscli-config",
  "cli-core",
+ "http-wire",
  "serde_json",
 ]
 
@@ -83,8 +93,10 @@ name = "crt"
 version = "0.1.0"
 dependencies = [
  "arbitrary",
+ "botocore-runtime",
  "cli-core",
  "crt-sys",
+ "http-wire",
  "libc",
  "numa",
  "sigv4",
@@ -138,6 +150,10 @@ name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+
+[[package]]
+name = "http-wire"
+version = "0.1.0"
 
 [[package]]
 name = "indexmap"
@@ -262,6 +278,7 @@ dependencies = [
  "arbitrary",
  "awscli-argparse",
  "awscli-config",
+ "botocore-runtime",
  "cli-core",
  "credentials",
  "crt",

@@ -30,11 +30,18 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     // L0: leaves.
     ("awscli-argparse", 0, &["pytext"]),
     ("awscli-config", 0, &[]),
+    // botocore's runtime behaviour both client stacks share: exception
+    // texts, standard retry and the User-Agent. It knows no CLI.
+    ("botocore-runtime", 0, &[]),
     ("build-support", 0, &[]),
     ("crt-sys", 0, &["build-support"]),
     // The endpoint rules engine: a rule set's decoder and evaluator, and
     // the partitions it reads, over `serde_json` only.
     ("endpoint-rules", 0, &[]),
+    // HTTP as botocore's session puts it on the wire: the request and
+    // response values, a URL's location, and the one transport trait every
+    // sender implements, with no network of its own.
+    ("http-wire", 0, &[]),
     // The JMESPath engine: a parser and an evaluator over any object
     // model that implements its runtime trait.
     ("jmespath", 0, &[]),
@@ -47,11 +54,32 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     ("timestamp", 0, &["pytext"]),
     // L1: credentials, model, crt and cli-core; `cli-core` is the common
     // floor the other three may stand on.
-    ("cli-core", 1, &["awscli-argparse", "awscli-config"]),
-    ("credentials", 1, &["awscli-config", "cli-core"]),
-    ("crt", 1, &["cli-core", "crt-sys", "numa", "sigv4"]),
+    (
+        "cli-core",
+        1,
+        &["awscli-argparse", "awscli-config", "botocore-runtime"],
+    ),
+    (
+        "credentials",
+        1,
+        &["awscli-config", "cli-core", "http-wire"],
+    ),
+    (
+        "crt",
+        1,
+        &[
+            "botocore-runtime",
+            "cli-core",
+            "crt-sys",
+            "http-wire",
+            "numa",
+            "sigv4",
+        ],
+    ),
     ("model", 1, &["jmespath", "pyload", "pytext", "timestamp"]),
-    // L2: client and format.
+    // L2: client and format. The client knows no CLI: it stands on
+    // botocore-runtime, never on cli-core, and is built from a plain
+    // `ClientConfig` the CLI resolves its settings into.
     ("client", 2, CLIENT),
     ("format", 2, &["cli-core", "model", "pytext", "timestamp"]),
     // L3: the command API, over format and the model, never the client.
@@ -119,6 +147,11 @@ const SIBLINGS: &[(&str, &str, &str)] = &[
 
 /// The edges no row may name, whatever the layers allow, each with why.
 const NEVER: &[(&str, &str, &str)] = &[
+    (
+        "client",
+        "cli-core",
+        "the client knows no CLI: it is built from a plain ClientConfig",
+    ),
     (
         "command",
         "client",
@@ -209,10 +242,11 @@ fn order_problems(
 }
 
 const CLIENT: &[&str] = &[
-    "cli-core",
+    "botocore-runtime",
     "credentials",
     "crt",
     "endpoint-rules",
+    "http-wire",
     "jmespath",
     "model",
     "pytext",
@@ -227,7 +261,7 @@ const COMMAND: &[&str] = &[
     "model",
     "pyload",
 ];
-const CUSTOMIZATIONS: &[&str] = &["cli-core", "client", "model"];
+const CUSTOMIZATIONS: &[&str] = &["client", "model"];
 const MODEL_TOOLS: &[&str] = &[
     "awscli-argparse",
     "cli-core",
@@ -241,6 +275,7 @@ const SERVICE_ERRORS: &[&str] = &["cli-core", "client", "format", "model"];
 const SERVICE_COMMAND: &[&str] = &[
     "awscli-argparse",
     "awscli-config",
+    "botocore-runtime",
     "cli-core",
     "client",
     "command",
@@ -249,10 +284,12 @@ const SERVICE_COMMAND: &[&str] = &[
     "jmespath",
     "model",
     "service-errors",
+    "timestamp",
 ];
 const S3: &[&str] = &[
     "awscli-argparse",
     "awscli-config",
+    "botocore-runtime",
     "cli-core",
     "credentials",
     "crt",
@@ -266,6 +303,7 @@ const S3: &[&str] = &[
 const ROUTER: &[&str] = &[
     "awscli-argparse",
     "awscli-config",
+    "botocore-runtime",
     "cli-core",
     "command",
     "credentials",

@@ -16,7 +16,7 @@
 //! it does there; a page is returned as its value then.
 use crate::call::{Client, Prepared};
 use crate::error::{CallError, PaginationError};
-use cli_core::client_config::user_agent::{Feature, Features};
+use botocore_runtime::user_agent::{Feature, Features};
 use model::paginators::{Config, Expression};
 use model::pyrepr::{py_repr, py_str};
 use model::schema::ShapeType;

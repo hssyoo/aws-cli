@@ -11,8 +11,9 @@ publish.workspace = true
 testing = []
 
 [dependencies]
-cli-core = { path = "../cli-core" }
+botocore-runtime = { path = "../botocore-runtime" }
 credentials = { path = "../credentials" }
+http-wire = { path = "../http-wire" }
 crt = { path = "../crt" }
 # The rules engine every endpoint resolves with.
 endpoint-rules = { path = "../endpoint-rules" }
@@ -27,6 +28,9 @@ serde_json.workspace = true
 
 [dev-dependencies]
 awscli-argparse = { path = "../awscli-argparse", features = ["testing"] }
+# The CLI's settings and process environment, which the tests resolve into
+# a client's configuration and proxy routes.
+cli-core = { path = "../cli-core" }
 crt = { path = "../crt", features = ["loopback"] }
 model = { path = "../model", features = ["testing"] }
 pytext = { path = "../pytext", features = ["testing"] }

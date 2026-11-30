@@ -85,7 +85,8 @@ fn compressed_bundle_breaks_the_packer_invariant() {
     ignore = "opens a file without blocking, which Miri does not support"
 )]
 fn only_an_embedded_trust_takes_the_payload_bundle() {
-    use cli_core::client_config::{ClientConfig, Command, Resolved, Source, Trust};
+    use crate::client_config::{ClientConfig, Command};
+    use cli_core::client_config::{Resolved, Source, Trust};
     let pem = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
     let with = testing::blob(
         &[testing::entry(ENTRY_NAME, pem, flags::RESOURCE)],
@@ -135,7 +136,7 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
             },
             ..ClientConfig::new(Command::Ls)
         };
-        let context = cli_core::command::CommandContext {
+        let context = crate::command::CommandContext {
             env: &env,
             shared_files: &files,
             globals: &globals,

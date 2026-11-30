@@ -122,7 +122,7 @@ pub fn upload_size_warning(display: &Path) -> Vec<u8> {
         b"warning: File ".as_slice(),
         display.as_os_str().as_encoded_bytes(),
         b" exceeds s3 upload limit of ",
-        cli_core::output::format_size(MAX_UPLOAD_SIZE, true).as_bytes(),
+        crate::text::format_size(MAX_UPLOAD_SIZE, true).as_bytes(),
         b".",
     ]
     .concat()

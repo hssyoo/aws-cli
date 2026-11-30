@@ -2,6 +2,7 @@
 //! that all of a client's calls and pages share it. botocore's retry
 //! quota is per client (`RetryQuotaChecker`), so one built per call would
 //! give every call a full quota.
+use crate::admission::Unsupported;
 use crate::call::{Client, ClientParts};
 use crate::error::CallError;
 use crate::protocol::ClientProtocol;
@@ -14,22 +15,27 @@ use std::time::Duration;
 /// scope, its one retry strategy, its region and timeouts.
 ///
 /// # Errors
-/// `NoRegionError`, which botocore raises as it creates the client.
+/// [`Unsupported::RetryMode`] for a retry mode the client does not
+/// implement, and `NoRegionError`, which botocore raises as it creates the
+/// client.
 pub(crate) fn configure(
     parts: ClientParts,
     protocol: &'static dyn ClientProtocol,
 ) -> Result<Client, CallError> {
     // The built-in table only: no configured plugin exists yet.
     let plugins = ServicePlugins::for_service(parts.customizations, &[], &parts.service);
+    let retry_mode = parts.config.retry_mode;
+    if !retry_mode.is_implemented() {
+        return Err(CallError::Unsupported(Unsupported::RetryMode(retry_mode)));
+    }
     let max_attempts = parts
-        .settings
+        .config
         .max_attempts
-        .as_ref()
-        .map(|attempts| u32::try_from(attempts.value).unwrap_or(u32::MAX));
+        .map(|attempts| u32::try_from(attempts).unwrap_or(u32::MAX));
     let region = parts.endpoint.client_region(&parts.endpoints)?;
     let timeouts = Timeouts {
-        connect: timeout(parts.settings.connect_timeout_ms.value),
-        read: timeout(parts.settings.read_timeout_ms.value),
+        connect: timeout(parts.config.connect_timeout_ms),
+        read: timeout(parts.config.read_timeout_ms),
     };
     let service_id = parts.model.facts().hyphenized_service_id();
     let components = RuntimeComponents::new(
@@ -47,7 +53,7 @@ pub(crate) fn configure(
     Ok(Client {
         service: parts.service,
         model: parts.model,
-        settings: parts.settings,
+        config: parts.config,
         customizations: parts.customizations,
         parse: parts.parse,
         user_agent: parts.user_agent,

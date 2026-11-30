@@ -58,6 +58,9 @@ pub enum Unsupported {
     /// The operation's paginator entry, one the native paginator does not
     /// run.
     Paginator(Refused),
+    /// A retry mode the client does not implement
+    /// ([`botocore_runtime::retry::RetryMode::is_implemented`]).
+    RetryMode(botocore_runtime::retry::RetryMode),
 }
 
 impl std::fmt::Display for Unsupported {
@@ -77,6 +80,7 @@ impl std::fmt::Display for Unsupported {
             Self::Hook(reason) => write!(f, "a customization: {reason}"),
             Self::StartingToken(why) => write!(f, "a starting token with {why}"),
             Self::Paginator(refused) => refused.fmt(f),
+            Self::RetryMode(mode) => write!(f, "the {mode:?} retry mode"),
         }
     }
 }

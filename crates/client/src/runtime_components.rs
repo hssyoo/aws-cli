@@ -7,11 +7,11 @@
 //! schemes, identity, transport, runtime).
 //! Plugins configure a client by data ([`crate::runtime_plugin`]) and never
 //! receive the components.
-use crate::auth::{AUTH_SCHEMES, AuthScheme, AuthSchemeOptionResolver};
+use crate::auth::{AUTH_SCHEMES, AuthScheme, AuthSchemeId, AuthSchemeOptionResolver};
 use crate::credentials::CredentialSource;
 use crate::endpoint::{EndpointConfig, EndpointData, EndpointParams, ResolvedEndpoint};
 use crate::error::CallError;
-use crate::identity::ResolveIdentity;
+use crate::identity::{IdentityResolvers, ResolveIdentity};
 use crate::interceptors::InterceptorContext;
 use crate::protocol::ClientProtocol;
 use crate::retry::{Attempt, ErrorKind, RetryDecision, Standard};
@@ -77,8 +77,9 @@ pub struct RuntimeComponents {
     pub auth_scheme_option_resolver: AuthSchemeOptionResolver,
     /// The schemes an auth option is matched to, in order.
     pub auth_schemes: &'static [&'static dyn AuthScheme],
-    /// The credentials SigV4 signs with, asked on every attempt.
-    pub identity_resolver: Arc<dyn ResolveIdentity>,
+    /// Each scheme's identity resolver, asked on every attempt: the
+    /// credentials both SigV4 schemes sign with.
+    pub identity_resolvers: IdentityResolvers,
     pub http_client: Arc<dyn Transport>,
     pub runtime: Arc<dyn Runtime>,
     /// The interceptors, retry classifiers, long-polling scopes and
@@ -98,12 +99,22 @@ impl RuntimeComponents {
             retry_strategy,
             auth_scheme_option_resolver: AuthSchemeOptionResolver,
             auth_schemes: &AUTH_SCHEMES,
-            identity_resolver: parts.credentials,
+            identity_resolvers: identity_resolvers(parts.credentials),
             http_client: parts.transport,
             runtime: parts.runtime,
             plugins,
         }
     }
+}
+
+/// The resolvers of a client that signs with `credentials`.
+fn identity_resolvers(
+    credentials: Arc<dyn crate::credentials::CredentialSource>,
+) -> IdentityResolvers {
+    let credentials: Arc<dyn ResolveIdentity> = credentials;
+    IdentityResolvers::default()
+        .with(AuthSchemeId::SIGV4, Arc::clone(&credentials))
+        .with(AuthSchemeId::S3_SIGV4, credentials)
 }
 
 /// The standard strategy as `ClientArgsCreator` configures it: the user's

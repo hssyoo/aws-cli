@@ -226,6 +226,7 @@ pub fn reason(unsupported: &Unsupported) -> PythonReason {
         Unsupported::EndpointHeaders => PythonReason::EndpointHeaders,
         Unsupported::RegionPattern => PythonReason::RegionPattern,
         Unsupported::EndpointData => PythonReason::EndpointData,
+        Unsupported::RetryMode(_) => PythonReason::RetrySetting,
         Unsupported::Validation(_) => PythonReason::UnsupportedValue,
         Unsupported::Hook(_) => PythonReason::CustomizationHook,
         Unsupported::StartingToken(_) => PythonReason::StartingToken,

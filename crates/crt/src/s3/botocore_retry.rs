@@ -1,7 +1,7 @@
 //! The S3 client's parts of botocore's standard retries; the shared ones
-//! are [`cli_core::retry`]'s.
+//! are [`botocore_runtime::retry`]'s.
 use super::{INVALID_RESPONSE_STATUS_ERROR_CODE, TransferResult};
-pub(crate) use cli_core::retry::{ErrorKind, Quota, backoff_delay};
+pub(crate) use botocore_runtime::retry::{ErrorKind, Quota, backoff_delay};
 
 pub(crate) fn is_unmodeled_throttle(failure: &TransferResult, modeled: &[&[u8]]) -> bool {
     failure.error_code == INVALID_RESPONSE_STATUS_ERROR_CODE

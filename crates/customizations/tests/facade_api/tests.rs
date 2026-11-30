@@ -1,14 +1,14 @@
 //! Each façade function as a typed `fn` pointer, each struct by an
 //! exhaustive destructuring with typed fields, each enum by an exhaustive
 //! match. A few behaviours the frozen harnesses lean on are checked too.
-use cli_core::client_config::{Resolved, Source as SettingSource};
+use cli_core::client_config::{ClientSettings, Resolved, Source as SettingSource};
 use client::http::Method;
 use client::testing::facade::{
-    self, BlobHandler, CallError, Client, ClientCase, ClientSettings, Credentials, Customization,
-    Distribution, EndpointCase, EndpointData, FixedRuntime, Headers, Host, HttpRequest,
-    HttpResponse, InMemoryTransport, Keys, MemberInfo, Model, PaginationCase, ParseError,
-    ParseOptions, ProtocolHandle, SerializeError, Serialized, ServiceError, StartingToken,
-    Timestamp, TimestampHandler, UserAgentCase, Validated, Versions,
+    self, BlobHandler, CallError, Client, ClientCase, Credentials, Customization, Distribution,
+    EndpointCase, EndpointData, FixedRuntime, Headers, Host, HttpRequest, HttpResponse,
+    InMemoryTransport, Keys, MemberInfo, Model, PaginationCase, ParseError, ParseOptions,
+    ProtocolHandle, SerializeError, Serialized, ServiceError, StartingToken, Timestamp,
+    TimestampHandler, UserAgentCase, Validated, Versions,
 };
 use model::source::{DirSource, Source};
 use model::value::{Map, Value};
@@ -77,7 +77,7 @@ fn every_function_keeps_its_signature() {
     let _: fn(&Value) -> Out<Value, ParseError> = facade::botocore_blob;
 }
 
-fn client_case_fields(case: ClientCase) {
+fn client_case_fields(case: ClientCase<ClientSettings>) {
     let ClientCase {
         service,
         model,
@@ -176,7 +176,7 @@ fn enum_variants(validated: &Validated, credentials: &Credentials) -> usize {
 
 #[test]
 fn every_type_keeps_its_fields_and_variants() {
-    let _: fn(ClientCase) = client_case_fields;
+    let _: fn(ClientCase<ClientSettings>) = client_case_fields;
     let _: fn(EndpointCase, UserAgentCase, MemberInfo, PaginationCase, StartingToken, Keys) =
         other_fields;
     let _: fn(&Validated, &Credentials) -> usize = enum_variants;

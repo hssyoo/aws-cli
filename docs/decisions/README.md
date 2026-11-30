@@ -15,6 +15,7 @@ supersedes it.
 | [D6](d6-hook-ordering.md) | Built-ins run first within each ordering band |
 | [D7](d7-no-runtime-api-crate.md) | No separate runtime-API crate until a plugin API exists |
 | [D8](d8-own-codecs.md) | Our own codecs: bytes to a wire tree plus one schema walker |
+| [D9](d9-http-wire-crate.md) | The HTTP wire types and the one transport trait live in a leaf crate (supersedes part of D7) |
 | [P1](p1-byte-identity.md) | Byte identity with the Python CLI, relaxed only with a recorded reason |
 | [P2](p2-coverage-order.md) | Coverage order: protocols first, then the blockers that unlock most |
 | [P3](p3-no-command-adding-ports.md) | Commands a customization adds are not ported |

@@ -1198,7 +1198,7 @@ fn crt_entries_convert_to_typed_ls_entries() {
 }
 #[test]
 fn listings_pass_the_tier_as_an_explicit_memory_limit() {
-    use cli_core::client_config::{ClientConfig, Command};
+    use crate::client_config::{ClientConfig, Command};
     let client = ClientConfig::new(Command::Ls);
     let options = native::list_runtime_options(&client, crt::runtime::RuntimeOptions::default());
     assert_eq!(options.throughput_target_gbps, client.target_gbps.value);
@@ -1209,12 +1209,12 @@ fn listings_pass_the_tier_as_an_explicit_memory_limit() {
 fn run_failure_with(
     input: &Args,
     globals: &cli_core::command::Globals,
-    client: &cli_core::client_config::ClientConfig,
+    client: &crate::client_config::ClientConfig,
     payload: &[u8],
 ) -> (String, u8) {
     let env = std::collections::BTreeMap::<String, String>::new();
     let files = awscli_config::ParsedFiles::parse(Default::default());
-    let context = cli_core::command::CommandContext {
+    let context = crate::command::CommandContext {
         env: &env,
         shared_files: &files,
         globals,
@@ -1233,7 +1233,7 @@ fn run_failure_with(
     )
 }
 fn run_failure(paths: &str, region: &str) -> (String, u8) {
-    use cli_core::client_config::{ClientConfig, Command};
+    use crate::client_config::{ClientConfig, Command};
     let globals = cli_core::command::Globals {
         region: Some(region.into()),
         ..Default::default()
@@ -1268,7 +1268,7 @@ fn run_refuses_an_empty_region_before_the_target() {
 #[test]
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn run_reports_an_endpoint_rule_error_before_any_request() {
-    use cli_core::client_config::{ClientConfig, Command};
+    use crate::client_config::{ClientConfig, Command};
     let prefix = std::env::var_os("AWS_NATIVE_FALLBACK_PREFIX").unwrap();
     let payload = std::fs::read(std::path::Path::new(&prefix).join("awscli-v2.blob")).unwrap();
     let mut client = ClientConfig::new(Command::Ls);
@@ -1308,7 +1308,7 @@ fn run_reports_an_endpoint_rule_error_before_any_request() {
 #[test]
 #[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
 fn run_refuses_a_prefix_that_is_not_utf8_after_the_endpoint_rules() {
-    use cli_core::client_config::{ClientConfig, Command};
+    use crate::client_config::{ClientConfig, Command};
     use std::os::unix::ffi::OsStrExt;
     let prefix = std::env::var_os("AWS_NATIVE_FALLBACK_PREFIX").unwrap();
     let payload = std::fs::read(std::path::Path::new(&prefix).join("awscli-v2.blob")).unwrap();
@@ -1374,7 +1374,6 @@ fn a_runtime_failure_is_a_failed_request() {
 #[test]
 fn a_listing_reports_the_refresh_its_request_waited_for() -> Result<(), Box<dyn std::error::Error>>
 {
-    use crate::credentials::Chain;
     use cli_core::cli_error::CommandFailure;
     use crt::credentials::{Delegate, Query};
     let unsigned = || CommandFailure {
@@ -1384,7 +1383,7 @@ fn a_listing_reports_the_refresh_its_request_waited_for() -> Result<(), Box<dyn 
     let files = awscli_config::ParsedFiles::parse(awscli_config::Inputs::default());
     let profile = ::credentials::Profile::Ambient("default");
     let disabled = ("AWS_EC2_METADATA_DISABLED", "true");
-    let none = Chain::walk(
+    let none = crate::credentials::walk(
         &cli_core::SnapshotEnv::from_pairs([disabled]),
         &files,
         profile,
@@ -1403,7 +1402,7 @@ fn a_listing_reports_the_refresh_its_request_waited_for() -> Result<(), Box<dyn 
         ("AWS_CREDENTIAL_EXPIRATION", "2000-01-01T00:00:00Z"),
         disabled,
     ]);
-    let chain = Chain::walk(&expired, &files, profile)?;
+    let chain = crate::credentials::walk(&expired, &files, profile)?;
     let (answered, answers) = std::sync::mpsc::channel();
     chain.credentials(Query::new(move |view| {
         let _ = answered.send(view.is_some());

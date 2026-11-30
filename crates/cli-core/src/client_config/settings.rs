@@ -47,7 +47,7 @@ pub struct ClientSettings {
     pub execution_env: Option<Resolved<Vec<u8>>>,
     /// Whether any setting selects an endpoint URL for the service.
     pub endpoint_override: bool,
-    pub agentic_callers: user_agent::Features,
+    pub agentic_callers: botocore_runtime::user_agent::Features,
     /// The provider the credential chain answers from.
     pub credential_source: CredentialSource,
 }
@@ -71,39 +71,28 @@ impl ClientSettings {
             app_id: None,
             execution_env: None,
             endpoint_override: false,
-            agentic_callers: user_agent::Features::default(),
+            agentic_callers: botocore_runtime::user_agent::Features::default(),
             credential_source: CredentialSource::DefaultChain,
         }
     }
     /// The feature ids every client's requests register that the settings
-    /// decide: the agentic callers, a configured endpoint
-    /// (`ClientArgsCreator.compute_client_args`), and the two checksum modes
-    /// (`_register_checksum_config_feature_ids`), which every client
-    /// registers as it is built.
-    pub fn user_agent_features(&self) -> user_agent::Features {
-        use user_agent::Feature;
-        let mut features = self.agentic_callers;
-        if self.endpoint_override {
-            features.insert(Feature::EndpointOverride);
-        }
-        features.insert(match self.request_checksum.value {
-            ChecksumMode::WhenSupported => Feature::FlexibleChecksumsReqWhenSupported,
-            ChecksumMode::WhenRequired => Feature::FlexibleChecksumsReqWhenRequired,
-        });
-        features.insert(match self.response_checksum.value {
-            ChecksumMode::WhenSupported => Feature::FlexibleChecksumsResWhenSupported,
-            ChecksumMode::WhenRequired => Feature::FlexibleChecksumsResWhenRequired,
-        });
-        features
+    /// decide ([`botocore_runtime::config::client_features`]).
+    pub fn user_agent_features(&self) -> botocore_runtime::user_agent::Features {
+        botocore_runtime::config::client_features(
+            self.agentic_callers,
+            self.endpoint_override,
+            self.request_checksum.value,
+            self.response_checksum.value,
+        )
     }
     /// The feature ids the credential provider that answers registers
-    /// ([`user_agent::credential_features`]): none for a client that does not
+    /// ([`botocore_runtime::user_agent::credential_features`]): none for a client that does not
     /// sign.
-    pub fn credential_features(&self) -> &'static [user_agent::Feature] {
+    pub fn credential_features(&self) -> &'static [botocore_runtime::user_agent::Feature] {
         if !self.signing.value {
             return &[];
         }
-        user_agent::credential_features(self.credential_source.method())
+        botocore_runtime::user_agent::credential_features(self.credential_source.method())
     }
     /// The retry mode the client runs: the configured one, or botocore's
     /// `standard` (`ClientArgsCreator._compute_retry_mode`).
@@ -111,6 +100,33 @@ impl ClientSettings {
         self.retry_mode
             .clone()
             .unwrap_or(Resolved::new(RetryMode::Standard, Source::Default))
+    }
+}
+
+/// The client's plain configuration: the values of the settings it reads,
+/// without their sources, the command's lineage or the credential
+/// provider, which stay the CLI's.
+impl From<&ClientSettings> for botocore_runtime::config::ClientConfig {
+    fn from(settings: &ClientSettings) -> Self {
+        Self {
+            signing: settings.signing.value,
+            payload_signing: settings.payload_signing.as_ref().map(|v| v.value),
+            retry_mode: settings.retry_mode().value,
+            max_attempts: settings.max_attempts.as_ref().map(|v| v.value),
+            request_checksum: settings.request_checksum.value,
+            response_checksum: settings.response_checksum.value,
+            connect_timeout_ms: settings.connect_timeout_ms.value,
+            read_timeout_ms: settings.read_timeout_ms.value,
+            app_id: settings.app_id.as_ref().map(|v| v.value.clone()),
+            execution_env: settings.execution_env.as_ref().map(|v| v.value.clone()),
+            endpoint_override: settings.endpoint_override,
+            agentic_callers: settings.agentic_callers,
+        }
+    }
+}
+impl From<ClientSettings> for botocore_runtime::config::ClientConfig {
+    fn from(settings: ClientSettings) -> Self {
+        Self::from(&settings)
     }
 }
 
@@ -130,19 +146,16 @@ pub struct SettingsInputs<'a, E: EnvMap> {
     pub command: &'a str,
 }
 impl<'a, E: EnvMap> SettingsInputs<'a, E> {
-    pub(super) fn profile(&self) -> &'a OsStr {
+    pub fn profile(&self) -> &'a OsStr {
         aws_profile::select_or_default(self.env, self.globals.profile.as_deref())
     }
-    pub(super) fn property(&self, key: &str) -> Option<&'a str> {
+    pub fn property(&self, key: &str) -> Option<&'a str> {
         shared_config::profile_property(self.files, self.profile(), key)
     }
-    pub(super) fn nested(&self, key: &str) -> Option<&'a str> {
+    pub fn nested(&self, key: &str) -> Option<&'a str> {
         shared_config::profile_nested_property(self.files, self.profile(), "s3", key)
     }
-    pub(super) fn first_os(
-        &self,
-        field: Field,
-    ) -> Result<Option<Resolved<&'a OsStr>>, PythonReason> {
+    pub fn first_os(&self, field: Field) -> Result<Option<Resolved<&'a OsStr>>, PythonReason> {
         for &source in field.settings() {
             let value = match source {
                 Source::Env(name) => self.env.var_os(name),
@@ -161,7 +174,7 @@ impl<'a, E: EnvMap> SettingsInputs<'a, E> {
         }
         Ok(None)
     }
-    pub(super) fn first(&self, field: Field) -> Result<Option<Resolved<&'a str>>, PythonReason> {
+    pub fn first(&self, field: Field) -> Result<Option<Resolved<&'a str>>, PythonReason> {
         let Some(v) = self.first_os(field)? else {
             return Ok(None);
         };
@@ -186,7 +199,7 @@ pub fn resolve_settings<E: EnvMap>(
     resolve_client_arguments(inputs, &mut settings)?;
     s3_addressing_style(inputs)?;
     user_agent::resolve(inputs, &mut settings)?;
-    if settings.retry_mode().value == RetryMode::Adaptive {
+    if !settings.retry_mode().value.is_implemented() {
         return Err(PythonReason::RetrySetting);
     }
     if let Trust::File(path) = &settings.trust.value
@@ -198,7 +211,7 @@ pub fn resolve_settings<E: EnvMap>(
 }
 /// The settings before any is read, with the provider the credential chain
 /// would answer from.
-pub(super) fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings {
+pub fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings {
     let mut settings = ClientSettings::new(inputs.command);
     settings.credential_source =
         CredentialSource::select(inputs.env, inputs.files, inputs.globals.profile.as_deref());
@@ -208,7 +221,7 @@ pub(super) fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings
 /// bridge make for every client, in [`Field::ALL`] order: the retry
 /// settings, the checksum settings, the keepalive switch, the CA bundle,
 /// the proxy environment, then the endpoint variants, which never fail.
-pub(super) fn resolve_client_arguments<E: EnvMap>(
+pub fn resolve_client_arguments<E: EnvMap>(
     inputs: &SettingsInputs<'_, E>,
     settings: &mut ClientSettings,
 ) -> Result<(), PythonReason> {
@@ -250,7 +263,7 @@ pub(super) fn resolve_client_arguments<E: EnvMap>(
 /// `ClientArgsCreator.get_client_args`): `auto`, `virtual` or `path`, and
 /// any other value is InvalidS3AddressingStyleError. A profile `s3` key
 /// that is no block is no configuration (`SectionConfigProvider`).
-pub(super) fn s3_addressing_style<E: EnvMap>(
+pub fn s3_addressing_style<E: EnvMap>(
     inputs: &SettingsInputs<'_, E>,
 ) -> Result<Option<Resolved<AddressingStyle>>, PythonReason> {
     let key = S3_ENDPOINT_KEYS[0];
@@ -267,14 +280,14 @@ pub(super) fn s3_addressing_style<E: EnvMap>(
 }
 /// The reason a trust setting from `source` routes to Python with: the
 /// command line's flag is a global, any other a network setting.
-pub(super) fn trust_reason(source: Source) -> PythonReason {
+pub fn trust_reason(source: Source) -> PythonReason {
     if matches!(source, Source::Flag(_)) {
         PythonReason::PythonOnlyGlobal
     } else {
         PythonReason::NetworkSetting
     }
 }
-pub(super) fn resolve_globals(
+pub fn resolve_globals(
     settings: &mut ClientSettings,
     globals: &Globals,
 ) -> Result<(), PythonReason> {
@@ -414,11 +427,11 @@ fn resolve_trust_file<E: EnvMap>(
     settings.trust = Resolved::new(Trust::File(PathBuf::from(value.value)), value.source);
     Ok(())
 }
-pub(super) fn reject_blank(value: &Resolved<&OsStr>) -> PythonReason {
+pub fn reject_blank(value: &Resolved<&OsStr>) -> PythonReason {
     debug_assert!(is_blank_path(value.value));
     trust_reason(value.source)
 }
-pub(super) fn holds_only_certificates(directory: &Path, path: &Path) -> bool {
+pub fn holds_only_certificates(directory: &Path, path: &Path) -> bool {
     open_regular_file(directory, path).is_some_and(|file| {
         let reader = std::io::BufReader::with_capacity(ca_bundle::LINE_BUFFER_BYTES, file);
         ca_bundle::holds_only_certificates(reader)
@@ -467,7 +480,7 @@ pub(super) fn open_regular_file(directory: &Path, path: &Path) -> Option<std::fs
     let file = options.open(directory.join(path)).ok()?;
     file.metadata().ok()?.is_file().then_some(file)
 }
-pub(super) fn is_blank_path(path: &OsStr) -> bool {
+pub fn is_blank_path(path: &OsStr) -> bool {
     path.to_str().is_some_and(is_blank)
 }
 /// Whether `text.strip()` leaves nothing in Python, whose `str.isspace()`

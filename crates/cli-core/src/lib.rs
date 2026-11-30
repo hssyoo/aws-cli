@@ -1,7 +1,6 @@
 //! Shared command-line settings, formatting, and injected process inputs.
 
 pub mod aws_profile;
-pub mod botocore_error;
 pub mod cli_error;
 pub mod client_config;
 pub mod command;
@@ -15,7 +14,6 @@ mod passwd;
 pub mod proxy;
 pub mod random;
 pub mod region;
-pub mod retry;
 pub mod shared_config;
 #[cfg(any(windows, test))]
 mod snapshot_env;

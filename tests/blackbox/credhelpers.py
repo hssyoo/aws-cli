@@ -1913,3 +1913,92 @@ async def _imds_token_puts(
             for request in metadata.requests
             if request.method == "PUT"
         ]
+
+
+# A model operation signed with what the chain found: `sts
+# get-caller-identity`, which the generic service command runs natively and
+# the Python route through botocore.
+CALLER_IDENTITY_BODY: Final = b"Action=GetCallerIdentity&Version=2011-06-15"
+CALLER_IDENTITY: Final = {
+    "UserId": "AIDACKCEVSQ6C2EXAMPLE",
+    "Account": "123456789012",
+    "Arn": "arn:aws:iam::123456789012:user/tester",
+}
+
+
+def is_caller_identity(request: RecordedHTTPRequest) -> bool:
+    """Whether `request` is the GetCallerIdentity call."""
+    return (request.body or b"") == CALLER_IDENTITY_BODY
+
+
+def caller_identity_answer(inner: HandlerFactory | None = None) -> HandlerFactory:
+    """A handler answering GetCallerIdentity, and `inner`, or the 400
+    tripwire, for anything else."""
+
+    def factory() -> Handler:
+        delegate = inner() if inner is not None else None
+        body = (
+            f'<GetCallerIdentityResponse xmlns="{STS_NAMESPACE}">'
+            "<GetCallerIdentityResult>"
+            f"<Arn>{CALLER_IDENTITY['Arn']}</Arn>"
+            f"<UserId>{CALLER_IDENTITY['UserId']}</UserId>"
+            f"<Account>{CALLER_IDENTITY['Account']}</Account>"
+            "</GetCallerIdentityResult>"
+            "<ResponseMetadata><RequestId>r</RequestId></ResponseMetadata>"
+            "</GetCallerIdentityResponse>"
+        ).encode()
+
+        def handler(context: ResponderContext) -> ResponseSpec:
+            if is_caller_identity(context.request):
+                return HTTPResponse.raw(body, headers={"Content-Type": "text/xml"})
+            if delegate is not None:
+                return delegate(context)
+            return unexpected_request()
+
+        return handler
+
+    return factory
+
+
+def assert_identity_signed_with(
+    run: CliRun, access_key: str, token: str | None
+) -> None:
+    """The command printed the caller's identity, and its one
+    GetCallerIdentity call carries `access_key` and `token`."""
+    assert (run.returncode, run.stderr) == (0, b""), run.describe()
+    assert json.loads(run.stdout) == CALLER_IDENTITY, run.describe()
+    signed = [
+        (signed_access_key(raw), _header_text(raw, "x-amz-security-token"))
+        for raw in run.raw_requests
+        if is_caller_identity(raw)
+    ]
+    assert signed == [(access_key, token)], run.describe()
+
+
+def without_caller_identity(run: CliRun) -> CliRun:
+    """`run` with its GetCallerIdentity call left out: the provider's own
+    requests."""
+    kept = [
+        (request, raw)
+        for request, raw in zip(run.requests, run.raw_requests, strict=True)
+        if not is_caller_identity(raw)
+    ]
+    return replace(
+        run,
+        requests=tuple(request for request, _ in kept),
+        raw_requests=tuple(raw for _, raw in kept),
+    )
+
+
+def native_language(run: CliRun) -> bool:
+    """Whether the GetCallerIdentity call came from the native route, which
+    the User-Agent's language token names."""
+    agents = [
+        raw.headers.get("user-agent", "")
+        for raw in run.raw_requests
+        if is_caller_identity(raw)
+    ]
+    return bool(agents) and all(
+        any(token.startswith("lang/rust#") for token in agent.split())
+        for agent in agents
+    )

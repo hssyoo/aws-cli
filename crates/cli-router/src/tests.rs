@@ -534,7 +534,7 @@ fn native_rm(args: &[&str]) -> s3::rm::Args {
         Verdict::Native(native) => {
             assert_eq!(
                 native.client.command,
-                client_config::Command::Rm,
+                s3::client_config::Command::Rm,
                 "{args:?}"
             );
             assert!(native.client.persona.is_some(), "{args:?}");
@@ -604,7 +604,7 @@ fn native_sync(args: &[&str]) -> s3::sync::Args {
         Verdict::Native(native) => {
             assert_eq!(
                 native.client.command,
-                client_config::Command::Sync,
+                s3::client_config::Command::Sync,
                 "{args:?}"
             );
             assert!(native.client.persona.is_some(), "{args:?}");
@@ -731,7 +731,7 @@ fn native_mv(args: &[&str]) -> s3::mv::Args {
         Verdict::Native(native) => {
             assert_eq!(
                 native.client.command,
-                client_config::Command::Mv,
+                s3::client_config::Command::Mv,
                 "{args:?}"
             );
             assert!(native.client.persona.is_some(), "{args:?}");
@@ -2389,7 +2389,7 @@ fn endpoint_urls_only_python_reports_as_botocore_does_route_before_execution() {
 fn evaluate_locked(
     args: &[&str],
     files: &ParsedFiles,
-    platform: cli_core::client_config::Platform,
+    platform: s3::client_config::Platform,
     acquire_process_lock: impl FnOnce() -> bool,
 ) -> Verdict {
     let argv = args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -2428,13 +2428,13 @@ fn a_crt_process_lock_another_cli_holds_sends_cp_s_auto_personas_to_python() {
         "[profile crt]\ns3 =\n  preferred_transfer_client = crt\n",
         "[profile limited]\ns3 =\n  max_bandwidth = 1MB/s\n",
     ));
-    let tuned = cli_core::client_config::Platform {
+    let tuned = s3::client_config::Platform {
         optimized: true,
         recommended_gbps: Some(100.0),
     };
     let held = |args: &[&str], platform| evaluate_locked(args, &config, platform, || false);
     let running = Verdict::Python(PythonReason::CrtClientRunning);
-    for platform in [cli_core::client_config::Platform::default(), tuned] {
+    for platform in [s3::client_config::Platform::default(), tuned] {
         for argv in [
             &["s3", "cp", "a", "s3://b/k"][..],
             &["s3", "cp", "s3://b/k", "a"],
@@ -2448,7 +2448,7 @@ fn a_crt_process_lock_another_cli_holds_sends_cp_s_auto_personas_to_python() {
     }
     let limited = ["--profile", "limited", "s3", "cp", "a", "s3://b/k"];
     assert_eq!(
-        held(&limited, cli_core::client_config::Platform::default()),
+        held(&limited, s3::client_config::Platform::default()),
         Verdict::Python(PythonReason::TransferSetting)
     );
     assert_eq!(held(&limited, tuned), running);
@@ -2464,7 +2464,7 @@ fn only_a_transfer_the_native_crt_client_runs_takes_the_crt_process_lock() {
     ));
     let acquisitions = std::cell::Cell::new(0);
     let counted = |args: &[&str]| {
-        let platform = cli_core::client_config::Platform::default();
+        let platform = s3::client_config::Platform::default();
         evaluate_locked(args, &config, platform, || {
             acquisitions.set(acquisitions.get() + 1);
             true

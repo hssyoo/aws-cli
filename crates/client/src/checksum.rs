@@ -26,11 +26,11 @@
 //! request feature id the `User-Agent` cannot yet send (every algorithm's
 //! but CRC-64/NVME's).
 use crate::admission::Unsupported;
+use crate::config::{ChecksumMode, ClientConfig};
 use crate::error::CallError;
 use crate::hooks::HookError;
 use crate::http::{Headers, HttpRequest, HttpResponse};
-use cli_core::client_config::user_agent::{Feature, Features};
-use cli_core::client_config::{ChecksumMode, ClientSettings};
+use botocore_runtime::user_agent::{Feature, Features};
 use model::schema::{OperationSchema, ShapeType};
 use model::value::{Map, Value};
 
@@ -150,7 +150,7 @@ fn refused() -> CallError {
 /// defaults to `ENABLED`.
 pub fn default_validation_mode(
     operation: OperationSchema<'_>,
-    settings: &ClientSettings,
+    settings: &ClientConfig,
     input: &mut Value,
 ) {
     let member = operation
@@ -159,7 +159,7 @@ pub fn default_validation_mode(
     let Some(member) = member else {
         return;
     };
-    if settings.response_checksum.value != ChecksumMode::WhenSupported {
+    if settings.response_checksum != ChecksumMode::WhenSupported {
         return;
     }
     if *input == Value::Null {
@@ -181,7 +181,7 @@ pub fn default_validation_mode(
 /// support, and a refusal of what this module leaves to Python.
 pub fn resolve(
     operation: OperationSchema<'_>,
-    settings: &ClientSettings,
+    settings: &ClientConfig,
     input: &Value,
     headers: &Headers,
     url: &str,
@@ -205,7 +205,7 @@ fn checksum_header(name: &str) -> Option<&str> {
 /// `resolve_request_checksum_algorithm`.
 fn request_algorithm(
     operation: OperationSchema<'_>,
-    settings: &ClientSettings,
+    settings: &ClientConfig,
     input: &Value,
     headers: &Headers,
     url: &str,
@@ -235,7 +235,7 @@ fn request_algorithm(
             algorithm_header: None,
         }
     } else if required
-        || (member.is_some() && settings.request_checksum.value == ChecksumMode::WhenSupported)
+        || (member.is_some() && settings.request_checksum == ChecksumMode::WhenSupported)
     {
         RequestChecksum {
             algorithm: Algorithm::Crc64Nvme,

@@ -18,21 +18,26 @@ use std::time::SystemTime;
 
 mod expiration;
 mod fetch;
-mod location;
 mod repr;
 mod settings;
 
+#[doc(inline)]
+pub use fetch::Fetcher;
+pub(crate) use fetch::Request;
 pub(crate) use fetch::raised;
 #[doc(inline)]
-pub use fetch::{Fetcher, Request, Response, Transport, TransportError};
-#[doc(inline)]
-pub use location::Location;
 pub(crate) use repr::text as repr_text;
 #[doc(inline)]
 pub use settings::{InstanceMetadataSettings, Timeout};
-pub(crate) use settings::{VARIABLES, masked};
+pub(crate) use settings::{PROFILE_KEYS, VARIABLES, masked};
 
 const METHOD: &str = "iam-role";
+
+/// botocore's `session.user_agent(truncate=True)`, which its fetcher sends
+/// (`create_credential_resolver`).
+pub(crate) fn user_agent() -> String {
+    format!("aws-cli/{}", cli_core::AWS_CLI_VERSION)
+}
 const DISABLED: &str = "AWS_EC2_METADATA_DISABLED";
 
 /// What the service returned for the instance's role: botocore's metadata

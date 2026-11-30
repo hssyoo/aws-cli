@@ -16,7 +16,7 @@ use crate::codec::cbor::{CBOR, CborCodec, CborCursor, Item, decode};
 use crate::codec::value::write_value;
 use crate::error::{ParseError, SerializeError, ServiceError};
 use crate::http::{Headers, HttpResponse, Method};
-use cli_core::client_config::user_agent::{Feature, Features};
+use botocore_runtime::user_agent::{Feature, Features};
 use model::schema::{Flag, OperationSchema, Schema, ShapeType, TraitId, TypeRegistry, traits};
 use model::serde::{Codec, ShapeDeserializer};
 use model::shapes::Model;
