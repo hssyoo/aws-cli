@@ -9,7 +9,8 @@
 //! one retry strategy (and so the one quota) all of the client's calls and
 //! pages share, the region (`NoRegionError`) and the timeouts, held as the
 //! client's [`crate::runtime_components`]. Operation scope is a filter
-//! each phase applies, not a configuration of its own (decision D3, docs/decisions).
+//! each phase applies, not a configuration of its own, so a client's
+//! customizations are all known before its first call.
 //!
 //! [`prepare`] (no identity, no transport; it may leave the call to the
 //! Python route):

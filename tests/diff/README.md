@@ -154,6 +154,20 @@ oracle) a listed refusal is only counted. The report also
 counts each side's signatures by verdict, and a bad one on either side, the
 row native or not, is `sig:bad:<side>`, a mismatch no entry covers.
 
+## What the oracle cannot see
+
+`--oracle` compares two routes of one binary: candidate:native against
+candidate:python, whose Python route runs the in-tree botocore embedded in
+the same launcher. A difference both routes share is invisible to it:
+anything the launcher does before it routes (argument and environment
+handling, the embedded interpreter's setup, exit-status mapping), a
+difference between the vendored `aws-cli/` tree and the released CLI, and
+a packaging difference. The blackbox run covers part of this, against the
+public CLI's own suite (`tests/blackbox/upstream-failures.txt` lists what
+that CLI fails), and `failures.txt` records the launcher differences it
+finds. A side may be any binary's path, but no gate runs a released Python
+CLI as a side, and whether one runs cleanly under the harness is untested.
+
 ## Known differences
 
 `known-differences.json` lists the differences accepted: each entry has a
