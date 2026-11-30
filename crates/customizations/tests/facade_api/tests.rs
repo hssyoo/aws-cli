@@ -4,11 +4,11 @@
 use cli_core::client_config::{ClientSettings, Resolved, Source as SettingSource};
 use client::http::Method;
 use client::testing::facade::{
-    self, BlobHandler, CallError, Client, ClientCase, Credentials, Customization, Distribution,
-    EndpointCase, EndpointData, FixedRuntime, Headers, Host, HttpRequest, HttpResponse,
-    InMemoryTransport, Keys, MemberInfo, Model, PaginationCase, ParseError, ParseOptions,
-    ProtocolHandle, SerializeError, Serialized, ServiceError, StartingToken, Timestamp,
-    TimestampHandler, UserAgentCase, Validated, Versions,
+    self, BlobHandler, CallError, Client, ClientCase, ClientConfig, Credentials, Customization,
+    Distribution, EndpointCase, EndpointData, FixedRuntime, Headers, Host, HttpRequest,
+    HttpResponse, InMemoryTransport, Keys, MemberInfo, Model, PaginationCase, ParseError,
+    ParseOptions, ProtocolHandle, SerializeError, Serialized, ServiceError, StartingToken,
+    Timestamp, TimestampHandler, UserAgentCase, Validated, Versions,
 };
 use model::source::{DirSource, Source};
 use model::value::{Map, Value};
@@ -77,7 +77,7 @@ fn every_function_keeps_its_signature() {
     let _: fn(&Value) -> Out<Value, ParseError> = facade::botocore_blob;
 }
 
-fn client_case_fields(case: ClientCase<ClientSettings>) {
+fn client_case_fields(case: ClientCase) {
     let ClientCase {
         service,
         model,
@@ -92,8 +92,7 @@ fn client_case_fields(case: ClientCase<ClientSettings>) {
         user_agent,
     } = case;
     let _: (String, Arc<Model>, EndpointData, EndpointCase) = (service, model, endpoints, endpoint);
-    let _: (ClientSettings, Credentials, Arc<InMemoryTransport>) =
-        (settings, credentials, transport);
+    let _: (ClientConfig, Credentials, Arc<InMemoryTransport>) = (settings, credentials, transport);
     let _: (
         Timestamp,
         f64,
@@ -176,7 +175,7 @@ fn enum_variants(validated: &Validated, credentials: &Credentials) -> usize {
 
 #[test]
 fn every_type_keeps_its_fields_and_variants() {
-    let _: fn(ClientCase<ClientSettings>) = client_case_fields;
+    let _: fn(ClientCase) = client_case_fields;
     let _: fn(EndpointCase, UserAgentCase, MemberInfo, PaginationCase, StartingToken, Keys) =
         other_fields;
     let _: fn(&Validated, &Credentials) -> usize = enum_variants;
@@ -416,7 +415,7 @@ fn a_retried_call_reports_its_retry_attempts() -> Result<()> {
             region: Some("us-west-2".to_owned()),
             ..EndpointCase::default()
         },
-        settings,
+        settings: service_command::client_config(&settings),
         credentials: Credentials::Static {
             keys: Keys {
                 access_key_id: "AKIDEXAMPLE".to_owned(),

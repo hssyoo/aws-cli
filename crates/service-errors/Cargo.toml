@@ -15,6 +15,7 @@ model = { path = "../model" }
 [dev-dependencies]
 client = { path = "../client", features = ["testing"] }
 credentials = { path = "../credentials" }
+service-command = { path = "../service-command" }
 timestamp = { path = "../timestamp" }
 
 [lints]

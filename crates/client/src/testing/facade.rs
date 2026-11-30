@@ -538,15 +538,15 @@ pub struct UserAgentCase {
 
 /// A client as the CLI builds one, over an in-memory transport and a fixed
 /// clock, with botocore's parser defaults. `settings` is the client's
-/// configuration or what converts into it, such as the CLI's resolved
-/// settings.
+/// configuration; the CLI resolves its settings into one
+/// (`service_command::client_config`).
 #[derive(Debug)]
-pub struct ClientCase<S = ClientConfig> {
+pub struct ClientCase {
     pub service: String,
     pub model: Arc<Model>,
     pub endpoints: EndpointData,
     pub endpoint: EndpointCase,
-    pub settings: S,
+    pub settings: ClientConfig,
     pub credentials: Credentials,
     pub transport: Arc<InMemoryTransport>,
     pub now: Timestamp,
@@ -559,7 +559,7 @@ pub struct ClientCase<S = ClientConfig> {
 ///
 /// # Errors
 /// What `Client::new` refuses.
-pub fn client_case<S: Into<ClientConfig>>(case: ClientCase<S>) -> Result<Client, CallError> {
+pub fn client_case(case: ClientCase) -> Result<Client, CallError> {
     let endpoint = EndpointConfig::new(&EndpointInputs {
         region: case.endpoint.region.as_deref(),
         use_fips: case.endpoint.use_fips,
@@ -573,7 +573,7 @@ pub fn client_case<S: Into<ClientConfig>>(case: ClientCase<S>) -> Result<Client,
         model: case.model,
         endpoints: case.endpoints,
         endpoint,
-        config: case.settings.into(),
+        config: case.settings,
         credentials: Arc::new(case.credentials),
         transport: case.transport,
         runtime: Arc::new(FixedRuntime::new(case.now, case.random)),

@@ -19,6 +19,52 @@ fn trust_follows_the_setting_and_the_payload() {
     );
 }
 
+/// Unconfigured settings are botocore's defaults, which the client's
+/// `Default` states too, and each configured value reaches the client
+/// without its source.
+#[test]
+fn the_client_config_holds_each_setting_value() {
+    use cli_core::client_config::{ChecksumMode, Resolved, Source};
+    let settings = ClientSettings::new("zquery.get-thing");
+    assert_eq!(client_config(&settings), client::ClientConfig::default());
+    let mut settings = settings;
+    let env = Source::Env("ANY");
+    settings.signing = Resolved::new(false, Source::Flag("--no-sign-request"));
+    settings.payload_signing = Some(Resolved::new(false, env));
+    settings.retry_mode = Some(Resolved::new(
+        botocore_runtime::retry::RetryMode::Adaptive,
+        env,
+    ));
+    settings.max_attempts = Some(Resolved::new(7, env));
+    settings.request_checksum = Resolved::new(ChecksumMode::WhenRequired, env);
+    settings.response_checksum = Resolved::new(ChecksumMode::WhenRequired, env);
+    settings.connect_timeout_ms = Resolved::new(1, env);
+    settings.read_timeout_ms = Resolved::new(2, env);
+    settings.app_id = Some(Resolved::new(b"app".to_vec(), env));
+    settings.execution_env = Some(Resolved::new(b"exec".to_vec(), env));
+    settings.endpoint_override = true;
+    settings
+        .agentic_callers
+        .insert(botocore_runtime::user_agent::Feature::RetryModeStandard);
+    assert_eq!(
+        client_config(&settings),
+        client::ClientConfig {
+            signing: false,
+            payload_signing: Some(false),
+            retry_mode: botocore_runtime::retry::RetryMode::Adaptive,
+            max_attempts: Some(7),
+            request_checksum: ChecksumMode::WhenRequired,
+            response_checksum: ChecksumMode::WhenRequired,
+            connect_timeout_ms: 1,
+            read_timeout_ms: 2,
+            app_id: Some(b"app".to_vec()),
+            execution_env: Some(b"exec".to_vec()),
+            endpoint_override: true,
+            agentic_callers: settings.agentic_callers,
+        }
+    );
+}
+
 /// A scratch directory holding a `credential_process` that records each
 /// run in `runs` and fails, and the shared files that configure it.
 #[cfg(unix)]

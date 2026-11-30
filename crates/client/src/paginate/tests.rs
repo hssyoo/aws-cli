@@ -11,7 +11,6 @@ use crate::endpoint::{EndpointConfig, EndpointData, EndpointInputs};
 use crate::http::{Headers, HttpResponse};
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use botocore_runtime::user_agent::{Host, Versions};
-use cli_core::client_config::ClientSettings;
 use model::shapes::Model;
 use std::sync::Arc;
 
@@ -105,7 +104,7 @@ fn fixture() -> TestResult<Fixture> {
             signing: true,
             ..EndpointInputs::default()
         }),
-        config: ClientSettings::new("zfake.list").into(),
+        config: crate::config::ClientConfig::default(),
         credentials: Arc::new(Keys),
         transport: transport.clone(),
         runtime: Arc::new(FixedRuntime::new(now, 0.0)),

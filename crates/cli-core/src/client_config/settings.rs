@@ -96,33 +96,6 @@ impl ClientSettings {
     }
 }
 
-/// The client's plain configuration: the values of the settings it reads,
-/// without their sources, the command's lineage or the credential
-/// provider, which stay the CLI's.
-impl From<&ClientSettings> for botocore_runtime::config::ClientConfig {
-    fn from(settings: &ClientSettings) -> Self {
-        Self {
-            signing: settings.signing.value,
-            payload_signing: settings.payload_signing.as_ref().map(|v| v.value),
-            retry_mode: settings.retry_mode().value,
-            max_attempts: settings.max_attempts.as_ref().map(|v| v.value),
-            request_checksum: settings.request_checksum.value,
-            response_checksum: settings.response_checksum.value,
-            connect_timeout_ms: settings.connect_timeout_ms.value,
-            read_timeout_ms: settings.read_timeout_ms.value,
-            app_id: settings.app_id.as_ref().map(|v| v.value.clone()),
-            execution_env: settings.execution_env.as_ref().map(|v| v.value.clone()),
-            endpoint_override: settings.endpoint_override,
-            agentic_callers: settings.agentic_callers,
-        }
-    }
-}
-impl From<ClientSettings> for botocore_runtime::config::ClientConfig {
-    fn from(settings: ClientSettings) -> Self {
-        Self::from(&settings)
-    }
-}
-
 /// What the settings are resolved from, for a client of one service.
 #[derive(Debug)]
 pub struct SettingsInputs<'a, E: EnvMap> {

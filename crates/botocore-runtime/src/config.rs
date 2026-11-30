@@ -1,8 +1,7 @@
-//! What a botocore client is built from (`botocore.config.Config` and the
-//! session's scoped configuration), as plain values: the settings the
-//! native model client reads, without a record of where each came from or
-//! of the command that asked for the client.
-use crate::retry::RetryMode;
+//! botocore's client configuration behaviour (`botocore.config.Config` and
+//! the session's scoped configuration): the checksum modes, the default
+//! timeouts, and the User-Agent feature ids a client's settings decide.
+//! The model client's record of those settings is `client::ClientConfig`.
 use crate::user_agent::{Feature, Features};
 
 /// `request_checksum_calculation` and `response_checksum_validation`.
@@ -13,43 +12,9 @@ pub enum ChecksumMode {
     WhenRequired,
 }
 
-/// A client's settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClientConfig {
-    /// Whether requests are signed: `--no-sign-request` turns it off.
-    pub signing: bool,
-    /// The `s3` block's `payload_signing_enabled`, when set.
-    pub payload_signing: Option<bool>,
-    /// The retry mode the client runs.
-    pub retry_mode: RetryMode,
-    /// `max_attempts`, when configured.
-    pub max_attempts: Option<u64>,
-    pub request_checksum: ChecksumMode,
-    pub response_checksum: ChecksumMode,
-    /// The connect and read timeouts in milliseconds, 0 for none.
-    pub connect_timeout_ms: u32,
-    pub read_timeout_ms: u32,
-    /// `user_agent_appid` and `AWS_EXECUTION_ENV`, as the User-Agent
-    /// reports them.
-    pub app_id: Option<Vec<u8>>,
-    pub execution_env: Option<Vec<u8>>,
-    /// Whether an endpoint is configured for the client's service.
-    pub endpoint_override: bool,
-    /// The agentic callers the environment names.
-    pub agentic_callers: Features,
-}
-
-impl ClientConfig {
-    /// The User-Agent feature ids the settings decide ([`client_features`]).
-    pub fn user_agent_features(&self) -> Features {
-        client_features(
-            self.agentic_callers,
-            self.endpoint_override,
-            self.request_checksum,
-            self.response_checksum,
-        )
-    }
-}
+/// The connect and read timeouts, in milliseconds, when nothing configures
+/// them: botocore's `DEFAULT_TIMEOUT` of 60 s (endpoint.py).
+pub const DEFAULT_TIMEOUT_MS: u32 = 60_000;
 
 /// The feature ids every client's requests register that its settings
 /// decide: the agentic callers, a configured endpoint

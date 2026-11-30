@@ -607,7 +607,7 @@ impl ServiceInvocation {
             model: Arc::clone(&self.model),
             endpoints: self.admitted.endpoints.clone(),
             endpoint,
-            config: client::ClientConfig::from(settings),
+            config: client_config(settings),
             credentials,
             transport,
             runtime: Arc::new(crate::runtime::SystemRuntime::new(
@@ -713,6 +713,26 @@ fn credentials(
 /// Python's UTF-8 mode, which `PYTHONUTF8=1` turns on.
 fn utf8_mode(env: &cli_core::SnapshotEnv) -> bool {
     env.var_os("PYTHONUTF8").is_some_and(|value| value == "1")
+}
+
+/// The client's plain configuration from the CLI's resolved settings: the
+/// value of each setting the client reads, without its source, the
+/// command's lineage or the credential provider, which stay the CLI's.
+pub fn client_config(settings: &ClientSettings) -> client::ClientConfig {
+    client::ClientConfig {
+        signing: settings.signing.value,
+        payload_signing: settings.payload_signing.as_ref().map(|v| v.value),
+        retry_mode: settings.retry_mode().value,
+        max_attempts: settings.max_attempts.as_ref().map(|v| v.value),
+        request_checksum: settings.request_checksum.value,
+        response_checksum: settings.response_checksum.value,
+        connect_timeout_ms: settings.connect_timeout_ms.value,
+        read_timeout_ms: settings.read_timeout_ms.value,
+        app_id: settings.app_id.as_ref().map(|v| v.value.clone()),
+        execution_env: settings.execution_env.as_ref().map(|v| v.value.clone()),
+        endpoint_override: settings.endpoint_override,
+        agentic_callers: settings.agentic_callers,
+    }
 }
 
 /// What the client trusts: a configured bundle, else the payload's, else

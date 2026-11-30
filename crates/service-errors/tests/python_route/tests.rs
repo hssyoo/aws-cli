@@ -194,7 +194,7 @@ fn native_error(case: &Value) -> TestResult<(CallError, Arc<Model>)> {
             use_fips: case.get("fips").map(|_| true),
             use_dual_stack: case.get("dual_stack").map(|_| true),
         },
-        settings,
+        settings: service_command::client_config(&settings),
         credentials: keys(case.get("no_credentials").is_none()),
         transport,
         now: timestamp::Timestamp::from_unix_seconds(1_440_938_160).ok_or("epoch")?,
