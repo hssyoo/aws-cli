@@ -9,7 +9,7 @@
 use std::any::Any;
 use std::time::Duration;
 
-pub use crate::hooks::SettingDefault;
+use crate::hooks::SettingDefault;
 
 /// The state a call's interceptors share (the SRA's `interceptor_state`,
 /// botocore's request `context`): one value per type, made from its

@@ -1,6 +1,6 @@
-//! The keys of a service description the C2J readers (the arena and the
-//! C2J front-end) interpret, and the keys they may leave alone because no
-//! code on botocore's call path reads them. Any other key is recorded as
+//! The keys of a service description the C2J front-end interprets, and the
+//! keys it may leave alone because no code on botocore's call path reads
+//! them. Any other key is recorded as
 //! [`Uninterpreted`], so a client can refuse an operation that reaches one
 //! instead of silently ignoring what botocore would act on.
 //!
@@ -15,7 +15,7 @@ use serde_json::{Map, Value as Json};
 
 type Object = Map<String, Json>;
 
-/// Top-level keys of `service-2.json` the arena reads.
+/// Top-level keys of `service-2.json` the front-end reads.
 pub(crate) const DOCUMENT: &[&str] = &["metadata", "operations", "shapes", "clientContextParams"];
 /// Top-level keys no call reads: `documentation` (`ServiceModel.
 /// documentation`, for docs), `version` (the description's format, which
@@ -30,7 +30,7 @@ pub(crate) const DOCUMENT_IGNORED: &[&str] = &[
     "deprecatedMessage",
 ];
 
-/// `metadata` keys the arena reads (`ServiceModel.metadata` and the
+/// `metadata` keys the front-end reads (`ServiceModel.metadata` and the
 /// attributes over it).
 pub(crate) const METADATA: &[&str] = &[
     "apiVersion",
@@ -62,7 +62,7 @@ pub(crate) const METADATA_IGNORED: &[&str] = &[
     "checksumFormat",
 ];
 
-/// Operation keys the arena reads (`OperationModel`).
+/// Operation keys the front-end reads (`OperationModel`).
 pub(crate) const OPERATION: &[&str] = &[
     "name",
     "http",
@@ -96,7 +96,7 @@ pub(crate) const OPERATION_IGNORED: &[&str] = &[
     "readonly",
 ];
 
-/// The keys of an operation's nested objects the arena reads, and those
+/// The keys of an operation's nested objects the front-end reads, and those
 /// no call reads: `http.responseCode`, which botocore's parsers never
 /// read (they take the response's status).
 pub(crate) const OPERATION_NESTED: &[(&str, &[&str], &[&str])] = &[
@@ -117,7 +117,7 @@ pub(crate) const OPERATION_NESTED: &[(&str, &[&str], &[&str])] = &[
 ];
 pub(crate) const HTTP_IGNORED: &[&str] = &["responseCode"];
 
-/// Shape keys the arena reads besides its traits: the type and children.
+/// Shape keys the front-end reads besides its traits: the type and children.
 pub(crate) const SHAPE: &[&str] = &["type", "members", "member", "key", "value"];
 /// Shape keys no call reads: `documentation` (`Shape.documentation`, for
 /// docs) and `deprecatedMessage`, `deprecatedSince`, `box`, `fault`,

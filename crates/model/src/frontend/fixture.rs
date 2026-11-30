@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 type Object = Map<String, Json>;
 
-/// The front-end's name, as `ModelFrontEnd::name` will give it.
+/// The front-end's name.
 pub const NAME: &str = "fixture";
 
 /// Why a model cannot be read.
@@ -161,8 +161,7 @@ impl Overlay {
     }
 }
 
-/// `ModelFrontEnd::load(FrontEndInput::Bytes)` for a Smithy JSON AST: the
-/// schemas, with no botocore metadata (the [`Overlay`] carries it).
+/// The schemas of a Smithy JSON AST, with no botocore metadata (the [`Overlay`] carries it).
 pub fn load(bytes: &[u8]) -> Result<SchemaSet, FixtureError> {
     let ast: Json = serde_json::from_slice(bytes).map_err(|e| FixtureError(e.to_string()))?;
     build(&ast)

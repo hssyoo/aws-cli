@@ -7,10 +7,11 @@
 //! (`ServicePlugins::for_service`).
 #![forbid(unsafe_code)]
 use cli_core::cli_error::PythonReason;
-use client::hooks::{Basis, Customization, HookError, Refusal, Scope, SettingDefault};
+use client::hooks::{Basis, HookError, Refusal, Scope, SettingDefault};
 use client::interceptors::InterceptorContext;
 use client::retry::{Attempt, RetryDecision};
 use client::runtime_components::ClassifyRetry;
+use client::runtime_plugin::Customization;
 use std::time::Duration;
 
 /// A basis implemented at the Rust item `at`.

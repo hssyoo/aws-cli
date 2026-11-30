@@ -140,7 +140,10 @@ fn verify_reservations(state: &State, expected: &[[usize; 4]; 3]) {
             assert_eq!(slot.node_index, shard);
         }
     }
-    assert_eq!(state.reserved_bytes, expected.iter().flatten().sum());
+    assert_eq!(
+        state.reserved_bytes,
+        expected.iter().flatten().sum::<usize>()
+    );
     assert_eq!(state.allocated_bytes, 0);
 }
 

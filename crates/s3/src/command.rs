@@ -78,7 +78,10 @@ pub fn copy_runtime_options(
         .map(str::to_owned);
     options.proxy_bypass_netloc = proxies.bypass(netloc).then(|| netloc.to_owned());
     options.region = region.to_owned();
-    options.signing_region = endpoint.signing_region;
+    // The rules' signing region, else the region a FIPS pseudo-region
+    // names, which botocore's client signs with.
+    options.signing_region =
+        (endpoint.signing_region).or_else(|| crate::endpoint::fips_pseudo_region(region));
     options.endpoint_url = endpoint_url;
     options.credentials = credentials;
     embedded_ca(context, &mut options);
@@ -304,7 +307,7 @@ pub fn client_options(
             client,
             &user_agent::host(),
             user_agent::distribution().as_ref(),
-            user_agent_versions(),
+            cli_core::client_config::user_agent::Versions::NATIVE,
             uploads,
         ),
         ..Default::default()
@@ -325,7 +328,7 @@ pub fn listing_user_agent(client: &cli_core::client_config::ClientConfig) -> Str
         &inputs,
         &user_agent::host(),
         user_agent::distribution().as_ref(),
-        user_agent_versions(),
+        cli_core::client_config::user_agent::Versions::NATIVE,
     )
 }
 
@@ -350,18 +353,8 @@ pub fn source_delete_user_agent(client: &cli_core::client_config::ClientConfig) 
         &inputs,
         &user_agent::host(),
         user_agent::distribution().as_ref(),
-        user_agent_versions(),
+        cli_core::client_config::user_agent::Versions::NATIVE,
     )
-}
-
-/// The versions every native client's User-Agent names: this CLI's, the
-/// CRT's it was built with, and the compiler's.
-pub fn user_agent_versions() -> cli_core::client_config::user_agent::Versions<'static> {
-    cli_core::client_config::user_agent::Versions {
-        cli: cli_core::AWS_CLI_VERSION,
-        crt: env!("AWSCRT_VERSION"),
-        rust: env!("RUST_VERSION"),
-    }
 }
 
 #[cfg(test)]

@@ -23,6 +23,30 @@ pub(crate) fn prepare(
     input: Value,
     extra: Features,
 ) -> Result<Prepared, CallError> {
+    prepare_for(client, operation, input, extra, None)
+}
+
+/// [`prepare`] with the account id `account_id` already known, as the
+/// deferred one would give it: the request [`super::send`] reassembles
+/// must equal this one's.
+#[cfg(test)]
+pub(crate) fn prepare_with_account_id(
+    client: &Client,
+    operation: &str,
+    input: Value,
+    extra: Features,
+    account_id: &str,
+) -> Result<Prepared, CallError> {
+    prepare_for(client, operation, input, extra, Some(account_id))
+}
+
+fn prepare_for(
+    client: &Client,
+    operation: &str,
+    input: Value,
+    extra: Features,
+    account_id: Option<&str>,
+) -> Result<Prepared, CallError> {
     let operation = find(&client.model, operation)?;
     admit(client, operation)?;
     let mut ctx = InterceptorContext::new(&client.service, client.service_id.as_deref(), operation);
@@ -30,15 +54,18 @@ pub(crate) fn prepare(
     modify_before_serialization(client, &mut ctx, &mut input)?;
     fill_idempotency_tokens(client, operation, &mut input);
     checksum::default_validation_mode(operation, &client.settings, &mut input);
-    let (endpoint, mut features) = resolve_endpoint(client, &mut ctx, &input, None)?;
-    features.extend(extra.iter());
+    let (endpoint, endpoint_features) = resolve_endpoint(client, &mut ctx, &input, account_id)?;
     let serialized = serialize(client, operation, &input)?;
-    features.extend(client.components.protocol.user_agent_features().iter());
-    features.extend(resolve_checksums(client, &mut ctx, &input, &serialized, &endpoint)?.iter());
-    let mut request = apply_endpoint(client, &serialized, &endpoint.url, features)?;
-    modify_before_retry_loop(client, &mut ctx, &mut request)?;
-    apply_checksums(&mut ctx, &mut request);
-    let auth = resolve_auth_scheme(client, operation, &endpoint)?;
+    let parts = Parts {
+        input: &input,
+        serialized: &serialized,
+        extra,
+    };
+    let Assembled {
+        request,
+        auth,
+        features,
+    } = assemble(client, &mut ctx, &parts, &endpoint, endpoint_features)?;
     Ok(Prepared {
         operation: operation.name().to_owned(),
         slots: ctx.into_state(),
@@ -46,8 +73,54 @@ pub(crate) fn prepare(
         auth,
         serialized,
         features,
+        extra,
         input,
         endpoint_url: endpoint.url,
+        endpoint_features,
+    })
+}
+
+/// What a call's request is assembled from besides its endpoint: the
+/// input after its hooks, its serialization and the caller's feature ids.
+pub(super) struct Parts<'a> {
+    pub(super) input: &'a Value,
+    pub(super) serialized: &'a Serialized,
+    pub(super) extra: Features,
+}
+
+/// The request, its auth and its feature ids, as [`assemble`] built them.
+pub(super) struct Assembled {
+    pub(super) request: HttpRequest,
+    pub(super) auth: SelectedAuth,
+    pub(super) features: Features,
+}
+
+/// Every phase after the endpoint resolves, in order: the call's checksums
+/// and their feature ids (`resolve_checksum_context`), the join with the
+/// endpoint and the `User-Agent`, the `modify_before_retry_loop` hooks,
+/// the request checksum and auth selection. [`prepare`] and the deferred
+/// account id's refresh in [`super::send`] both run it, so a phase added
+/// here runs on both.
+pub(super) fn assemble(
+    client: &Client,
+    ctx: &mut InterceptorContext<'_>,
+    parts: &Parts<'_>,
+    endpoint: &ResolvedEndpoint,
+    endpoint_features: Features,
+) -> Result<Assembled, CallError> {
+    let mut features = endpoint_features;
+    features.extend(parts.extra.iter());
+    features.extend(client.components.protocol.user_agent_features().iter());
+    let checksums = resolve_checksums(client, ctx, parts.input, parts.serialized, endpoint)?;
+    features.extend(checksums.iter());
+    let mut request = apply_endpoint(client, parts.serialized, &endpoint.url, features)?;
+    modify_before_retry_loop(client, ctx, &mut request)?;
+    apply_checksums(ctx, &mut request);
+    let auth = resolve_auth_scheme(client, ctx.operation, endpoint)?;
+    Ok(Assembled {
+        request,
+        auth,
+        features,
     })
 }
 
@@ -155,7 +228,7 @@ fn serialize(
 
 /// The serialized request joined to `url` with the call's `User-Agent`
 /// (`prepare_request_dict`).
-pub(super) fn apply_endpoint(
+fn apply_endpoint(
     client: &Client,
     serialized: &Serialized,
     url: &str,
@@ -167,7 +240,7 @@ pub(super) fn apply_endpoint(
 
 /// The `modify_before_retry_loop` hooks (`before-call`), once per call
 /// (and again when the account id changes the endpoint).
-pub(super) fn modify_before_retry_loop(
+fn modify_before_retry_loop(
     client: &Client,
     ctx: &mut InterceptorContext<'_>,
     request: &mut HttpRequest,
@@ -197,25 +270,19 @@ fn resolve_checksums(
         &endpoint.url,
     )?;
     *ctx.state::<CallChecksums>() = checksums;
-    *ctx.state::<ChecksumFeatures>() = ChecksumFeatures(features);
     Ok(features)
 }
 
-/// The request feature ids [`resolve_checksums`] registered, which an
-/// endpoint the deferred account id changes keeps.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct ChecksumFeatures(pub(super) Features);
-
 /// `apply_request_checksum`, after the `modify_before_retry_loop` hooks
 /// (botocore's `before-call`).
-pub(super) fn apply_checksums(ctx: &mut InterceptorContext<'_>, request: &mut HttpRequest) {
+fn apply_checksums(ctx: &mut InterceptorContext<'_>, request: &mut HttpRequest) {
     ctx.state::<CallChecksums>().apply(request);
 }
 
 /// The auth option botocore's selection gives (`choose-signer`), from the
 /// client's option resolver, and the client's scheme that serves it: the
 /// components, not a hook. Either may refuse, before any credential.
-pub(super) fn resolve_auth_scheme(
+fn resolve_auth_scheme(
     client: &Client,
     operation: OperationSchema<'_>,
     endpoint: &ResolvedEndpoint,

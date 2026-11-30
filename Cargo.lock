@@ -140,6 +140,7 @@ dependencies = [
  "cli-core",
  "crt-sys",
  "libc",
+ "model",
  "numa",
  "sha256",
  "sigv4",
@@ -361,6 +362,7 @@ dependencies = [
  "numa",
  "pyload",
  "pytext",
+ "serde_json",
  "sigv4",
 ]
 

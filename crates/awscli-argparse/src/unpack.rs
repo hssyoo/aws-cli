@@ -176,14 +176,8 @@ pub fn unpack(
             });
         }
         if value.contains_os_string()
-            && !arg.is_some_and(|argument| {
-                argument.positional
-                    && argument.name == "paths"
-                    && argument.nargs == Some(crate::Nargs::Count(2))
-                    && argument.cli_type.is_none()
-            })
+            && !os_bytes_are_kept(arg, &value)
             && !os_integer_fails_as_int_does(arg, &value)
-            && !os_listing_value_keeps_its_bytes(arg, &value)
         {
             return Err(UnpackError {
                 dest: entry.dest.clone(),
@@ -216,20 +210,21 @@ fn os_integer_fails_as_int_does(argument: Option<&Argument>, value: &Value) -> b
         && !bytes.starts_with(b"file://")
         && !bytes.starts_with(b"fileb://")
 }
-fn os_listing_value_keeps_its_bytes(argument: Option<&Argument>, value: &Value) -> bool {
-    let Value::OsString(text) = value else {
-        return false;
+/// Whether `argument` keeps `value`'s bytes ([`crate::OsBytes`]): the
+/// whole value, or a lone value that names no parameter file.
+fn os_bytes_are_kept(argument: Option<&Argument>, value: &Value) -> bool {
+    let lone = |value: &Value| {
+        let Value::OsString(text) = value else {
+            return false;
+        };
+        let bytes = text.as_encoded_bytes();
+        !bytes.starts_with(b"file://") && !bytes.starts_with(b"fileb://")
     };
-    let bytes = text.as_encoded_bytes();
-    argument.is_some_and(|a| {
-        a.cli_type.is_none()
-            && match (a.positional, a.name) {
-                (true, "paths") => a.nargs == Some(crate::Nargs::Optional),
-                (false, "bucket-name-prefix" | "bucket-region") => a.nargs.is_none(),
-                _ => false,
-            }
-    }) && !bytes.starts_with(b"file://")
-        && !bytes.starts_with(b"fileb://")
+    argument.is_some_and(|a| match a.os_bytes {
+        crate::OsBytes::Refused => false,
+        crate::OsBytes::Kept => true,
+        crate::OsBytes::KeptUnlessParamfile => lone(value),
+    })
 }
 fn paramfile_uri(value: &Value) -> Option<&str> {
     let text = match value {

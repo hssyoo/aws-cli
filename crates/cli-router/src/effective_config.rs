@@ -4,8 +4,9 @@
 //! botocore's session variable table). This stage reads the same
 //! environment map and the shared files the entry point parses once before
 //! routing, and names the first setting whose resolved value selects behavior
-//! the native `s3 ls` and `s3 cp` handlers do not implement, so the invocation
-//! runs under Python instead of silently dropping the setting.
+//! the native command it scopes (an `s3` command, a transfer, or a model
+//! operation) does not implement, so the invocation runs under Python instead
+//! of silently dropping the setting.
 use crate::PythonReason;
 use awscli_config::ParsedFiles;
 use cli_core::client_config::{self, Field};

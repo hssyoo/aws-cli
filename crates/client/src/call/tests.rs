@@ -4,16 +4,17 @@ use super::*;
 use crate::credentials::{CredentialError, CredentialSource, SigningCredentials};
 use crate::endpoint::{Builtins, EndpointConfig, EndpointData, EndpointInputs};
 use crate::error::{CallError, ParseError, SerializeError, ServiceError};
-use crate::hooks::{Customization, HookError, HookResult, Scope, SettingDefault};
+use crate::hooks::{HookError, HookResult, Scope, SettingDefault};
 use crate::http::{Headers, HttpRequest, HttpResponse, Method};
 use crate::interceptors::{Intercept, InterceptorContext};
 use crate::protocol::{BotocoreCompat, ClientProtocol, ParseOptions, Serialized};
 use crate::retry::{Attempt, RetryDecision};
 use crate::runtime_components::ClassifyRetry;
+use crate::runtime_plugin::Customization;
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use crate::transport::TransportError;
 use cli_core::client_config::ClientSettings;
-use cli_core::client_config::user_agent::{Host, Versions};
+use cli_core::client_config::user_agent::{Feature, Host, Versions};
 use cli_core::client_config::{Resolved, Source};
 use model::schema::OperationSchema;
 use model::shapes::Model;
@@ -892,6 +893,100 @@ fn the_deferred_account_id_resolves_when_the_call_is_sent() -> TestResult {
         let sent = f.transport.sent();
         assert_eq!(sent[0].0.url.to_string(), url);
     }
+    Ok(())
+}
+
+/// The request `send` assembles again for the deferred account id is the
+/// one prepare assembles when the account id is known up front: one
+/// assembly runs both, so no phase after the endpoint, nor a caller's
+/// feature ids, is dropped on the account-id path.
+#[test]
+fn the_account_id_endpoint_assembles_as_prepare_does() -> TestResult {
+    let paginator: Features = [Feature::Paginator].into_iter().collect();
+    for extra in [Features::default(), paginator] {
+        let sent = |up_front: bool| -> TestResult<HttpRequest> {
+            let counted = Arc::new(Counted {
+                account_id: Some("123456789012".into()),
+                ..Counted::default()
+            });
+            let f = fixture_with(ACCOUNT_RULES, settings(), counted, &[])?;
+            let prepared = if up_front {
+                crate::orchestrator::prepare_with_account_id(
+                    &f.client,
+                    "Op",
+                    input("a"),
+                    extra,
+                    "123456789012",
+                )?
+            } else {
+                f.client.prepare_with_features("Op", input("a"), extra)?
+            };
+            f.transport.respond(ok("{}"));
+            f.client.send(prepared)?;
+            let mut sent = f.transport.sent();
+            Ok(sent.remove(0).0)
+        };
+        let (deferred, up_front) = (sent(false)?, sent(true)?);
+        assert_eq!(
+            deferred.url.to_string(),
+            "https://123456789012.zfake.us-west-2.example.com/"
+        );
+        assert!(deferred == up_front, "{deferred:?}\n{up_front:?}");
+    }
+    Ok(())
+}
+
+/// [`Counted`] that names its provider, so the signer rebuilds the
+/// `User-Agent` with the call's feature ids.
+#[derive(Debug)]
+struct Named(Counted);
+
+impl CredentialSource for Named {
+    fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError> {
+        self.0.credentials()
+    }
+    fn method(&self) -> Option<&'static str> {
+        Some("env")
+    }
+}
+
+/// The signed `User-Agent` of an account-id endpoint names the account id
+/// the endpoint resolved with (`RESOLVED_ACCOUNT_ID`, `T`), as botocore's
+/// rebuild after the signer does: the same request as prepare's with the
+/// account id known up front.
+#[test]
+fn the_signed_user_agent_names_the_resolved_account_id() -> TestResult {
+    let sent = |up_front: bool| -> TestResult<HttpRequest> {
+        let named = Arc::new(Named(Counted {
+            account_id: Some("123456789012".into()),
+            ..Counted::default()
+        }));
+        let f = fixture_with(ACCOUNT_RULES, settings(), named, &[])?;
+        let prepared = if up_front {
+            let extra = Features::default();
+            crate::orchestrator::prepare_with_account_id(
+                &f.client,
+                "Op",
+                input("a"),
+                extra,
+                "123456789012",
+            )?
+        } else {
+            f.client.prepare("Op", input("a"))?
+        };
+        f.transport.respond(ok("{}"));
+        f.client.send(prepared)?;
+        let mut sent = f.transport.sent();
+        Ok(sent.remove(0).0)
+    };
+    let (deferred, up_front) = (sent(false)?, sent(true)?);
+    let agent = deferred.headers.get("User-Agent").unwrap_or_default();
+    let metrics = agent
+        .split(' ')
+        .find_map(|part| part.strip_prefix("m/"))
+        .unwrap_or_default();
+    assert!(metrics.split(',').any(|code| code == "T"), "{agent}");
+    assert!(deferred == up_front, "{deferred:?}\n{up_front:?}");
     Ok(())
 }
 

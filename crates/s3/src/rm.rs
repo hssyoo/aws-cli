@@ -6,7 +6,7 @@
 //! generator lists them for a delete.
 //!
 //! ```
-//! use s3::rm::{Args, Selection, admit, make_delete_plan};
+//! use s3::rm::{Args, Selection, admit, delete_plan};
 //! use std::ffi::OsString;
 //!
 //! // `s3 rm s3://bucket/tree --recursive`
@@ -21,10 +21,11 @@
 //!     filters: Vec::new(),
 //! };
 //! assert_eq!(admit(&args), None);
-//! let plan = make_delete_plan(&args);
+//! let plan = delete_plan(&args)?;
 //! assert_eq!(plan.selection, Selection::Prefix);
 //! // The listing takes the operand as a directory.
 //! assert_eq!(plan.listing_prefix(), b"tree/");
+//! # Ok::<(), s3::AdmissionReason>(())
 //! ```
 use crate::filter::{Filter, FilterKind, Roots};
 use crate::transfer::RequestPayer;
@@ -74,19 +75,9 @@ impl Args {
 ///
 /// Python keeps a page size outside the listing request's range, a request
 /// payer native does not know, and an operand the native path does not
-/// take.
+/// take ([`delete_plan`]).
 pub fn admit(args: &Args) -> Option<AdmissionReason> {
-    if args
-        .page_size
-        .is_some_and(|n| !(1..=i64::from(u32::MAX)).contains(&n))
-        || request_payer(args).is_err()
-    {
-        return Some(AdmissionReason::UnsupportedValue);
-    }
-    if target(&args.paths[0]).is_none() {
-        return Some(AdmissionReason::UnsupportedOperand);
-    }
-    None
+    delete_plan(args).err()
 }
 
 fn request_payer(
@@ -147,16 +138,18 @@ pub enum Selection {
     FolderMarkers,
 }
 
-/// The plan of an invocation the router admitted.
+/// The plan of an invocation, or why it stays with Python: the one
+/// decision [`admit`] reports.
 ///
-/// # Panics
-/// Panics when `admit` would have handed the invocation to Python.
-#[expect(
-    clippy::expect_used,
-    reason = "router admission bounds the page size, the request payer, and the operand"
-)]
-pub fn make_delete_plan(args: &Args) -> DeletePlan<'_> {
-    let remote = target(&args.paths[0]).expect("admitted operand");
+/// # Errors
+/// What [`admit`] returns.
+pub fn delete_plan(args: &Args) -> Result<DeletePlan<'_>, AdmissionReason> {
+    let (Ok(page_size), Ok(request_payer)) =
+        (crate::page_size(args.page_size), request_payer(args))
+    else {
+        return Err(AdmissionReason::UnsupportedValue);
+    };
+    let remote = target(&args.paths[0]).ok_or(AdmissionReason::UnsupportedOperand)?;
     let selection = if args.dir_op {
         Selection::Prefix
     } else if remote.prefix.is_empty() {
@@ -164,15 +157,13 @@ pub fn make_delete_plan(args: &Args) -> DeletePlan<'_> {
     } else {
         Selection::Object
     };
-    DeletePlan {
+    Ok(DeletePlan {
         bucket: remote.bucket,
         key: remote.prefix,
         selection,
-        page_size: args
-            .page_size
-            .map_or(0, |n| u32::try_from(n).expect("admitted page size")),
-        request_payer: request_payer(args).expect("admitted request payer"),
-    }
+        page_size,
+        request_payer,
+    })
 }
 
 /// The `--include` and `--exclude` filter of an admitted invocation.

@@ -83,6 +83,25 @@ pub struct Argument<'a> {
     /// is parsed (`convert`). The pinned tables carry none.
     pub value_type: Option<crate::ValueType>,
     pub cli_type: Option<CliType>,
+    /// Whether a value that is not valid UTF-8 passes unpacking as the
+    /// bytes it was given; see [`OsBytes`].
+    pub os_bytes: OsBytes,
+}
+/// How unpacking treats an argument's value that is not valid UTF-8,
+/// which botocore never sees: an `s3` path or listing filter keeps its
+/// bytes, as the s3 commands take them; any other leaves the command to
+/// Python.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OsBytes {
+    /// The value stops unpacking at its destination.
+    #[default]
+    Refused,
+    /// The value is kept, a `file://` or `fileb://` prefix included (the
+    /// transfer commands' `paths`, which load no parameter file).
+    Kept,
+    /// The value is kept unless it names a parameter file (`s3 ls`'s path
+    /// and bucket filters).
+    KeptUnlessParamfile,
 }
 impl<'a> Argument<'a> {
     /// Define a scalar argument with argparse defaults.
@@ -100,6 +119,7 @@ impl<'a> Argument<'a> {
             hidden: false,
             value_type: None,
             cli_type: None,
+            os_bytes: OsBytes::Refused,
         }
     }
     /// Destination after the default dash replacement.

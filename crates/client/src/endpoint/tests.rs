@@ -148,7 +148,7 @@ fn a_required_built_in_needs_core_or_a_customization() -> TestResult {
         missing_builtin(&data, "zjson", &[]),
         Some("AWS::Other::Thing".to_owned())
     );
-    static SUPPLIER: crate::hooks::Customization = crate::hooks::Customization {
+    static SUPPLIER: crate::runtime_plugin::Customization = crate::runtime_plugin::Customization {
         id: "supplier",
         scope: crate::hooks::Scope::service("zjson"),
         setting_defaults: &[],

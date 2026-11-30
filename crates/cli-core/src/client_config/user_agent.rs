@@ -35,6 +35,15 @@ pub struct Versions<'a> {
     pub crt: &'a str,
     pub rust: &'a str,
 }
+impl Versions<'static> {
+    /// The versions every native client's User-Agent names: this CLI's,
+    /// the CRT's it was built with, and the compiler's.
+    pub const NATIVE: Self = Self {
+        cli: crate::AWS_CLI_VERSION,
+        crt: env!("AWSCRT_VERSION"),
+        rust: env!("RUST_VERSION"),
+    };
+}
 const FEATURES_BYTES_MAX: usize = 1024;
 /// Bytes of os-release read in one bounded read. Distribution files are a few
 /// hundred bytes (Ubuntu's is about 400), so one page leaves ample headroom.

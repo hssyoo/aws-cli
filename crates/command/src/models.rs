@@ -13,7 +13,7 @@ use crate::patterns::{
 };
 use crate::registry::OperationSource;
 use awscli_argparse::tables::RequiredOverride;
-use awscli_argparse::{Argument, CliType, DefaultValue};
+use awscli_argparse::{Argument, CliType, DefaultValue, OsBytes};
 use model::paginators::Entry;
 use model::schema::OperationSchema;
 use model::search::SearchSource;
@@ -400,6 +400,9 @@ fn argparse(argument: &DerivedArgument) -> Argument<'_> {
             Unpack::Integer => Some(CliType::UnboundedInteger),
             Unpack::Deferred => Some(CliType::Deferred),
         },
+        // A model argument's value reaches botocore as text, so one that
+        // is not valid UTF-8 is Python's.
+        os_bytes: OsBytes::Refused,
     }
 }
 

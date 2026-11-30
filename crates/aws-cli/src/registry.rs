@@ -38,7 +38,7 @@ pub fn source(env: &SnapshotEnv) -> Option<ServiceSource<'static>> {
         models,
         &customizations::TABLE,
         s3::command::embedded_trust_bundle(payload),
-        s3::command::user_agent_versions(),
+        cli_core::client_config::user_agent::Versions::NATIVE,
     ))
 }
 
