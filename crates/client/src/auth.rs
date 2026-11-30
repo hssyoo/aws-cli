@@ -106,8 +106,8 @@ pub struct AuthSchemeOptionResolverParams<'a> {
     pub payload_signing: Option<bool>,
 }
 
-/// The auth option resolver: botocore's choice ([`select`]). One
-/// implementation, so a concrete type (decision D4, docs/decisions).
+/// The auth option resolver: botocore's choice ([`select`]). It has one
+/// implementation, so it is a concrete type rather than a trait object.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AuthSchemeOptionResolver;
 

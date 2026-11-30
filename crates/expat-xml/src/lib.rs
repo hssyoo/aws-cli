@@ -3,7 +3,7 @@
 //! tag as ElementTree spells it (`{uri}local` in a namespace), attributes in
 //! order, the text before its first child, and its children.
 //!
-//! It is the one XML reader of both client stacks (decision D10). It
+//! It is the one XML reader of both client stacks. It
 //! rejects what expat 2.8 rejects, with expat's message and position
 //! (`mismatched tag: line 1, column 5`), and
 //! decodes UTF-8 whatever the declaration says, as botocore's parser is
