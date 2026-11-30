@@ -98,6 +98,19 @@ impl EnvMap for std::collections::BTreeMap<String, String> {
         self.keys().map(String::as_str).collect()
     }
 }
+/// A borrowed map reads as the map it borrows, so a reader generic over
+/// its map takes a `&dyn EnvMap` too.
+impl<T: EnvMap + ?Sized> EnvMap for &T {
+    fn var(&self, name: &str) -> Option<&str> {
+        (**self).var(name)
+    }
+    fn var_os(&self, name: &str) -> Option<&std::ffi::OsStr> {
+        (**self).var_os(name)
+    }
+    fn names(&self) -> Vec<&str> {
+        (**self).names()
+    }
+}
 
 /// Injected output destinations and terminal capability.
 pub trait Streams {

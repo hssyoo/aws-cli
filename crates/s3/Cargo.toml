@@ -15,6 +15,7 @@ libc.workspace = true
 numa = { path = "../numa" }
 crt = { path = "../crt" }
 endpoint-rules = { path = "../endpoint-rules" }
+command = { path = "../command" }
 credentials = { path = "../credentials" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }

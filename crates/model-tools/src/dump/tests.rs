@@ -52,7 +52,9 @@ fn a_choice_that_is_no_operation_is_routed_with_the_router_s_reason() -> Result<
 #[test]
 fn an_unknown_name_or_an_operation_is_not_routed() -> Result<()> {
     let (unknown, operation) = crate::with_source(empty_home()?, None, |source| {
-        let registry = Registry::new(&[&awscli_argparse::tables::S3], Some(source));
+        let s3 = command::Grammar(&awscli_argparse::tables::S3);
+        let entries: [&dyn command::Entry; 1] = [&s3];
+        let registry = Registry::new(Some(source)).with_entries(&entries);
         (
             routed(&registry, "ssm", "no-such-command"),
             routed(&registry, "ssm", "describe-parameters"),

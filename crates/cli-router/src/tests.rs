@@ -4,21 +4,64 @@
 )]
 use super::*;
 use awscli_argparse::{Options, tables};
+use s3::entry::{Args, Host, S3Commands, S3Invocation};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
 };
-/// The registry the pinned tables parse with: the `s3` tree and no model
+
+/// The `s3` commands on `host`, as the entries of a registry.
+fn s3_entries_on(host: Host) -> &'static [&'static dyn ::command::Entry] {
+    let s3: &'static S3Commands = Box::leak(Box::new(S3Commands::new(host)));
+    Box::leak(Box::new([s3 as &dyn ::command::Entry]))
+}
+/// The registry over `host`'s `s3` commands and no model source.
+fn s3_registry_on(host: Host) -> ::command::Registry<'static> {
+    ::command::Registry::new(None).with_entries(s3_entries_on(host))
+}
+thread_local! {
+    static S3_ENTRIES: &'static [&'static dyn ::command::Entry] = s3_entries_on(Host::detached());
+}
+/// The `s3` commands, on a host whose probe finds the default platform
+/// and whose CRT process lock no other process holds.
+fn s3_entries() -> &'static [&'static dyn ::command::Entry] {
+    S3_ENTRIES.with(|entries| *entries)
+}
+/// The registry the s3 tables parse with: the `s3` commands and no model
 /// source.
-const PINNED_REGISTRY: ::command::Registry<'static> =
-    ::command::Registry::new(&[&tables::S3], None);
+fn s3_registry() -> ::command::Registry<'static> {
+    ::command::Registry::new(None).with_entries(s3_entries())
+}
+/// What the verdict of a routed `s3` command holds, owned: the globals,
+/// the bound arguments, and the client's record.
+#[derive(Debug)]
+struct Native {
+    globals: Globals,
+    command: Args,
+    client: s3::client_config::ClientConfig,
+}
+/// The `s3` command `verdict` runs, if it runs one.
+fn native_of(verdict: &Verdict) -> Option<Native> {
+    let Verdict::Run(run) = verdict else {
+        return None;
+    };
+    let invocation: &dyn std::any::Any = run.invocation.as_ref();
+    let invocation = invocation.downcast_ref::<S3Invocation>()?;
+    Some(Native {
+        globals: run.globals.clone(),
+        command: invocation.args().clone(),
+        client: invocation.client()?.clone(),
+    })
+}
+fn is_native(verdict: &Verdict) -> bool {
+    native_of(verdict).is_some()
+}
 /// The assertions compare verdicts whole. A `Run` holds a boxed
 /// invocation, which has no equality of its own, so two runs are equal
 /// when their fields are and their invocations print alike.
 impl PartialEq for Verdict {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Native(a), Self::Native(b)) => a == b,
             (Self::Run(a), Self::Run(b)) => {
                 a.globals == b.globals
                     && a.needs == b.needs
@@ -47,7 +90,7 @@ fn files(text: &str) -> ParsedFiles {
     })
 }
 fn evaluate(args: &[&str], env: &impl EnvMap, files: &ParsedFiles) -> Verdict {
-    evaluate_with_registry(args, env, files, &PINNED_REGISTRY)
+    evaluate_with_registry(args, env, files, &s3_registry())
 }
 fn evaluate_with_registry(
     args: &[&str],
@@ -80,21 +123,17 @@ fn evaluate_with_registry(
     )
 }
 /// A registry whose model source could not be built names that, not an
-/// unknown command, for any word but a pinned root, as a main parse that
+/// unknown command, for any word but an entry's root, as a main parse that
 /// fails after one does.
 #[test]
 fn an_unavailable_model_source_is_named() {
-    const UNAVAILABLE: ::command::Registry<'static> =
-        ::command::Registry::new(&[&tables::S3], None).without_models();
-    let reason = |args: &[&str]| match evaluate_with_registry(
-        args,
-        &BTreeMap::new(),
-        &files(""),
-        &UNAVAILABLE,
-    ) {
-        Verdict::Python(reason) => Some(reason),
-        _ => None,
-    };
+    let registry = s3_registry().without_models();
+    let reason =
+        |args: &[&str]| match evaluate_with_registry(args, &BTreeMap::new(), &files(""), &registry)
+        {
+            Verdict::Python(reason) => Some(reason),
+            _ => None,
+        };
     let unavailable = Some(PythonReason::ModelSourceUnavailable);
     assert_eq!(reason(&["sts", "get-caller-identity"]), unavailable);
     assert_eq!(
@@ -104,13 +143,13 @@ fn an_unavailable_model_source_is_named() {
 }
 fn expect(args: &[&str], expected: Expected) {
     let result = evaluate(args, &BTreeMap::new(), &files(""));
-    match (result, expected) {
-        (Verdict::Native(native), Expected::Native(cp)) => {
-            assert_eq!(matches!(native.command, Command::S3Cp(_)), cp);
+    match (native_of(&result), result, expected) {
+        (Some(native), _, Expected::Native(cp)) => {
+            assert_eq!(matches!(native.command, Args::Cp(_)), cp);
         }
-        (Verdict::Python(a), Expected::Python(b)) => assert_eq!(a, b, "{args:?}"),
-        (Verdict::Failure(a), Expected::Failure(b)) => assert_eq!(a.kind, b, "{args:?}"),
-        (actual, expected) => panic!("{args:?}: {actual:?}, expected {expected:?}"),
+        (_, Verdict::Python(a), Expected::Python(b)) => assert_eq!(a, b, "{args:?}"),
+        (_, Verdict::Failure(a), Expected::Failure(b)) => assert_eq!(a.kind, b, "{args:?}"),
+        (_, actual, expected) => panic!("{args:?}: {actual:?}, expected {expected:?}"),
     }
 }
 
@@ -139,7 +178,7 @@ mod os {
                 shared_files: &files(""),
                 boto_config_credentials: false,
                 embedded_trust: true,
-                registry: &PINNED_REGISTRY,
+                registry: &s3_registry(),
             },
         )
     }
@@ -155,10 +194,10 @@ mod os {
                 .into_iter()
                 .chain(paths.clone())
                 .collect::<Vec<_>>();
-            let Verdict::Native(native) = evaluate_os(&arguments) else {
+            let Some(native) = native_of(&evaluate_os(&arguments)) else {
                 panic!("raw local operands must remain native");
             };
-            let Command::S3Cp(args) = native.command else {
+            let Args::Cp(args) = native.command else {
                 panic!("copy invocation must bind copy arguments");
             };
             assert_eq!(args.paths, paths);
@@ -170,19 +209,19 @@ mod os {
         let raw = |value: &[u8]| OsString::from_vec(value.to_vec());
         let paths = ["local".into(), raw(b"s3://bucket/key-\xff")];
         let arguments = ["s3".into(), "cp".into()].into_iter().chain(paths.clone());
-        let Verdict::Native(native) = evaluate_os(&arguments.collect::<Vec<_>>()) else {
+        let Some(native) = native_of(&evaluate_os(&arguments.collect::<Vec<_>>())) else {
             panic!("a raw remote key must remain native");
         };
-        let Command::S3Cp(args) = native.command else {
+        let Args::Cp(args) = native.command else {
             panic!("copy invocation must bind copy arguments");
         };
         assert_eq!(args.paths, paths);
         let target = raw(b"s3://bucket/prefix-\xff");
-        let Verdict::Native(native) = evaluate_os(&["s3".into(), "ls".into(), target.clone()])
+        let Some(native) = native_of(&evaluate_os(&["s3".into(), "ls".into(), target.clone()]))
         else {
             panic!("a raw listing prefix must remain native");
         };
-        let Command::S3Ls(args) = native.command else {
+        let Args::Ls(args) = native.command else {
             panic!("listing invocation must bind listing arguments");
         };
         assert_eq!(args.paths, target);
@@ -196,10 +235,10 @@ mod os {
                 "--bucket-region".into(),
                 raw(b"region-\xff"),
             ];
-            let Verdict::Native(native) = evaluate_os(&arguments) else {
+            let Some(native) = native_of(&evaluate_os(&arguments)) else {
                 panic!("raw bucket filters must remain native");
             };
-            let Command::S3Ls(args) = native.command else {
+            let Args::Ls(args) = native.command else {
                 panic!("listing invocation must bind listing arguments");
             };
             assert_eq!(args.bucket_name_prefix, Some(raw(b"pre-\xff")));
@@ -530,8 +569,9 @@ fn first_pass_and_auto_prompt_failures_are_command_independent() {
     }
 }
 fn native_rm(args: &[&str]) -> s3::rm::Args {
-    match evaluate(args, &BTreeMap::new(), &files("")) {
-        Verdict::Native(native) => {
+    let verdict = evaluate(args, &BTreeMap::new(), &files(""));
+    match native_of(&verdict) {
+        Some(native) => {
             assert_eq!(
                 native.client.command,
                 s3::client_config::Command::Rm,
@@ -539,11 +579,11 @@ fn native_rm(args: &[&str]) -> s3::rm::Args {
             );
             assert!(native.client.persona.is_some(), "{args:?}");
             match native.command {
-                Command::S3Rm(rm) => rm,
+                Args::Rm(rm) => rm,
                 command => panic!("{args:?}: {command:?}"),
             }
         }
-        verdict => panic!("{args:?}: {verdict:?}"),
+        None => panic!("{args:?}: {verdict:?}"),
     }
 }
 #[test]
@@ -600,8 +640,9 @@ fn s3_rm_leaves_operands_and_values_it_cannot_take_to_python() {
     }
 }
 fn native_sync(args: &[&str]) -> s3::sync::Args {
-    match evaluate(args, &BTreeMap::new(), &files("")) {
-        Verdict::Native(native) => {
+    let verdict = evaluate(args, &BTreeMap::new(), &files(""));
+    match native_of(&verdict) {
+        Some(native) => {
             assert_eq!(
                 native.client.command,
                 s3::client_config::Command::Sync,
@@ -609,11 +650,11 @@ fn native_sync(args: &[&str]) -> s3::sync::Args {
             );
             assert!(native.client.persona.is_some(), "{args:?}");
             match native.command {
-                Command::S3Sync(sync) => *sync,
+                Args::Sync(sync) => *sync,
                 command => panic!("{args:?}: {command:?}"),
             }
         }
-        verdict => panic!("{args:?}: {verdict:?}"),
+        None => panic!("{args:?}: {verdict:?}"),
     }
 }
 #[test]
@@ -727,8 +768,9 @@ fn s3_sync_parse_failures_render_natively() {
     }
 }
 fn native_mv(args: &[&str]) -> s3::mv::Args {
-    match evaluate(args, &BTreeMap::new(), &files("")) {
-        Verdict::Native(native) => {
+    let verdict = evaluate(args, &BTreeMap::new(), &files(""));
+    match native_of(&verdict) {
+        Some(native) => {
             assert_eq!(
                 native.client.command,
                 s3::client_config::Command::Mv,
@@ -736,11 +778,11 @@ fn native_mv(args: &[&str]) -> s3::mv::Args {
             );
             assert!(native.client.persona.is_some(), "{args:?}");
             match native.command {
-                Command::S3Mv(mv) => mv,
+                Args::Mv(mv) => mv,
                 command => panic!("{args:?}: {command:?}"),
             }
         }
-        verdict => panic!("{args:?}: {verdict:?}"),
+        None => panic!("{args:?}: {verdict:?}"),
     }
 }
 #[test]
@@ -802,12 +844,13 @@ fn s3_transfers_bind_the_symlink_flags_natively() {
         let argv = |command: &'static str, paths: [&'static str; 2]| {
             [&["s3", command][..], &paths, flags].concat()
         };
-        match evaluate(&argv("cp", ["a", "s3://b/k"]), &BTreeMap::new(), &files("")) {
-            Verdict::Native(native) => match native.command {
-                Command::S3Cp(cp) => assert_eq!(cp.follow_symlinks, follows, "{flags:?}"),
+        let verdict = evaluate(&argv("cp", ["a", "s3://b/k"]), &BTreeMap::new(), &files(""));
+        match native_of(&verdict) {
+            Some(native) => match native.command {
+                Args::Cp(cp) => assert_eq!(cp.follow_symlinks, follows, "{flags:?}"),
                 command => panic!("{flags:?}: {command:?}"),
             },
-            verdict => panic!("{flags:?}: {verdict:?}"),
+            None => panic!("{flags:?}: {verdict:?}"),
         }
         let mv = native_mv(&argv("mv", ["s3://b/k", "a"]));
         assert_eq!(mv.follow_symlinks, follows, "{flags:?}");
@@ -1399,7 +1442,7 @@ fn empty_lowercase_proxy_overrides_use_python_for_both_commands() {
             if cli_core::proxy::NAMES_HAVE_CASE {
                 assert_eq!(actual, Verdict::Python(PythonReason::NetworkSetting));
             } else {
-                assert!(matches!(actual, Verdict::Native(_)), "{actual:?}");
+                assert!(is_native(&actual), "{actual:?}");
             }
         }
     }
@@ -1450,7 +1493,7 @@ fn bound_values_preserve_raw_namespace() {
     ]
     .map(str::to_owned);
     let mut result = awscli_argparse::parse(&argv, &Options::default(), &tables::TABLES_DEFAULT);
-    let Verdict::Native(native) = route(
+    let Some(native) = native_of(&route(
         &mut result,
         &unpack::Environment {
             directory: Path::new("."),
@@ -1463,13 +1506,13 @@ fn bound_values_preserve_raw_namespace() {
             shared_files: &files(""),
             boto_config_credentials: false,
             embedded_trust: true,
-            registry: &PINNED_REGISTRY,
+            registry: &s3_registry(),
         },
-    ) else {
+    )) else {
         panic!()
     };
     assert_eq!(native.globals.region.as_deref(), Some("eu-west-1"));
-    let Command::S3Cp(args) = native.command else {
+    let Args::Cp(args) = native.command else {
         panic!()
     };
     assert_eq!(args.page_size, Some(10));
@@ -1573,10 +1616,7 @@ fn decision_table_routes_every_setting_from_every_source() {
                             "{setting:?} variant {variant}"
                         );
                     }
-                    _ => assert!(
-                        matches!(actual, Verdict::Native(_)),
-                        "{setting:?}: {actual:?}"
-                    ),
+                    _ => assert!(is_native(&actual), "{setting:?}: {actual:?}"),
                 }
             }
         }
@@ -1587,53 +1627,46 @@ fn decision_table_routes_every_setting_from_every_source() {
     }
 }
 #[test]
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "ordered assertions cover each selection priority"
-)]
 fn profile_selection_and_settings_precedence() {
     let files = files("[default]\n[profile work]\n[profile history]\ncli_history = enabled\n");
     let mut env = BTreeMap::new();
-    assert!(matches!(
-        evaluate(&["s3", "ls"], &env, &files),
-        Verdict::Native(_)
-    ));
+    assert!(is_native(&evaluate(&["s3", "ls"], &env, &files)));
     assert_eq!(
         evaluate(&["--profile", "missing", "s3", "ls"], &env, &files),
         Verdict::Python(PythonReason::ProfileLookup)
     );
-    assert!(matches!(
-        evaluate(&["--profile", "", "s3", "ls"], &env, &files),
-        Verdict::Native(_)
-    ));
+    assert!(is_native(&evaluate(
+        &["--profile", "", "s3", "ls"],
+        &env,
+        &files
+    )));
     env.insert("AWS_DEFAULT_PROFILE".into(), "missing".into());
     assert_eq!(
         evaluate(&["s3", "ls"], &env, &files),
         Verdict::Python(PythonReason::ProfileLookup)
     );
-    assert!(matches!(
-        evaluate(&["--profile", "work", "s3", "ls"], &env, &files),
-        Verdict::Native(_)
-    ));
+    assert!(is_native(&evaluate(
+        &["--profile", "work", "s3", "ls"],
+        &env,
+        &files
+    )));
     env.insert("AWS_DEFAULT_PROFILE".into(), "history".into());
     assert_eq!(
         evaluate(&["s3", "ls"], &env, &files),
         Verdict::Python(PythonReason::HistoryEnabled)
     );
     env.insert("AWS_PROFILE".into(), "work".into());
-    assert!(matches!(
-        evaluate(&["s3", "ls"], &env, &files),
-        Verdict::Native(_)
-    ));
+    assert!(is_native(&evaluate(&["s3", "ls"], &env, &files)));
     env.insert("AWS_PROFILE".into(), "".into());
     assert_eq!(
         evaluate(&["s3", "ls"], &env, &files),
         Verdict::Python(PythonReason::ProfileLookup)
     );
-    assert!(matches!(
-        evaluate(&["--profile", "work", "s3", "ls"], &env, &files),
-        Verdict::Native(_)
-    ));
+    assert!(is_native(&evaluate(
+        &["--profile", "work", "s3", "ls"],
+        &env,
+        &files
+    )));
 }
 #[test]
 fn environment_overrides_profile_even_when_empty() {
@@ -1652,16 +1685,13 @@ fn environment_overrides_profile_even_when_empty() {
             let actual = python_reason(evaluate(argv, &env, &files));
             assert_eq!(actual, expected, "{value}");
             let flagged = [argv, &["--cli-error-format", "legacy"]].concat();
-            assert!(matches!(
-                evaluate(&flagged, &env, &files),
-                Verdict::Native(_)
-            ));
+            assert!(is_native(&evaluate(&flagged, &env, &files)));
         }
     }
 }
 fn python_reason(verdict: Verdict) -> Option<PythonReason> {
     match verdict {
-        Verdict::Native(_) => None,
+        verdict if is_native(&verdict) => None,
         Verdict::Python(reason) => Some(reason),
         verdict => panic!("{verdict:?}"),
     }
@@ -1685,10 +1715,7 @@ fn environment_values_that_are_not_unicode_are_present() {
     let files = files("[default]\n");
     let env = |pairs: &[(&str, &OsStr)]| cli_core::SnapshotEnv::from_pairs(pairs.iter().copied());
     let args = ["s3", "ls", "s3://bucket/"];
-    assert!(matches!(
-        evaluate(&args, &env(&[]), &files),
-        Verdict::Native(_)
-    ));
+    assert!(is_native(&evaluate(&args, &env(&[]), &files)));
     for (variable, reason) in [
         ("AWS_PROFILE", PythonReason::ProfileLookup),
         ("AWS_DEFAULT_PROFILE", PythonReason::ProfileLookup),
@@ -1737,7 +1764,7 @@ fn configured_fallback_preserves_original_argv() {
                 shared_files: &files("[default]\ncli_history = enabled\n"),
                 boto_config_credentials: false,
                 embedded_trust: true,
-                registry: &PINNED_REGISTRY,
+                registry: &s3_registry(),
             }
         ),
         Verdict::Python(PythonReason::HistoryEnabled)
@@ -1882,11 +1909,11 @@ fn expect_with_paramfiles(paramfiles: &dyn unpack::Paramfiles, argv: &[&str], ex
             shared_files: &files(""),
             boto_config_credentials: false,
             embedded_trust: true,
-            registry: &PINNED_REGISTRY,
+            registry: &s3_registry(),
         },
     );
     match expected {
-        Expected::Native(_) => assert!(matches!(verdict, Verdict::Native(_))),
+        Expected::Native(_) => assert!(is_native(&verdict)),
         Expected::Python(reason) => assert_eq!(verdict, Verdict::Python(reason)),
         Expected::Failure(kind) => {
             let Verdict::Failure(failure) = verdict else {
@@ -2343,7 +2370,7 @@ fn absent_settings_admit_both_commands_and_explicit_default_must_exist() {
     let config = files("[profile work]\nregion = us-west-2\n");
     let env = BTreeMap::new();
     for argv in [&["s3", "ls"][..], &["s3", "cp", "a", "s3://b/k"]] {
-        assert!(matches!(evaluate(argv, &env, &config), Verdict::Native(_)));
+        assert!(is_native(&evaluate(argv, &env, &config)));
         let mut named = vec!["--profile", "default"];
         named.extend_from_slice(argv);
         assert_eq!(
@@ -2373,7 +2400,7 @@ fn endpoint_urls_only_python_reports_as_botocore_does_route_before_execution() {
                 evaluate(&profile, &BTreeMap::new(), &config),
             ] {
                 if native {
-                    assert!(matches!(actual, Verdict::Native(_)), "{url}: {actual:?}");
+                    assert!(is_native(&actual), "{url}: {actual:?}");
                 } else {
                     assert_eq!(
                         actual,
@@ -2386,15 +2413,28 @@ fn endpoint_urls_only_python_reports_as_botocore_does_route_before_execution() {
     }
 }
 
+/// A host whose probe finds `platform` and whose CRT process lock
+/// `acquire_process_lock` takes.
+fn host_on(
+    platform: s3::client_config::Platform,
+    acquire_process_lock: impl Fn() -> bool + 'static,
+) -> Host {
+    Host {
+        probe: std::rc::Rc::new(move || platform),
+        acquire_process_lock: std::rc::Rc::new(acquire_process_lock),
+        ..Host::detached()
+    }
+}
+
 fn evaluate_locked(
     args: &[&str],
     files: &ParsedFiles,
     platform: s3::client_config::Platform,
-    acquire_process_lock: impl FnOnce() -> bool,
+    acquire_process_lock: impl Fn() -> bool + 'static,
 ) -> Verdict {
     let argv = args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let mut result = awscli_argparse::parse(&argv, &Options::default(), &tables::TABLES_DEFAULT);
-    route_with_process_lock(
+    route(
         &mut result,
         &unpack::Environment {
             directory: Path::new("."),
@@ -2407,19 +2447,17 @@ fn evaluate_locked(
             shared_files: files,
             boto_config_credentials: false,
             embedded_trust: true,
-            registry: &PINNED_REGISTRY,
+            registry: &s3_registry_on(host_on(platform, acquire_process_lock)),
         },
-        || platform,
-        acquire_process_lock,
     )
 }
 
 #[track_caller]
 fn assert_native_command(verdict: &Verdict, cp: bool) {
-    let Verdict::Native(native) = verdict else {
+    let Some(native) = native_of(verdict) else {
         panic!("{verdict:?}")
     };
-    assert_eq!(matches!(native.command, Command::S3Cp(_)), cp);
+    assert_eq!(matches!(native.command, Args::Cp(_)), cp);
 }
 
 #[test]
@@ -2462,10 +2500,11 @@ fn only_a_transfer_the_native_crt_client_runs_takes_the_crt_process_lock() {
         "[profile crt]\ns3 =\n  preferred_transfer_client = crt\n",
         "[profile classic]\ns3 =\n  preferred_transfer_client = classic\n",
     ));
-    let acquisitions = std::cell::Cell::new(0);
+    let acquisitions = std::rc::Rc::new(std::cell::Cell::new(0));
     let counted = |args: &[&str]| {
         let platform = s3::client_config::Platform::default();
-        evaluate_locked(args, &config, platform, || {
+        let acquisitions = std::rc::Rc::clone(&acquisitions);
+        evaluate_locked(args, &config, platform, move || {
             acquisitions.set(acquisitions.get() + 1);
             true
         })

@@ -22,49 +22,8 @@ pub mod effective_config;
 mod generic;
 mod globals;
 
-/// The native command and its owned, checked arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {
-    S3Ls(s3::ls::Args),
-    S3Cp(Box<s3::cp_args::Args>),
-    S3Mv(s3::mv::Args),
-    S3Rm(s3::rm::Args),
-    S3Sync(Box<s3::sync::Args>),
-}
-impl Command {
-    /// How the handler's streams are buffered: `s3 ls` lists, and the other
-    /// handlers transfer.
-    pub fn streams(&self) -> ::command::StreamPolicy {
-        match self {
-            Self::S3Ls(_) => ::command::StreamPolicy::Listing,
-            Self::S3Cp(_) | Self::S3Mv(_) | Self::S3Rm(_) | Self::S3Sync(_) => {
-                ::command::StreamPolicy::Transfer
-            }
-        }
-    }
-    /// The record command whose client settings the handler runs with.
-    pub fn client_command(&self) -> s3::client_config::Command {
-        match self {
-            Self::S3Ls(_) => s3::client_config::Command::Ls,
-            Self::S3Cp(_) => s3::client_config::Command::Cp,
-            Self::S3Mv(_) => s3::client_config::Command::Mv,
-            Self::S3Rm(_) => s3::client_config::Command::Rm,
-            Self::S3Sync(_) => s3::client_config::Command::Sync,
-        }
-    }
-}
-/// The dispatch payload of a native verdict.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Native {
-    /// Global overrides shared by the native handlers.
-    pub globals: Globals,
-    /// Selected handler and the arguments admitted for native execution.
-    pub command: Command,
-    /// The client settings the handler runs with, resolved once.
-    pub client: s3::client_config::ClientConfig,
-}
-/// The dispatch payload of a registry command's verdict: a model operation
-/// the registry's binder bound, admitted by every stage.
+/// The dispatch payload of a registry command's verdict: a command the
+/// registry's binder or an entry's bound, admitted by every stage.
 #[derive(Debug)]
 pub struct Run {
     /// Global overrides shared by every native command.
@@ -77,15 +36,14 @@ pub struct Run {
     pub streams: ::command::StreamPolicy,
     /// The settings the command's client runs with, resolved once.
     pub settings: client_config::ClientSettings,
-    /// How the command's response prints, resolved once.
-    pub output: ::command::OutputSettings,
+    /// How the command's response prints, resolved once for a formatted
+    /// response.
+    pub output: Option<::command::OutputSettings>,
 }
-/// The router's decision. A failure is an owned copy of the parse result's.
-/// `Native` is a pinned `s3` command of the router's own enum path; `Run`
-/// is a command the registry resolves.
+/// The router's decision. A failure is an owned copy of the parse result's;
+/// `Run` is a command the registry resolves.
 #[derive(Debug)]
 pub enum Verdict {
-    Native(Box<Native>),
     Run(Box<Run>),
     Failure(Failure),
     Python(PythonReason),
@@ -104,21 +62,12 @@ pub struct Configuration<'a, E: EnvMap> {
     pub boto_config_credentials: bool,
     /// Whether the payload embeds botocore's CA bundle, which a native
     /// client then trusts when nothing configures another
-    /// ([`s3::client_config::Inputs::embedded_trust`]). The entrypoint asks the
+    /// ([`::command::ClientStage::embedded_trust`]). The entrypoint asks the
     /// payload; tests state the answer.
     pub embedded_trust: bool,
     /// The roots the parse resolved its commands through, which resolve and
     /// bind the lineage it reached.
     pub registry: &'a ::command::Registry<'a>,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NativeLineage {
-    S3,
-    S3Ls,
-    S3Cp,
-    S3Mv,
-    S3Rm,
-    S3Sync,
 }
 /// Development override for automatic, Python-only, or native-only routing.
 pub const ROUTING_ENV_VAR: &str = "AWS_CLI_NATIVE_ROUTER";
@@ -152,56 +101,7 @@ pub fn forced_route(value: Option<&str>) -> Option<PythonReason> {
 /// the original argv. The configuration stage runs last, after every
 /// argv-only rule and before the native verdict, so a setting the native
 /// path cannot honor is caught before any request or mutation. Parameter
-/// files are read through `unpack`, relative to its directory. The platform
-/// facts are the default record, a host the CRT knows nothing about, and the
-/// CRT process lock is one no other process holds, so routing stays
-/// deterministic; [`route_with_process_lock`] takes the host's probe and lock.
-pub fn route<E: EnvMap>(
-    result: &mut ParseResult<'_>,
-    unpack: &unpack::Environment<'_>,
-    config: &Configuration<'_, E>,
-) -> Verdict {
-    route_with_platform(
-        result,
-        unpack,
-        config,
-        s3::client_config::Platform::default(),
-    )
-}
-
-/// Resolve the command using caller-supplied platform facts; no probe runs in tests.
-pub fn route_with_platform<E: EnvMap>(
-    result: &mut ParseResult<'_>,
-    unpack: &unpack::Environment<'_>,
-    config: &Configuration<'_, E>,
-    platform: s3::client_config::Platform,
-) -> Verdict {
-    route_with_probe(result, unpack, config, || platform)
-}
-
-/// [`route`], probing the host only after routing and resolved settings
-/// require platform facts. The CRT process lock is one no other process
-/// holds, so routing stays deterministic.
-pub fn route_with_probe<E: EnvMap>(
-    result: &mut ParseResult<'_>,
-    unpack: &unpack::Environment<'_>,
-    config: &Configuration<'_, E>,
-    probe: impl FnOnce() -> s3::client_config::Platform,
-) -> Verdict {
-    route_with_process_lock(result, unpack, config, probe, process_lock_uncontended)
-}
-
-/// A CRT process lock no other process holds, taken without side effects:
-/// the lock [`route`] and [`route_with_probe`] route under, and the one a
-/// build without the CRT supplies.
-pub fn process_lock_uncontended() -> bool {
-    true
-}
-
-/// [`route_with_probe`], taking the AWS CLI's CRT process lock through
-/// `acquire_process_lock`, which reports whether this process holds it, only
-/// for a transfer command the CRT client runs. The entrypoint supplies the
-/// CRT's own lock, which the process keeps while it runs.
+/// files are read through `unpack`, relative to its directory.
 ///
 /// Before any outcome is examined, the prologue applies the order in which
 /// the AWS CLI reads its files: create_clidriver runs the first-pass parse
@@ -210,12 +110,10 @@ pub fn process_lock_uncontended() -> bool {
 /// configures; resolve_auto_prompt_mode raises the auto-prompt conflict next;
 /// CLIDriver.main then loads the alias file before its main parse. A failure
 /// raised before a file is read renders natively whatever the file holds.
-pub fn route_with_process_lock<E: EnvMap>(
+pub fn route<E: EnvMap>(
     result: &mut ParseResult<'_>,
     unpack: &unpack::Environment<'_>,
     config: &Configuration<'_, E>,
-    probe: impl FnOnce() -> s3::client_config::Platform,
-    acquire_process_lock: impl FnOnce() -> bool,
 ) -> Verdict {
     let files = config.shared_files;
     if let Some(failure) = early_failure(result, Stage::FirstPass) {
@@ -239,7 +137,7 @@ pub fn route_with_process_lock<E: EnvMap>(
             Some(reason) => Verdict::Python(reason),
             None => route_failure(result, failure.clone(), config),
         },
-        Outcome::Parsed => route_parsed(result, unpack, config, probe, acquire_process_lock),
+        Outcome::Parsed => route_parsed(result, unpack, config),
     }
 }
 fn early_failure(result: &ParseResult<'_>, stage: Stage) -> Option<Failure> {
@@ -270,7 +168,7 @@ fn route_failure<E: EnvMap>(
         _ if names.first().is_some_and(|root| defines_alias(files, root)) => {
             Some(PythonReason::CommandAlias)
         }
-        _ if native_lineage(result).is_none() && !config.registry.reproduces_failures(&names) => {
+        _ if !config.registry.reproduces_failures(&names) => {
             Some(PythonReason::UnsupportedSubcommand)
         }
         _ => None,
@@ -314,161 +212,12 @@ fn route_parsed<E: EnvMap>(
     result: &mut ParseResult<'_>,
     unpack: &unpack::Environment<'_>,
     config: &Configuration<'_, E>,
-    probe: impl FnOnce() -> s3::client_config::Platform,
-    acquire_process_lock: impl FnOnce() -> bool,
 ) -> Verdict {
     let root = lineage_names(result).first().map(|root| (*root).to_owned());
     if root.is_some_and(|root| defines_alias(config.shared_files, &root)) {
         return Verdict::Python(PythonReason::CommandAlias);
     }
-    let Some(lineage) = native_lineage(result) else {
-        return generic::route(result, unpack, config);
-    };
-    let target = globals::of_lineage(lineage);
-    if let Some(reason) = globals::route_parsed_unsupported_global(result, target) {
-        return Verdict::Python(reason);
-    }
-    if awscli_argparse::complete(result, unpack) {
-        let dest = result.stopped_dest.as_deref();
-        return Verdict::Python(route_parsed_unsupported_reason(lineage, dest));
-    }
-    if let Outcome::Failure(failure) = &result.outcome {
-        return session_start(result, config).unwrap_or(Verdict::Failure(failure.clone()));
-    }
-    if let Some(reason) = route_parsed_unsupported_option(result, lineage) {
-        return Verdict::Python(reason);
-    }
-    let verdict = route_admitted(result, config, lineage, unpack.directory, probe);
-    if let Verdict::Native(native) = &verdict {
-        if let Some(started) = session_start(result, config) {
-            return started;
-        }
-        if let Some(reason) = acquire_crt_client_lock(&native.client, acquire_process_lock) {
-            return Verdict::Python(reason);
-        }
-    }
-    verdict
-}
-/// Takes the AWS CLI's CRT process lock for the CRT client `s3 cp`, `s3 mv`,
-/// `s3 rm`, and `s3 sync` run, as upstream takes it for every CRT client it builds, while
-/// `s3 ls`, which builds none, takes nothing; the reason when another AWS CLI
-/// process holds it and that sends upstream to its classic client. Under
-/// `auto` a lock upstream cannot take resolves the command to the classic
-/// client; a preferred CRT client runs whoever holds it
-/// (`TransferManagerFactory`). Settings the CRT client cannot honor were sent
-/// to Python before this, as upstream checks them before the lock.
-fn acquire_crt_client_lock(
-    client: &s3::client_config::ClientConfig,
-    acquire_process_lock: impl FnOnce() -> bool,
-) -> Option<PythonReason> {
-    let persona = client.persona.as_ref()?.value;
-    if acquire_process_lock() {
-        return None;
-    }
-    match persona {
-        s3::client_config::Persona::CrtPreferred => None,
-        s3::client_config::Persona::Tuned | s3::client_config::Persona::NewlyEligible => {
-            Some(PythonReason::CrtClientRunning)
-        }
-    }
-}
-fn route_admitted<E: EnvMap>(
-    result: &ParseResult<'_>,
-    config: &Configuration<'_, E>,
-    lineage: NativeLineage,
-    directory: &std::path::Path,
-    probe: impl FnOnce() -> s3::client_config::Platform,
-) -> Verdict {
-    let ns = &result.globals.namespace;
-    let globals = bind_globals(ns);
-    let (command, reason) = bind_command(result, lineage);
-    let client_command = command.client_command();
-    if let Some(reason) = reason {
-        return Verdict::Python(match reason {
-            s3::AdmissionReason::UnsupportedValue => PythonReason::UnsupportedValue,
-            s3::AdmissionReason::UnsupportedOperand => PythonReason::UnsupportedOperand,
-        });
-    }
-    let configured = effective_config::admit(&effective_config::Inputs {
-        env: config.env,
-        shared_files: config.shared_files,
-        cli_profile: globals.profile.as_deref(),
-        cli_error_format: ns.string("cli_error_format"),
-        scope: if client_command.transfers() {
-            effective_config::Scope::Transfer
-        } else {
-            effective_config::Scope::S3
-        },
-        boto_config_credentials: config.boto_config_credentials,
-    });
-    if let Some(reason) = configured {
-        return Verdict::Python(reason);
-    }
-    if let Some(reason) = endpoint_refusal(config, &globals, ns, S3_SERVICE) {
-        return Verdict::Python(reason);
-    }
-    let resolved = s3::client_config::resolve_with_probe(
-        &s3::client_config::Inputs {
-            env: config.env,
-            files: config.shared_files,
-            globals: &globals,
-            command: client_command,
-            directory,
-            platform: s3::client_config::Platform::default(),
-            embedded_trust: config.embedded_trust,
-        },
-        probe,
-    );
-    let client = match resolved {
-        Ok(client) => client,
-        Err(reason) => return Verdict::Python(reason),
-    };
-    Verdict::Native(Box::new(Native {
-        globals,
-        command,
-        client,
-    }))
-}
-#[expect(
-    clippy::expect_used,
-    reason = "completion proves the const-checked native schema"
-)]
-#[expect(
-    clippy::unreachable,
-    reason = "root completion always yields a usage failure"
-)]
-fn bind_command(
-    result: &ParseResult<'_>,
-    lineage: NativeLineage,
-) -> (Command, Option<s3::AdmissionReason>) {
-    match lineage {
-        NativeLineage::S3Ls => {
-            let args = s3::ls::Args::from_result(result).expect("completed ls binding");
-            let reason = s3::ls::admit(&args);
-            (Command::S3Ls(args), reason)
-        }
-        NativeLineage::S3Cp => {
-            let args = s3::cp_args::Args::from_result(result).expect("completed cp binding");
-            let reason = s3::cp_args::admit(&args);
-            (Command::S3Cp(Box::new(args)), reason)
-        }
-        NativeLineage::S3Mv => {
-            let args = s3::mv::Args::from_result(result).expect("completed mv binding");
-            let reason = s3::mv::admit(&args);
-            (Command::S3Mv(args), reason)
-        }
-        NativeLineage::S3Rm => {
-            let args = s3::rm::Args::from_result(result).expect("completed rm binding");
-            let reason = s3::rm::admit(&args);
-            (Command::S3Rm(args), reason)
-        }
-        NativeLineage::S3Sync => {
-            let args = s3::sync::Args::from_result(result).expect("completed sync binding");
-            let reason = s3::sync::admit(&args);
-            (Command::S3Sync(Box::new(args)), reason)
-        }
-        NativeLineage::S3 => unreachable!("bare s3 completes with usage failure"),
-    }
+    generic::route(result, unpack, config)
 }
 /// Whether botocore fails to create the command's client, with an error only
 /// the fallback renders: the region its chain resolves is empty, for which it
@@ -527,9 +276,6 @@ fn endpoint_refusal<E: EnvMap>(
         || !selected_endpoint_resolves_natively(config, globals, service);
     refused.then_some(PythonReason::EndpointSetting)
 }
-/// The pinned `s3` commands' client service, which the enum path's
-/// endpoint checks name.
-const S3_SERVICE: &str = "s3";
 /// The lineage's command names, outermost first.
 fn lineage_names<'r>(result: &'r ParseResult<'_>) -> Vec<&'r str> {
     result.lineage.iter().map(|node| &*node.name).collect()
@@ -553,46 +299,6 @@ fn bind_timeout(ns: &Namespace, dest: &str) -> Option<i64> {
     ns.is_explicit(dest).then(|| ns.integer(dest).unwrap_or(0))
 }
 
-fn native_lineage(result: &ParseResult<'_>) -> Option<NativeLineage> {
-    match lineage_names(result).as_slice() {
-        [S3_SERVICE] => Some(NativeLineage::S3),
-        [S3_SERVICE, "ls"] => Some(NativeLineage::S3Ls),
-        [S3_SERVICE, "cp"] => Some(NativeLineage::S3Cp),
-        [S3_SERVICE, "mv"] => Some(NativeLineage::S3Mv),
-        [S3_SERVICE, "rm"] => Some(NativeLineage::S3Rm),
-        [S3_SERVICE, "sync"] => Some(NativeLineage::S3Sync),
-        _ => None,
-    }
-}
-fn route_parsed_unsupported_option(
-    result: &ParseResult<'_>,
-    lineage: NativeLineage,
-) -> Option<PythonReason> {
-    result
-        .args
-        .namespace
-        .entries
-        .iter()
-        .any(|entry| entry.explicit && !is_native_dest(lineage, &entry.dest))
-        .then_some(PythonReason::UnsupportedOption)
-}
-fn route_parsed_unsupported_reason(lineage: NativeLineage, dest: Option<&str>) -> PythonReason {
-    if dest.is_some_and(|dest| is_native_dest(lineage, dest)) {
-        PythonReason::UnsupportedValue
-    } else {
-        PythonReason::UnsupportedOption
-    }
-}
-fn is_native_dest(lineage: NativeLineage, dest: &str) -> bool {
-    match lineage {
-        NativeLineage::S3 => false,
-        NativeLineage::S3Ls => s3::ls::DESTINATIONS.contains(&dest),
-        NativeLineage::S3Cp => s3::cp_args::DESTINATIONS.contains(&dest),
-        NativeLineage::S3Mv => s3::mv::DESTINATIONS.contains(&dest),
-        NativeLineage::S3Rm => s3::rm::DESTINATIONS.contains(&dest),
-        NativeLineage::S3Sync => s3::sync::DESTINATIONS.contains(&dest),
-    }
-}
 #[cfg(test)]
 mod tests;
 

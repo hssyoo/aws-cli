@@ -294,11 +294,14 @@ fn output_is_honoured() {
         &[("AWS_DEFAULT_OUTPUT", "text"), ("AWS_PAGER", "more")],
         "[default]\ncli_timestamp_format = wire\n",
     );
-    assert_eq!(run.output.format, ::command::OutputFormat::Text);
-    let aws_pager = run.output.pager.aws_pager.as_deref();
+    let Some(output) = &run.output else {
+        panic!("a formatted response's output settings resolve");
+    };
+    assert_eq!(output.format, ::command::OutputFormat::Text);
+    let aws_pager = output.pager.aws_pager.as_deref();
     assert_eq!(aws_pager, Some(std::ffi::OsStr::new("more")));
     // wire timestamps print as the response's text, whatever the zone.
-    assert!(!run.output.timestamps.needs_local_zone());
+    assert!(!output.timestamps.needs_local_zone());
     let verdict = identity_verdict(&[], "[default]\noutput = table\n");
     assert_python(verdict, PythonReason::OutputFormat, "table");
 }

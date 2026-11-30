@@ -1,6 +1,6 @@
 //! The generic route: a root and its operations that only a registry's
-//! `OperationSource` knows, through the same ordered stages as the pinned
-//! `s3` commands, to `Verdict::Run`.
+//! `OperationSource` knows, through the stages every command meets, beside
+//! the `s3` commands' entry, to `Verdict::Run`.
 use super::*;
 use ::command::{
     Admission, Binder, Bound, Context, Invocation, Needs, OperationSource, Registry, StreamPolicy,
@@ -99,22 +99,23 @@ impl Binder for Fake {
             invocation: Box::new(echo),
             needs: Needs {
                 service: "sts".into(),
-                reads_s3_settings: false,
             },
         })
     }
 }
-
-static PINNED: [&tables::Command<'static>; 1] = [&tables::S3];
 
 fn evaluate_in(
     args: &[&str],
     env: &BTreeMap<String, String>,
     files: &ParsedFiles,
 ) -> (Verdict, ParseResult<'static>) {
-    const REGISTRY: Registry<'static> = Registry::new(&PINNED, Some(&Fake)).with_binder(&Fake);
+    let registry: &'static Registry<'static> = Box::leak(Box::new(
+        Registry::new(Some(&Fake))
+            .with_binder(&Fake)
+            .with_entries(s3_entries()),
+    ));
     let argv = args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let mut result = awscli_argparse::parse(&argv, &Options::default(), &REGISTRY.tables());
+    let mut result = awscli_argparse::parse(&argv, &Options::default(), &registry.tables());
     let vars = env
         .iter()
         .map(|(name, value)| (name.clone(), value.into()))
@@ -132,7 +133,7 @@ fn evaluate_in(
             shared_files: files,
             boto_config_credentials: false,
             embedded_trust: true,
-            registry: &REGISTRY,
+            registry,
         },
     );
     (verdict, result)
@@ -149,7 +150,7 @@ fn run_of(verdict: Verdict) -> Box<Run> {
 fn output(run: &Run) -> Vec<u8> {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let status = run.invocation.run(&mut Context {
-        env: &BTreeMap::<String, String>::new(),
+        env: &cli_core::SnapshotEnv::default(),
         shared_files: &files(""),
         globals: &run.globals,
         directory: Path::new("."),
@@ -171,7 +172,6 @@ fn a_root_only_the_registry_knows_parses_binds_and_runs() {
         run.needs,
         Needs {
             service: "sts".into(),
-            reads_s3_settings: false,
         }
     );
     assert_eq!(run.streams, StreamPolicy::Formatted);
@@ -578,12 +578,12 @@ fn a_main_parse_failure_after_a_registered_root_renders_natively() {
 }
 
 #[test]
-fn the_pinned_s3_commands_keep_their_native_verdicts_beside_a_source() {
+fn the_s3_commands_keep_their_native_verdicts_beside_a_source() {
     let verdict = evaluate_with(&["s3", "ls", "s3://bucket"], &BTreeMap::new(), &files(""));
-    let Verdict::Native(native) = verdict else {
+    let Some(native) = native_of(&verdict) else {
         panic!("{verdict:?}");
     };
-    assert!(matches!(native.command, Command::S3Ls(_)));
+    assert!(matches!(native.command, Args::Ls(_)));
     assert!(matches!(
         evaluate_with(&["s3", "mb", "s3://bucket"], &BTreeMap::new(), &files("")),
         Verdict::Python(PythonReason::UnsupportedSubcommand)
@@ -591,7 +591,6 @@ fn the_pinned_s3_commands_keep_their_native_verdicts_beside_a_source() {
 }
 
 mod settings;
-mod stages;
 
 /// A hand-written listing an entry puts in place of `sts
 /// get-federation-token`: the generic route judges its globals by its
@@ -611,7 +610,12 @@ impl ::command::Entry for Listing {
     fn spec(&self, lineage: &[&str]) -> Option<::command::Spec> {
         (lineage == ["sts", "get-federation-token"]).then_some(::command::Spec {
             streams: StreamPolicy::Listing,
-            target: ::command::Target::Listing,
+            honours: &[
+                ::command::Global::Output,
+                ::command::Global::Pagination,
+                ::command::Global::Presentation,
+            ],
+            output: ::command::Output::Raw,
             scope: ::command::Scope::S3,
         })
     }
@@ -621,7 +625,7 @@ impl ::command::Entry for Listing {
 }
 
 const ENTRIES: &[&dyn ::command::Entry] = &[&Listing];
-const OVERLAID: Registry<'static> = Registry::new(&PINNED, Some(&Fake))
+const OVERLAID: Registry<'static> = Registry::new(Some(&Fake))
     .with_binder(&Fake)
     .with_entries(ENTRIES);
 
