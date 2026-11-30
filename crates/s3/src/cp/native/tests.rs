@@ -538,7 +538,7 @@ fn recursive_connections_keep_the_floor_unless_the_cap_is_explicit() {
                 prefix: b"prefix",
             },
             &config::Settings::default(),
-            command::client_options(&client, false),
+            command::client_options(&client, false, None),
         );
         assert_eq!(request.runtime.max_active_connections_override, client_cap);
         assert_eq!(request.sizing.max_connections, expected);
@@ -570,7 +570,7 @@ fn sized_recursive_request(
             prefix: b"prefix",
         },
         settings,
-        command::client_options(client, false),
+        command::client_options(client, false, None),
     )
 }
 

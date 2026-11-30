@@ -229,14 +229,19 @@ impl ClientConfig {
             .as_ref()
             .map_or(u64::from(ATTEMPTS_DEFAULT), |configured| configured.value)
     }
-    /// The user agent's inputs for the record and whether the command
-    /// uploads, besides the host facts and versions [`botocore_runtime::user_agent::render`]
-    /// takes.
-    pub fn user_agent_inputs(&self, uploads: bool) -> botocore_runtime::user_agent::Inputs<'_> {
+    /// The user agent's inputs for the record, whether the command
+    /// uploads and the provider its chain found
+    /// ([`Self::user_agent_features`]), besides the host facts and versions
+    /// [`botocore_runtime::user_agent::render`] takes.
+    pub fn user_agent_inputs(
+        &self,
+        uploads: bool,
+        credentials: Option<&str>,
+    ) -> botocore_runtime::user_agent::Inputs<'_> {
         let settings = &self.settings;
         botocore_runtime::user_agent::Inputs {
             execution_env: settings.execution_env.as_ref().map(|v| v.value.as_slice()),
-            features: self.user_agent_features(uploads),
+            features: self.user_agent_features(uploads, credentials),
             retry_mode: settings.retry_mode().value,
             app_id: settings.app_id.as_ref().map(|v| v.value.as_slice()),
             extras: botocore_runtime::user_agent::Extras {
@@ -248,19 +253,28 @@ impl ClientConfig {
     }
     /// The feature ids upstream's requests of the same command register that
     /// native can know, besides the retry mode's: the checksum settings for
-    /// both commands; for `s3 ls` the paginator and the credential provider;
-    /// for the transfer commands the transfer, its CRT client, and CRC64NVME on
-    /// uploads that calculate checksums; a configured endpoint; and the agentic
-    /// callers. Whether the command uploads is the one fact the record cannot
-    /// know.
-    pub fn user_agent_features(&self, uploads: bool) -> botocore_runtime::user_agent::Features {
+    /// both commands; for `s3 ls` the paginator and the credential provider
+    /// that answered, `credentials` (botocore's `METHOD`; `None` for an
+    /// unsigned client or a chain that found none); for the transfer
+    /// commands the transfer, its CRT client, and CRC64NVME on uploads that
+    /// calculate checksums; a configured endpoint; and the agentic callers.
+    /// Whether the command uploads and which provider answered are the
+    /// facts the record cannot know.
+    pub fn user_agent_features(
+        &self,
+        uploads: bool,
+        credentials: Option<&str>,
+    ) -> botocore_runtime::user_agent::Features {
         use botocore_runtime::user_agent::Feature;
         let mut features = self.settings.user_agent_features();
         match self.command {
             Command::Ls => {
                 debug_assert!(!uploads, "a listing uploads nothing");
                 features.insert(Feature::Paginator);
-                features.extend(self.settings.credential_features().iter().copied());
+                if let Some(method) = credentials {
+                    let provider = botocore_runtime::user_agent::credential_features(method);
+                    features.extend(provider.iter().copied());
+                }
             }
             Command::Cp | Command::Mv | Command::Rm | Command::Sync => {
                 features.extend(self.transfer_features(uploads).iter());

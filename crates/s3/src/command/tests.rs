@@ -10,11 +10,11 @@ use cli_core::client_config::{Resolved, Source};
 )]
 fn listing_memory_is_explicit_while_transfers_delegate_the_environment() {
     let listing = ClientConfig::new(Command::Ls);
-    let options = client_options(&listing, false);
+    let options = client_options(&listing, false, None);
     assert_eq!(options.throughput_target_gbps, 10.0);
     assert_eq!(options.memory_limit_in_bytes, 2 << 30);
     assert_eq!(
-        client_options(&ClientConfig::new(Command::Cp), true).memory_limit_in_bytes,
+        client_options(&ClientConfig::new(Command::Cp), true, None).memory_limit_in_bytes,
         0
     );
 }
@@ -44,7 +44,7 @@ fn client_record_preserves_transfer_socket_credentials_and_checksum_options() {
         direct_io: Some(Resolved::new(true, Source::S3("direct_io"))),
         ..ClientConfig::new(Command::Cp)
     };
-    let options = client_options(&client, true);
+    let options = client_options(&client, true, None);
     assert_client_identity_and_socket_options(&options);
     assert_client_transfer_options(&options);
 }
@@ -67,7 +67,7 @@ fn client_record_preserves_non_unicode_trust_path_bytes() {
         ..ClientConfig::new(Command::Ls)
     };
     assert_eq!(
-        client_options(&client, false).trust,
+        client_options(&client, false, None).trust,
         crt::runtime::Trust::File {
             path: path.into(),
             setting: "AWS_CA_BUNDLE"
@@ -496,7 +496,7 @@ fn a_moves_source_delete_names_no_crt_transfer_feature() {
             persona: Some(Resolved::new(persona, Source::Default)),
             ..ClientConfig::new(Command::Mv)
         };
-        let (record, record_rest) = split(&client_options(&client, false).user_agent);
+        let (record, record_rest) = split(&client_options(&client, false, None).user_agent);
         let (delete, delete_rest) = split(&source_delete_user_agent(&client));
         assert!(record.iter().any(|code| code == crt), "{record:?}");
         let expected: Vec<String> = record.into_iter().filter(|code| code != crt).collect();
@@ -557,7 +557,18 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
         prepared.options.credentials,
         crt::credentials::Source::default()
     );
+    // The listing's User-Agent names the provider the walk found, and an
+    // unsigned client's none.
+    let features = |agent: &str| -> Vec<String> {
+        let codes = agent.split(' ').find_map(|part| part.strip_prefix("m/"));
+        codes.map_or_else(Vec::new, |codes| {
+            codes.split(',').map(str::to_owned).collect()
+        })
+    };
+    assert!(!features(&prepared.options.user_agent).contains(&"g".to_owned()));
     let prepared = prepare(&keys, &signed)?;
+    let walked = features(&prepared.options.user_agent);
+    assert!(walked.contains(&"g".to_owned()), "{walked:?}");
     let crt::credentials::Source::Delegate(delegate) = prepared.options.credentials else {
         return Err("a signing client signs through its chain".into());
     };
@@ -710,7 +721,7 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
             directory: std::path::Path::new("/"),
             payload,
         };
-        let mut options = client_options(&client, false);
+        let mut options = client_options(&client, false, None);
         embedded_ca(&context, &mut options);
         assert_eq!(options.trust, expected, "{:?}", client.settings.trust);
     }

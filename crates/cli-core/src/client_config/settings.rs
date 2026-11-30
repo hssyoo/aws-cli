@@ -48,7 +48,9 @@ pub struct ClientSettings {
     /// Whether any setting selects an endpoint URL for the service.
     pub endpoint_override: bool,
     pub agentic_callers: botocore_runtime::user_agent::Features,
-    /// The provider the credential chain answers from.
+    /// The provider the credential chain is predicted to answer from
+    /// ([`CredentialSource::select`]). No native command's request reads it:
+    /// each names the provider its walk found.
     pub credential_source: CredentialSource,
 }
 impl ClientSettings {
@@ -84,15 +86,6 @@ impl ClientSettings {
             self.request_checksum.value,
             self.response_checksum.value,
         )
-    }
-    /// The feature ids the credential provider that answers registers
-    /// ([`botocore_runtime::user_agent::credential_features`]): none for a client that does not
-    /// sign.
-    pub fn credential_features(&self) -> &'static [botocore_runtime::user_agent::Feature] {
-        if !self.signing.value {
-            return &[];
-        }
-        botocore_runtime::user_agent::credential_features(self.credential_source.method())
     }
     /// The retry mode the client runs: the configured one, or botocore's
     /// `standard` (`ClientArgsCreator._compute_retry_mode`).
