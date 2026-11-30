@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use super::attrs::{self, Source};
 use super::diff::{Commit, FileLines, crate_of, is_test_file, matches};
-use super::gates;
 use super::{Inputs, PROTECTED_LIST};
+use super::{gates, markers};
 
 pub fn check(inputs: &Inputs) -> Vec<String> {
     let mut violations = protected(inputs);
@@ -15,6 +15,55 @@ pub fn check(inputs: &Inputs) -> Vec<String> {
     violations.extend(deleted_tests(inputs));
     violations.extend(module_removals(inputs));
     violations.extend(asserts(inputs));
+    violations.extend(markers(inputs));
+    violations
+}
+
+/// A marker statement new in a Python test file, unless a trailer says
+/// why, and an uncategorized `native_only` whatever the trailers say.
+fn markers(inputs: &Inputs) -> Vec<String> {
+    let mut violations = Vec::new();
+    for file in &inputs.lines {
+        let Some(new) = file.new.as_deref().filter(|path| markers::applies(path)) else {
+            continue;
+        };
+        let Some(head) = inputs.head_sources.get(new) else {
+            continue;
+        };
+        let base = file
+            .old
+            .as_deref()
+            .and_then(|old| inputs.base_sources.get(old));
+        let mut known: BTreeMap<String, usize> = BTreeMap::new();
+        for marker in base.map(|text| markers::markers(text)).unwrap_or_default() {
+            *known.entry(marker.text).or_default() += 1;
+        }
+        let excused = [file.old.as_deref(), Some(new)]
+            .into_iter()
+            .flatten()
+            .any(|path| trailer(&inputs.commits, "Asserts-changed", path));
+        for marker in markers::markers(head) {
+            if marker.uncategorized {
+                violations.push(format!(
+                    "guard: marker: {new}:{}: `{}` is a native_only marker with no category; \
+                     a route check is `native_only(route=\"...\")`, and a native difference \
+                     users see is a ledger entry (failures.txt `native-divergence`)",
+                    marker.line, marker.text
+                ));
+                continue;
+            }
+            let seen = known.get_mut(&marker.text).filter(|count| **count > 0);
+            if let Some(count) = seen {
+                *count -= 1;
+            } else if !excused {
+                violations.push(format!(
+                    "guard: marker: {new}:{}: `{}` adds a skip, xfail or native_only marker; \
+                     remove it, or say why in an `Asserts-changed: {new}` trailer on the commit",
+                    marker.line, marker.text
+                ));
+            }
+        }
+    }
     violations
 }
 

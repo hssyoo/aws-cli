@@ -631,3 +631,119 @@ fn a_move_that_drops_or_changes_tests_still_needs_its_trailers() {
         assert_eq!(repo.violations(), strings(expected), "{name}");
     }
 }
+
+const PY_TEST: &str = "\
+import pytest
+
+
+@pytest.mark.skipif(
+    True, reason='kept'
+)
+def test_kept():
+    assert 1 == 1
+
+
+def test_open():
+    assert 2 == 2
+";
+
+fn with_python(name: &str) -> super::Repo {
+    let mut repo = super::Repo::new(name);
+    repo.rebase(&[("tests/suite/test_a.py", PY_TEST)]);
+    repo
+}
+
+#[test]
+fn a_new_skip_xfail_or_native_only_in_a_python_test_is_a_marker() {
+    for (name, from, to) in [
+        (
+            "py-skip",
+            "def test_open",
+            "@pytest.mark.skip\ndef test_open",
+        ),
+        (
+            "py-call",
+            "    assert 2 == 2",
+            "    pytest.skip('later')\n    assert 2 == 2",
+        ),
+        (
+            "py-split",
+            "def test_open",
+            "@pytest.mark.skipif(\n    False, reason='new'\n)\ndef test_open",
+        ),
+        (
+            "py-module",
+            "import pytest\n",
+            "import pytest\npytestmark = pytest.mark.xfail\n",
+        ),
+        (
+            "py-route",
+            "def test_open",
+            "@pytest.mark.native_only(route='which ran')\ndef test_open",
+        ),
+    ] {
+        let repo = with_python(name);
+        repo.edit("tests/suite/test_a.py", from, to);
+        repo.commit("tidy");
+        assert_eq!(
+            repo.violations(),
+            ["marker tests/suite/test_a.py"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_marker_in_a_new_or_renamed_python_file_is_a_marker() {
+    let repo = with_python("py-new");
+    repo.write(
+        "tests/suite/test_b.py",
+        "import pytest\npytestmark = pytest.mark.skip\n",
+    );
+    repo.commit("tidy");
+    assert_eq!(repo.violations(), ["marker tests/suite/test_b.py"]);
+    let repo = with_python("py-rename");
+    repo.git(&["mv", "tests/suite/test_a.py", "tests/suite/test_c.py"]);
+    repo.edit(
+        "tests/suite/test_c.py",
+        "def test_open",
+        "@pytest.mark.xfail\ndef test_open",
+    );
+    repo.commit("tidy");
+    assert_eq!(repo.violations(), ["marker tests/suite/test_c.py"]);
+}
+
+#[test]
+fn an_uncategorized_native_only_is_a_marker_whatever_the_trailer() {
+    let repo = with_python("py-uncategorized");
+    repo.edit(
+        "tests/suite/test_a.py",
+        "def test_open",
+        "@pytest.mark.native_only\ndef test_open",
+    );
+    repo.commit("tidy\n\nAsserts-changed: tests/suite/test_a.py (native only)");
+    assert_eq!(repo.violations(), ["marker tests/suite/test_a.py"]);
+}
+
+#[test]
+fn a_moved_marker_a_comment_or_a_trailer_is_no_marker() {
+    const KEPT: &str =
+        "@pytest.mark.skipif(\n    True, reason='kept'\n)\ndef test_kept():\n    assert 1 == 1\n";
+    let repo = with_python("py-honest");
+    repo.edit("tests/suite/test_a.py", &format!("{KEPT}\n\n"), "");
+    repo.edit(
+        "tests/suite/test_a.py",
+        "    assert 2 == 2\n",
+        &format!("    assert 2 == 2\n\n\n# no skip here\n{KEPT}"),
+    );
+    repo.commit("tidy");
+    assert_eq!(repo.violations(), Vec::<String>::new());
+    let repo = with_python("py-trailer");
+    repo.edit(
+        "tests/suite/test_a.py",
+        "def test_open",
+        "@pytest.mark.skip\ndef test_open",
+    );
+    repo.commit("tidy\n\nAsserts-changed: tests/suite/test_a.py (the stub is gone)");
+    assert_eq!(repo.violations(), Vec::<String>::new());
+}
