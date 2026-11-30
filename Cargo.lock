@@ -144,6 +144,7 @@ dependencies = [
  "http-wire",
  "pytext",
  "serde_json",
+ "timestamp",
 ]
 
 [[package]]
@@ -390,6 +391,7 @@ dependencies = [
  "pytext",
  "serde_json",
  "sigv4",
+ "timestamp",
 ]
 
 [[package]]

@@ -67,7 +67,13 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     (
         "credentials",
         1,
-        &["awscli-config", "cli-core", "http-wire", "pytext"],
+        &[
+            "awscli-config",
+            "cli-core",
+            "http-wire",
+            "pytext",
+            "timestamp",
+        ],
     ),
     (
         "crt",
@@ -309,6 +315,7 @@ const S3: &[&str] = &[
     "numa",
     "pyload",
     "pytext",
+    "timestamp",
 ];
 const ROUTER: &[&str] = &[
     "awscli-argparse",

@@ -48,16 +48,13 @@ fn instant(text: &[u8]) -> Option<SystemTime> {
         number(&stamp[14..16])?,
         number(&stamp[17..])?,
     );
-    if !(1..=12).contains(&month) || !(1..=days_in_month(year, month)).contains(&day) {
-        return None;
-    }
+    let days = epoch_days(year, month, day)?;
     if hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     let (nanos, zone) = fraction(rest)?;
     let zone = zone.strip_prefix(b" ").unwrap_or(zone);
-    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second
-        - offset(zone)?;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset(zone)?;
     let whole = Duration::from_secs(seconds.unsigned_abs());
     let instant = if seconds < 0 {
         UNIX_EPOCH.checked_sub(whole)?
@@ -113,26 +110,14 @@ fn offset(zone: &[u8]) -> Option<i64> {
     (hours < 24 && minutes < 60).then_some(sign * (hours * 3600 + minutes * 60))
 }
 
-pub(crate) fn days_in_month(year: i64, month: i64) -> i64 {
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-/// Days from 1970-01-01 to a proleptic Gregorian date, by counting whole
-/// 400-year eras of 146,097 days from 0000-03-01.
-pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year.rem_euclid(400);
-    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    // 719,468 days separate 0000-03-01 from 1970-01-01.
-    era * 146_097 + day_of_era - 719_468
+/// Days from 1970-01-01 to `year-month-day` (`timestamp`'s civil-date
+/// arithmetic); `None` for a date no calendar has.
+pub(crate) fn epoch_days(year: i64, month: i64, day: i64) -> Option<i64> {
+    timestamp::checked_days_from_civil(
+        i32::try_from(year).ok()?,
+        u8::try_from(month).ok()?,
+        u8::try_from(day).ok()?,
+    )
 }
 
 #[cfg(test)]
