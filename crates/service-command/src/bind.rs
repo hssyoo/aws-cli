@@ -513,10 +513,7 @@ fn names_paramfile(value: &Parsed) -> bool {
         Parsed::Array(items) if items.len() == 1 => items[0].as_os_str(),
         other => other.as_os_str(),
     };
-    text.is_some_and(|text| {
-        let bytes = text.as_encoded_bytes();
-        bytes.starts_with(b"file://") || bytes.starts_with(b"fileb://")
-    })
+    text.is_some_and(|text| awscli_argparse::unpack::names_paramfile(text.as_encoded_bytes()))
 }
 
 /// Whether the argument named `name` comes before the one whose dest is
