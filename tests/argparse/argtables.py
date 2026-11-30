@@ -204,22 +204,31 @@ def waiter_tables(wait: Any) -> dict[str, Any] | None:
     return {"choices": list(wait.subcommand_table), "operations": operations}
 
 
-def derived_tables(commands: list[str]) -> dict[str, Any]:
+def derived_tables(commands: list[str], make_driver: Any = None) -> dict[str, Any]:
     """The root table's model commands, and each named root's command table
     and operation tables, from a CLI driver as `aws` builds one. Nothing is
-    called; the tables are built as a command's parse would build them."""
+    called; the tables are built as a command's parse would build them.
+
+    Each root's tables come from a driver of their own, as one `aws` run
+    builds one root's: the lazy emitter initializes an entry the first
+    time an event its pattern lists is emitted, and the entry then
+    registers all of its handlers, so a driver that has built one root's
+    tables runs handlers on the next root's that a run of that root alone
+    never initializes (`register_removals` is not listed under
+    sagemakertrainingsessionruntime's table event, so `aws` keeps the
+    command it would remove there)."""
     from awscli.argparser import ArgTableArgParser
     from awscli.clidriver import ServiceCommand, ServiceOperation, create_clidriver
     from botocore import xform_name
 
-    driver = create_clidriver()
-    table = driver._get_command_table()
+    make_driver = make_driver or create_clidriver
+    table = make_driver()._get_command_table()
     roots = sorted(
         name for name, command in table.items() if isinstance(command, ServiceCommand)
     )
     services: dict[str, Any] = {}
     for name in commands:
-        command = table.get(name)
+        command = make_driver()._get_command_table().get(name)
         if not isinstance(command, ServiceCommand):
             services[name] = None
             continue
