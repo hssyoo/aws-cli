@@ -12,15 +12,13 @@ pub(super) fn open_errno(_path: &OsStr) -> i32 {
 #[cfg(windows)]
 const READ_FLAGS: std::ffi::c_int = libc::O_RDONLY | libc::O_BINARY | libc::O_NOINHERIT;
 
-// The Microsoft C runtime's open, close, errno cell, and messages, which
-// CPython's `FileIO` and its OSError use on Windows.
+// The Microsoft C runtime's open, close and errno cell, which CPython's
+// `FileIO` uses on Windows.
 #[cfg(windows)]
 unsafe extern "C" {
     fn _wopen(path: *const u16, flags: std::ffi::c_int, ...) -> std::ffi::c_int;
     fn _close(fd: std::ffi::c_int) -> std::ffi::c_int;
     fn _errno() -> *mut std::ffi::c_int;
-    #[link_name = "strerror"]
-    fn crt_strerror(errnum: std::ffi::c_int) -> *mut std::ffi::c_char;
 }
 
 /// The errno CPython's `FileIO` gets opening `path` for reading on Windows,
@@ -47,29 +45,3 @@ pub(super) fn open_errno(path: &OsStr) -> i32 {
     unsafe { _close(fd) };
     libc::EISDIR
 }
-
-#[cfg(unix)]
-pub(super) fn strerror(errno: i32) -> Vec<u8> {
-    let mut buffer = [0_u8; 1024];
-    // SAFETY: `strerror_r` writes at most the length passed, one less than the
-    // buffer's, into this private buffer and keeps no pointer to it, so the
-    // buffer's last byte stays NUL.
-    unsafe { libc::strerror_r(errno, buffer.as_mut_ptr().cast(), buffer.len() - 1) };
-    let length = buffer
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(buffer.len());
-    buffer[..length].to_vec()
-}
-
-#[cfg(windows)]
-pub(super) fn strerror(errno: i32) -> Vec<u8> {
-    // SAFETY: `strerror` returns a NUL-terminated message for any errno,
-    // copied here before another call can replace it.
-    unsafe { std::ffi::CStr::from_ptr(crt_strerror(errno)) }
-        .to_bytes()
-        .to_vec()
-}
-
-#[cfg(all(test, unix))]
-mod tests;

@@ -18,8 +18,8 @@ endpoint-rules = { path = "../endpoint-rules" }
 credentials = { path = "../credentials" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }
+timestamp = { path = "../timestamp" }
 model = { path = "../model" }
-sigv4 = { path = "../sigv4" }
 botocore-runtime = { path = "../botocore-runtime" }
 serde_json.workspace = true
 cli-core = { path = "../cli-core" }
@@ -32,6 +32,7 @@ cli-core = { path = "../cli-core", features = ["testing"] }
 http-wire = { path = "../http-wire" }
 arbitrary.workspace = true
 pyload = { path = "../pyload", features = ["testing"] }
+sigv4 = { path = "../sigv4" }
 
 [lints]
 workspace = true

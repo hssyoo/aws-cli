@@ -185,7 +185,7 @@ fn posix_rename_failure(failure: CommitFailure) -> RenameFailure {
     RenameFailure {
         label: "Errno",
         code: errno.unsigned_abs(),
-        message: super::directory_open::strerror(errno),
+        message: super::c_strerror(errno),
         names_temp: true,
     }
 }

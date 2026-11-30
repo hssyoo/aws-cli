@@ -278,11 +278,7 @@ pub fn directory_source_failure(source: &Path) -> Vec<u8> {
     let mut path = crate::local_path::absolute_path(Path::new(""), source).into_os_string();
     path.push(std::path::MAIN_SEPARATOR_STR);
     let code = directory_open::open_errno(&path);
-    errno_error_text(
-        code,
-        &directory_open::strerror(code),
-        path.as_encoded_bytes(),
-    )
+    errno_error_text(code, &c_strerror(code), path.as_encoded_bytes())
 }
 
 /// `str()` of the OSError upstream's `os.remove` of a moved upload's source
@@ -297,8 +293,7 @@ pub fn source_removal_failure(cwd: &Path, source: &Path, error: &io::Error) -> V
     if let Some(code) = error.raw_os_error() {
         // std spells the system message `<message>. (os error N)`, which
         // CPython spells without the period or the code.
-        let message = error.to_string();
-        let message = message.split(" (os error ").next().unwrap_or(&message);
+        let message = pytext::oserror::message(error);
         let mut text = format!("[WinError {code}] ").into_bytes();
         text.extend_from_slice(message.trim_end_matches(['.', ' ']).as_bytes());
         text.extend_from_slice(b": ");
@@ -306,7 +301,14 @@ pub fn source_removal_failure(cwd: &Path, source: &Path, error: &io::Error) -> V
         return text;
     }
     let code = error.raw_os_error().unwrap_or(libc::EIO);
-    errno_error_text(code, &directory_open::strerror(code), path)
+    errno_error_text(code, &c_strerror(code), path)
+}
+
+/// `os.strerror(code)`, or the C runtime's text for a code past its table.
+fn c_strerror(code: i32) -> Vec<u8> {
+    pytext::oserror::strerror(code)
+        .unwrap_or_else(|| "Unknown error".into())
+        .into_bytes()
 }
 
 fn errno_error_text(code: i32, message: &[u8], path: &[u8]) -> Vec<u8> {

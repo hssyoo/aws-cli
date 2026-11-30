@@ -20,6 +20,7 @@ credentials = { path = "../credentials" }
 format = { path = "../format" }
 jmespath = { path = "../jmespath" }
 model = { path = "../model" }
+pytext = { path = "../pytext" }
 service-errors = { path = "../service-errors" }
 timestamp = { path = "../timestamp" }
 

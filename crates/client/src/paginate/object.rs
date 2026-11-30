@@ -89,7 +89,7 @@ impl Object {
     /// `bool(self)`.
     pub(super) fn truthy(&self) -> bool {
         match self {
-            Self::Value(value) => py::truthy(Some(value)),
+            Self::Value(value) => value.truthy(),
             Self::List(items) => !items.borrow().is_empty(),
             Self::Dict(entries) => !entries.borrow().is_empty(),
         }

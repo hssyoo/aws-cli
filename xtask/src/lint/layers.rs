@@ -50,19 +50,32 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     // CPython's text primitives, one implementation each.
     ("pytext", 0, &[]),
     ("sha256", 0, &[]),
-    ("sigv4", 0, &["sha256", "timestamp"]),
+    ("sigv4", 0, &["pytext", "sha256", "timestamp"]),
     ("timestamp", 0, &["pytext"]),
     // L1: credentials, model, crt and cli-core; `cli-core` is the common
     // floor the other three may stand on.
     (
         "cli-core",
         1,
-        &["awscli-argparse", "awscli-config", "botocore-runtime"],
+        &[
+            "awscli-argparse",
+            "awscli-config",
+            "botocore-runtime",
+            "pyload",
+            "pytext",
+        ],
     ),
     (
         "credentials",
         1,
-        &["awscli-config", "cli-core", "http-wire"],
+        &[
+            "awscli-config",
+            "botocore-runtime",
+            "cli-core",
+            "http-wire",
+            "pytext",
+            "timestamp",
+        ],
     ),
     (
         "crt",
@@ -73,7 +86,7 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
             "crt-sys",
             "http-wire",
             "numa",
-            "sigv4",
+            "pytext",
         ],
     ),
     ("model", 1, &["jmespath", "pyload", "pytext", "timestamp"]),
@@ -126,6 +139,11 @@ const SIBLINGS: &[(&str, &str, &str)] = &[
         "the build script's shared support",
     ),
     ("pyload", "sha256", "the payload's digest"),
+    (
+        "sigv4",
+        "pytext",
+        "CPython's text primitives are the leaves' own",
+    ),
     ("sigv4", "sha256", "the signature's digest"),
     ("sigv4", "timestamp", "the signing date"),
     (
@@ -283,6 +301,7 @@ const SERVICE_COMMAND: &[&str] = &[
     "format",
     "jmespath",
     "model",
+    "pytext",
     "service-errors",
     "timestamp",
 ];
@@ -298,7 +317,7 @@ const S3: &[&str] = &[
     "numa",
     "pyload",
     "pytext",
-    "sigv4",
+    "timestamp",
 ];
 const ROUTER: &[&str] = &[
     "awscli-argparse",

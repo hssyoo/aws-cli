@@ -57,7 +57,11 @@ fn a_planted_upward_dependency_fails_on_its_manifest_line() -> Result<(), TaskEr
 fn an_allowance_without_its_dependency_fails() -> Result<(), TaskError> {
     let manifest = Path::new("/absent/Cargo.toml");
     let metadata = json!({"packages": [
-        package("sigv4", manifest, &[("sha256", None), ("timestamp", Some("dev"))]),
+        package(
+            "sigv4",
+            manifest,
+            &[("pytext", None), ("sha256", None), ("timestamp", Some("dev"))],
+        ),
     ]});
     let details: Vec<String> = check(&metadata)?
         .into_iter()
