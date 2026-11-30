@@ -71,7 +71,6 @@ version = "0.1.0"
 dependencies = [
  "botocore-runtime",
  "credentials",
- "crt",
  "endpoint-rules",
  "expat-xml",
  "http-wire",

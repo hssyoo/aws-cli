@@ -1,5 +1,4 @@
 //! Construction and reverse teardown of the CRT dependency graph.
-use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChecksumMode {
@@ -13,23 +12,8 @@ pub struct FileIoOptions {
     pub disk_throughput_gbps: f64,
     pub direct_io: bool,
 }
-/// The trust store every TLS connection of a runtime verifies peers
-/// against: one source at a time.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Trust {
-    /// The platform's default trust store.
-    #[default]
-    Platform,
-    /// PEM certificates held in memory, such as the payload's bundle.
-    Pem(Vec<u8>),
-    /// A CA file the CRT reads as `ca_file`.
-    File {
-        path: PathBuf,
-        /// The setting that named `path`, as the user spelled it, which the
-        /// diagnostic for a file the CRT cannot load names.
-        setting: &'static str,
-    },
-}
+#[doc(inline)]
+pub use http_wire::Trust;
 
 /// botocore's attempts per request when none are configured
 /// (retries/standard.py `DEFAULT_MAX_ATTEMPTS`).

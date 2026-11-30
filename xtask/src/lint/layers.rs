@@ -3,7 +3,8 @@
 //! crates in lower layers, plus the few siblings its row names. So the
 //! model, the formatter and the command API never pull in the network
 //! client, nothing below the commands pulls in a command or the router,
-//! and only the client among the dynamic-client crates reaches the CRT. A
+//! and none of the dynamic-client crates reaches the CRT: the binary
+//! builds the transport the client sends through. A
 //! workspace crate's normal and build dependencies on other workspace
 //! crates must appear in its row of [`ALLOWED`], every workspace crate
 //! must have a row, and a row names no crate its crate does not depend on,
@@ -22,8 +23,8 @@ use std::path::Path;
 /// Each workspace crate, its layer, and the workspace crates it may depend
 /// on.
 /// Dependencies point down, so a row names only lower layers, plus the
-/// siblings it lists. Only `client` among the crates added for the dynamic
-/// client may depend on `crt`; `command` and `format` never depend on
+/// siblings it lists. No crate added for the dynamic client may depend on
+/// `crt`, `client` included; `command` and `format` never depend on
 /// `client`; `credentials` never does; and nothing below the commands may
 /// depend on `s3`, `cli-router`, `aws-cli` or `python-fallback`.
 const ALLOWED: &[(&str, u8, &[&str])] = &[
@@ -196,32 +197,32 @@ const NEVER: &[(&str, &str, &str)] = &[
     (
         "model",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "format",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "command",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "service-errors",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "customizations",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
     (
         "service-command",
         "crt",
-        "only client among the dynamic-client crates reaches the CRT",
+        "the dynamic-client crates never reach the CRT; the binary builds the transport",
     ),
 ];
 
@@ -270,7 +271,6 @@ fn order_problems(
 const CLIENT: &[&str] = &[
     "botocore-runtime",
     "credentials",
-    "crt",
     "endpoint-rules",
     "expat-xml",
     "http-wire",
@@ -347,6 +347,7 @@ const BINARY: &[&str] = &[
     "crt",
     "crt-sys",
     "customizations",
+    "http-wire",
     "pyload",
     "python-fallback",
     "s3",

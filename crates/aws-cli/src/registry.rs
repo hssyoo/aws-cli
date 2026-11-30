@@ -43,7 +43,8 @@ pub fn source(env: &SnapshotEnv) -> Option<ServiceSource<'static>> {
             cli_core::client_config::embedded_ca_bundle(payload),
             cli_core::client_config::user_agent::NATIVE_VERSIONS,
         )
-        .with_services(crate::services::services),
+        .with_services(crate::services::services)
+        .with_transport(crate::transport::transport),
     )
 }
 

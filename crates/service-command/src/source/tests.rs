@@ -34,7 +34,7 @@ fn a_bound_operation_needs_its_service_s_client() -> crate::testing::Result<()> 
 }
 
 fn debug_only(
-    _: client::transport::crt::Trust,
+    _: client::transport::Trust,
     _: &cli_core::SnapshotEnv,
     debug: bool,
 ) -> ::credentials::Services {
@@ -71,7 +71,7 @@ fn prompts(services: Option<crate::invoke::ServicesFactory>) -> crate::testing::
             .invocation(*admitted, None)
             .map_err(|_| "not admitted")?;
         let env = cli_core::SnapshotEnv::default();
-        let services = (invocation.services)(client::transport::crt::Trust::Platform, &env, true);
+        let services = (invocation.services)(client::transport::Trust::Platform, &env, true);
         Ok::<_, Box<dyn std::error::Error>>(services.prompter.is_some())
     })?
 }

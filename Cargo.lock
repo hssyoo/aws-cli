@@ -21,6 +21,7 @@ dependencies = [
  "crt",
  "crt-sys",
  "customizations",
+ "http-wire",
  "pyload",
  "python-fallback",
  "s3",

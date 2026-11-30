@@ -10,6 +10,7 @@ mod invocation;
 mod python;
 mod registry;
 mod services;
+mod transport;
 
 #[cfg(all(target_os = "linux", target_env = "musl"))]
 #[global_allocator]
