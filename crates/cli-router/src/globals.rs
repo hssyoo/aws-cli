@@ -34,30 +34,15 @@ enum GlobalSupport {
     Query,
     PythonOnly,
 }
-/// What the command a parse reached is, as far as the globals it honors
-/// go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Target {
-    /// A root with subcommands and no handler of its own.
-    Group,
-    /// A listing writing its own lines, as `s3 ls` does.
-    Listing,
-    /// A transfer writing its own progress, as `s3 cp` does.
-    Transfer,
-    /// A model operation, whose response the `--output` formatter prints.
-    Operation,
-}
-impl Target {
-    /// The target of a pinned `s3` lineage: `s3 ls` is a listing and the
-    /// other handlers transfer.
-    pub(super) fn of_lineage(lineage: NativeLineage) -> Self {
-        match lineage {
-            NativeLineage::S3 => Self::Group,
-            NativeLineage::S3Ls => Self::Listing,
-            NativeLineage::S3Cp
-            | NativeLineage::S3Mv
-            | NativeLineage::S3Rm
-            | NativeLineage::S3Sync => Self::Transfer,
+pub(super) use ::command::Target;
+/// The target of a pinned `s3` lineage: `s3 ls` is a listing and the
+/// other handlers transfer.
+pub(super) const fn of_lineage(lineage: NativeLineage) -> Target {
+    match lineage {
+        NativeLineage::S3 => Target::Group,
+        NativeLineage::S3Ls => Target::Listing,
+        NativeLineage::S3Cp | NativeLineage::S3Mv | NativeLineage::S3Rm | NativeLineage::S3Sync => {
+            Target::Transfer
         }
     }
 }

@@ -46,6 +46,76 @@ pub enum StreamPolicy {
     Transfer,
 }
 
+/// What the command a parse reached is, as far as the globals it honors
+/// go: the router judges each supplied global against it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// A root with subcommands and no handler of its own.
+    Group,
+    /// A listing writing its own lines, as `s3 ls` does.
+    Listing,
+    /// A transfer writing its own progress, as `s3 cp` does.
+    Transfer,
+    /// A command whose client is a model client and whose binding compiles
+    /// `--query`: a model operation, whose response the `--output`
+    /// formatter prints, or a waiter, which prints nothing.
+    Operation,
+}
+
+/// The native commands a setting reaches upstream, by the client they build.
+/// A command's own scope is the most specific one: `S3` for `s3 ls`,
+/// `Transfer` for the s3 transfer commands, `Service` for a model
+/// operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Every native command.
+    All,
+    /// The `s3` commands, whose clients are S3 clients
+    /// (`ClientArgsCreator._is_s3_service`).
+    S3,
+    /// The commands that build a transfer manager, `s3 cp`, `s3 mv`, `s3 rm`,
+    /// and `s3 sync`: `s3 ls` builds a client and no transfer manager
+    /// (`ListCommand` against `S3TransferCommand`).
+    Transfer,
+    /// A model operation whose client reads none of the `s3` block's
+    /// settings ([`Needs::reads_s3_settings`], from its rule set's
+    /// built-ins); the generic route refuses one that does before this
+    /// stage, so the S3 rows here can be Ignored.
+    Service,
+}
+impl Scope {
+    /// Whether a row of this scope reaches a command whose own scope is
+    /// `command`.
+    pub const fn covers(self, command: Self) -> bool {
+        matches!(
+            (self, command),
+            (Self::All, _)
+                | (Self::S3, Self::S3 | Self::Transfer)
+                | (Self::Transfer, Self::Transfer)
+                | (Self::Service, Self::Service)
+        )
+    }
+}
+
+/// What a command the registry resolves declares before it binds: how
+/// its streams are buffered, the globals it honors, and the settings
+/// scope of the client it builds. The router's stages read these, and
+/// nothing else of what the command is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spec {
+    pub streams: StreamPolicy,
+    pub target: Target,
+    pub scope: Scope,
+}
+impl Spec {
+    /// A model operation's: formatted, with a model client.
+    pub const OPERATION: Self = Self {
+        streams: StreamPolicy::Formatted,
+        target: Target::Operation,
+        scope: Scope::Service,
+    };
+}
+
 /// Why a parsed command does not run natively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admission {
