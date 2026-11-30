@@ -197,17 +197,6 @@ pub enum FailureKind {
         /// The grammar's message, including its caret block.
         text: String,
     },
-    /// argprocess._unpack_json_cli_arg as ParamError: "Invalid JSON:
-    /// MSG\nJSON received: VALUE". MSG explains the syntax error and its
-    /// location.
-    InvalidJson {
-        /// The argument's cli_name for the ParamError prefix.
-        name: String,
-        /// The decoder's explanation, with its location.
-        decoder_text: String,
-        /// The value as given, after parameter-file loading.
-        value: String,
-    },
     /// argprocess._unpack_complex_cli_arg on a map value that starts with
     /// '[' after lstrip, as ParamError: "Invalid JSON:\nVALUE".
     NotJsonObject {
@@ -251,7 +240,6 @@ impl FailureKind {
             Self::ParamfileLoad { .. } => "paramfile_load",
             Self::ParamfileDecode { .. } => "paramfile_decode",
             Self::Shorthand { .. } => "shorthand",
-            Self::InvalidJson { .. } => "invalid_json",
             Self::NotJsonObject { .. } => "not_json_object",
             Self::SchemaValidation { .. } => "schema_validation",
             Self::SessionInitialized(_) => "session_initialized",
@@ -275,7 +263,6 @@ impl FailureKind {
             | Self::ParamfileLoad { .. }
             | Self::ParamfileDecode { .. }
             | Self::Shorthand { .. }
-            | Self::InvalidJson { .. }
             | Self::NotJsonObject { .. }
             | Self::SchemaValidation { .. } => FailureClass::ParamValidation,
         }
@@ -286,7 +273,6 @@ impl FailureKind {
             Self::ParamfileLoad { name, .. }
             | Self::ParamfileDecode { name, .. }
             | Self::Shorthand { name, .. }
-            | Self::InvalidJson { name, .. }
             | Self::NotJsonObject { name, .. } => Some(name),
             _ => None,
         }
@@ -346,14 +332,6 @@ impl FailureKind {
                  fileb:// prefix instead of the file:// prefix."
             ),
             Self::Shorthand { name, text } => format!("Error parsing parameter '{name}': {text}"),
-            Self::InvalidJson {
-                name,
-                decoder_text,
-                value,
-            } => format!(
-                "Error parsing parameter '{name}': Invalid JSON: {decoder_text}\nJSON received: \
-                 {value}"
-            ),
             Self::NotJsonObject { name, value } => {
                 format!("Error parsing parameter '{name}': Invalid JSON:\n{value}")
             }

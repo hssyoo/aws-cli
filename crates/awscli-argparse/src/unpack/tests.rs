@@ -444,13 +444,37 @@ fn maps_convert_shorthand_and_json() {
         &environment(&vars, &files),
     )
     .unwrap_err();
-    assert_eq!(error.failure.unwrap().kind, "invalid_json");
+    // `json.loads` reads `NaN`; the scanner does not, so Python decides.
+    assert_eq!((error.dest.as_str(), error.failure), ("metadata", None));
+    for text in [
+        "{bad",
+        r#"{"a": 1 "b": 2}"#,
+        "{\"a\":\"\\ud800\"}",
+        "{\"a\":\n\"b\"",
+        "\u{3000}{}",
+    ] {
+        let error = unpack(TABLE, &one("metadata", text), &environment(&vars, &files)).unwrap_err();
+        assert_eq!(
+            (error.dest.as_str(), error.failure),
+            ("metadata", None),
+            "{text}"
+        );
+    }
 }
 #[test]
-fn integer_tokens_keep_any_length_and_original_spelling() {
+fn integer_tokens_keep_their_spelling_and_past_int_s_limit_go_to_python() {
     let files = FakeFiles::fixtures();
     let vars = variables();
-    let digits = format!("1{}", "0".repeat(4400));
+    // `json.loads` raises `int()`'s digit-limit ValueError on these.
+    let over = format!("1{}", "0".repeat(PYTHON_INT_MAX_STR_DIGITS));
+    for text in [
+        format!("{{\"x\":{over},\"x\":\"ok\"}}"),
+        format!("{{\"x\":[{over}]}}"),
+    ] {
+        let error = unpack(TABLE, &one("metadata", text), &environment(&vars, &files)).unwrap_err();
+        assert_eq!(error.failure, None);
+    }
+    let digits = "1".repeat(PYTHON_INT_MAX_STR_DIGITS);
     let text = format!("{{\"x\":{digits},\"x\":\"ok\"}}");
     let values = unpack(TABLE, &one("metadata", text), &environment(&vars, &files)).unwrap();
     assert_eq!(

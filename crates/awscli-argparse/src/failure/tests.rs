@@ -219,17 +219,6 @@ fn awscli_value_cases() -> Vec<(FailureKind, FailureClass, String)> {
                 .into(),
         ),
         (
-            FailureKind::InvalidJson {
-                name: "--metadata".into(),
-                decoder_text: "syntax error: line 1 column 2 (byte 1)".into(),
-                value: "{bad".into(),
-            },
-            FailureClass::ParamValidation,
-            "Error parsing parameter '--metadata': Invalid JSON: syntax error: line 1 column 2 \
-             (byte 1)\nJSON received: {bad"
-                .into(),
-        ),
-        (
             FailureKind::NotJsonObject {
                 name: "--metadata".into(),
                 value: "[1]".into(),
@@ -254,7 +243,7 @@ fn awscli_failures_render_their_upstream_text_and_handler_class() {
     cases.extend(awscli_value_cases());
     let names: std::collections::BTreeSet<_> =
         cases.iter().map(|(kind, _, _)| kind.name()).collect();
-    assert_eq!(names.len(), 13, "one case per kind: {names:?}");
+    assert_eq!(names.len(), 12, "one case per kind: {names:?}");
     for (kind, class, text) in cases {
         let failure = Failure::new(kind.clone());
         assert_eq!(kind.class(), class, "{kind:?}");
@@ -265,7 +254,6 @@ fn awscli_failures_render_their_upstream_text_and_handler_class() {
             FailureKind::ParamfileLoad { name, .. }
             | FailureKind::ParamfileDecode { name, .. }
             | FailureKind::Shorthand { name, .. }
-            | FailureKind::InvalidJson { name, .. }
             | FailureKind::NotJsonObject { name, .. } => Some(name.as_str()),
             _ => None,
         };
@@ -319,5 +307,5 @@ fn every_corpus_failure_class_is_its_kind_class() {
         );
         kinds.insert(failure.kind.name());
     }
-    assert_eq!(kinds.len(), 12, "{kinds:?}");
+    assert_eq!(kinds.len(), 11, "{kinds:?}");
 }

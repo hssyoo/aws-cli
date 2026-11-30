@@ -296,7 +296,7 @@ fn convert(argument: Option<&Argument>, value: Value) -> Result<Value, Option<Fa
 fn convert_map(arg: &Argument, text: &str) -> Result<Value, Option<Failure>> {
     let body = shorthand::lstrip(text);
     if body.starts_with('{') {
-        return convert_json(arg, text);
+        return convert_json(text);
     }
     if body.starts_with('[') {
         return Err(Some(Failure::new(FailureKind::NotJsonObject {
@@ -325,15 +325,20 @@ fn convert_shorthand(arg: &Argument, text: &str) -> Result<Value, Option<Failure
     }
     finish_map(report, parsed)
 }
-fn convert_json(arg: &Argument, text: &str) -> Result<Value, Option<Failure>> {
-    let parsed = crate::json::parse(text.as_bytes()).map_err(|e| match e {
-        crate::json::JsonError::TooDeep | crate::json::JsonError::TooLong => None,
-        _ => Some(Failure::new(FailureKind::InvalidJson {
-            name: arg.spelling(),
-            decoder_text: e.describe(text),
-            value: text.into(),
-        })),
-    })?;
+/// `json.loads` of a map value. Its failures are `json`'s own texts
+/// (`JSONDecodeError`, `int()`'s digit limit on an integer token), which
+/// this scanner does not write, so each goes to Python: a value it cannot
+/// read, and one with a run of digits longer than that limit, an integer
+/// token native would keep as text.
+fn convert_json(text: &str) -> Result<Value, Option<Failure>> {
+    let longest_digits = text
+        .split(|character: char| !character.is_ascii_digit())
+        .map(str::len)
+        .max();
+    if longest_digits.unwrap_or(0) > PYTHON_INT_MAX_STR_DIGITS {
+        return Err(None);
+    }
+    let parsed = crate::json::parse(text.as_bytes()).map_err(|_| None)?;
     let crate::json::JsonValue::Object(pairs) = parsed else {
         return Err(None);
     };
