@@ -203,16 +203,17 @@ fn a_member_named_as_a_page_option_is_shadowed_in_place() {
 }
 
 /// What the unpack loop does with each member's supplied value: a string,
-/// long or boolean as it stands, an integer through `int()`, and the rest,
-/// with every customization's option, only on the Python route.
+/// long or boolean as it stands, an integer through `int()`, a float or
+/// double through the shape-directed unpacker, and every customization's
+/// option only on the Python route.
 #[test]
 fn each_argument_says_how_its_value_unpacks() {
     let table = table("Measure", None);
     for (name, unpack) in [
         ("total", Unpack::AsIs),
         ("count", Unpack::Integer),
-        ("ratio", Unpack::Deferred),
-        ("share", Unpack::Deferred),
+        ("ratio", Unpack::Shaped),
+        ("share", Unpack::Shaped),
         ("cli-input-json", Unpack::Deferred),
         ("generate-cli-skeleton", Unpack::Deferred),
     ] {
