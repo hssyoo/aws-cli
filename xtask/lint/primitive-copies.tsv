@@ -5,3 +5,4 @@
 # concept	file	item	reason
 python-truthiness	crates/client/src/paginate/object.rs	truthy	bool() of the paginator's own JMESPath object, whose lists and dicts are its own; a value is Value::truthy
 python-truthiness	crates/endpoint-rules/src/ir.rs	truthy	the rules engine's own truthiness, which Smithy's rules language defines
+expat-xml-reader	crates/crt/src/s3/error_body.rs	parse_reference	the s3 commands' error body reader over the CRT's response, which crt cannot read with the client's reader (crt is below client); it goes when the expat-compatible reader moves to a shared leaf

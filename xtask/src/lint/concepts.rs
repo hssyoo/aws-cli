@@ -79,7 +79,12 @@ const CONCEPTS: [Concept; 9] = [
     ),
     concept(
         "expat-xml-reader",
-        Defines::Function(&["decode_entity", "decode_entities", "parse_xml_document"]),
+        Defines::Function(&[
+            "decode_entity",
+            "decode_entities",
+            "parse_xml_document",
+            "parse_reference",
+        ]),
         &["crates/client/src/xml.rs"],
     ),
     concept(
