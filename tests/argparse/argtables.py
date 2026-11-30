@@ -27,19 +27,34 @@ UPSTREAM_RUNTIME_REQUIREMENTS: Final = (
 )
 
 
+# The argparse action classes a native table can hold, by defining module
+# and qualified name, so a class that merely shares a name is not one of them.
+ACTIONS: Final = {
+    ("argparse", "_StoreAction"): "store",
+    ("argparse", "_StoreTrueAction"): "store_true",
+    ("argparse", "_StoreFalseAction"): "store_false",
+    ("argparse", "_AppendAction"): "append",
+    ("argparse", "_VersionAction"): "version",
+    ("awscli.customizations.s3.utils", "AppendFilter"): "append_named",
+    ("awscli.argparser", "CommandAction"): "command",
+}
+
+
+def action_kind(action: Any) -> str:
+    """The kind of `action`: a native one's name, or, for any other class
+    (a customization's own, or a subclass of a native one), the class
+    itself, which no native table names."""
+    cls = type(action)
+    return ACTIONS.get(
+        (cls.__module__, cls.__qualname__),
+        f"class:{cls.__module__}.{cls.__qualname__}",
+    )
+
+
 def describe_table(
     parser: Any, cli_types: dict[str, str]
 ) -> list[dict[str, Any]]:
     """Describe each argparse action in the form the drift check compares."""
-    actions = {
-        "_StoreAction": "store",
-        "_StoreTrueAction": "store_true",
-        "_StoreFalseAction": "store_false",
-        "_AppendAction": "append",
-        "_VersionAction": "version",
-        "AppendFilter": "append_named",
-        "CommandAction": "command",
-    }
     result = []
     for action in parser._actions:
         name = (
@@ -47,7 +62,7 @@ def describe_table(
             if action.option_strings
             else action.dest
         )
-        kind = actions[type(action).__name__]
+        kind = action_kind(action)
         cli_type = cli_types.get(name)
         result.append(
             {
@@ -174,12 +189,28 @@ def plain_json(value: Any) -> Any:
     return value
 
 
+def waiter_tables(wait: Any) -> dict[str, Any] | None:
+    """`add_waiters`' `wait` command's subcommands, and each waiter's table
+    as its parse builds it; None for a table with no such command."""
+    from awscli.argparser import ArgTableArgParser
+    from awscli.customizations.waiters import WaitCommand
+
+    if type(wait) is not WaitCommand:
+        return None
+    operations = {}
+    for name, waiter in wait.subcommand_table.items():
+        arguments = waiter.arg_table
+        operations[name] = describe_derived(ArgTableArgParser(arguments), arguments)
+    return {"choices": list(wait.subcommand_table), "operations": operations}
+
+
 def derived_tables(commands: list[str]) -> dict[str, Any]:
     """The root table's model commands, and each named root's command table
     and operation tables, from a CLI driver as `aws` builds one. Nothing is
     called; the tables are built as a command's parse would build them."""
     from awscli.argparser import ArgTableArgParser
     from awscli.clidriver import ServiceCommand, ServiceOperation, create_clidriver
+    from botocore import xform_name
 
     driver = create_clidriver()
     table = driver._get_command_table()
@@ -194,6 +225,7 @@ def derived_tables(commands: list[str]) -> dict[str, Any]:
             continue
         children = command._get_command_table()
         operations = {}
+        modeled = []
         for operation_name, operation in list(children.items()):
             if not isinstance(operation, ServiceOperation):
                 continue
@@ -201,8 +233,41 @@ def derived_tables(commands: list[str]) -> dict[str, Any]:
             operations[operation_name] = describe_derived(
                 ArgTableArgParser(arguments), arguments
             )
-        services[name] = {"choices": list(children), "operations": operations}
+            # The table's own command for a model operation, as
+            # ServiceCommand._create_command_table builds it, which no
+            # customization has replaced.
+            if type(operation) is ServiceOperation and operation_name == xform_name(
+                operation._operation_model.name, "-"
+            ):
+                modeled.append(operation_name)
+        services[name] = {
+            "choices": list(children),
+            "operations": operations,
+            "modeled": modeled,
+            "waiters": waiter_tables(children.get("wait")),
+        }
     return {"roots": roots, "services": services}
+
+
+# The router reasons that leave a command to Python by design: a name the
+# command table holds that the derivation gives no operation's table. Any
+# other (the models unavailable, say) is a failure to derive.
+ROUTED_ON_PURPOSE: Final = {"unsupported_command"}
+
+
+def routed(service: dict[str, Any], mine: dict[str, Any], operation: str) -> str | None:
+    """The reason native routes a Python operation it does not derive to
+    Python, when that is by design: a choice of native's table, with a
+    reason in ROUTED_ON_PURPOSE, and no command the table builds for a
+    model operation (one a customization replaced or added)."""
+    reason = mine.get("routed", {}).get(operation)
+    if (
+        reason in ROUTED_ON_PURPOSE
+        and operation in mine["choices"]
+        and operation not in service["modeled"]
+    ):
+        return reason
+    return None
 
 
 def compare_derived(upstream: dict[str, Any], native: dict[str, Any]) -> list[str]:
@@ -224,11 +289,47 @@ def compare_derived(upstream: dict[str, Any], native: dict[str, Any]) -> list[st
         for operation, arguments in service["operations"].items():
             derived = mine["operations"].get(operation)
             if derived is None:
-                lines.append(f"{name} {operation}: not derived")
+                if reason := routed(service, mine, operation):
+                    print(f"{name} {operation}: routed to Python ({reason})")
+                else:
+                    lines.append(f"{name} {operation}: not derived")
             elif derived["customized"]:
                 print(f"{name} {operation}: table customized; failures stay Python's")
             elif derived["arguments"] != arguments:
                 lines.append(f"{name} {operation}: " + diff_text(arguments, derived["arguments"]))
+        lines += compare_waiters(name, service, mine)
+    return lines
+
+
+def compare_waiters(name: str, service: dict[str, Any], mine: dict[str, Any]) -> list[str]:
+    """Every difference on `name`'s `wait` command and its waiters' tables,
+    and a note for each it leaves to Python: native has no waiters only
+    where it routes `wait` to Python by design."""
+    upstream, native = service["waiters"], mine.get("waiters", False)
+    if native is False:
+        return [f"{name} wait: native names no waiters"]
+    if upstream is None or native is None:
+        if upstream is None and native is None:
+            return []
+        if native is None and (reason := routed(service, mine, "wait")):
+            print(f"{name} wait: routed to Python ({reason})")
+            return []
+        return [f"{name} wait: waiters on one side only"]
+    lines = []
+    if mine["customized"] or native["customized"]:
+        print(f"{name} wait: command table customized; failures stay Python's")
+    elif upstream["choices"] != native["choices"]:
+        lines.append(f"{name} wait: " + diff_text(upstream["choices"], native["choices"]))
+    for waiter, arguments in upstream["operations"].items():
+        derived = native["operations"].get(waiter)
+        if derived is None:
+            lines.append(f"{name} wait {waiter}: not derived")
+        elif derived["customized"]:
+            print(f"{name} wait {waiter}: table customized; failures stay Python's")
+        elif derived["arguments"] != arguments:
+            lines.append(
+                f"{name} wait {waiter}: " + diff_text(arguments, derived["arguments"])
+            )
     return lines
 
 
@@ -238,8 +339,25 @@ def diff_text(upstream: Any, native: Any) -> str:
     return "".join(difflib.unified_diff(left, right, "in-tree AWS CLI", "derived"))
 
 
+def run_self_tests() -> None:
+    """Run the oracle's attack tests (test_argtables.py); exit on a failure."""
+    import contextlib
+    import io
+    import unittest
+
+    import test_argtables
+
+    suite = unittest.defaultTestLoader.loadTestsFromModule(test_argtables)
+    # The comparison's notes go to stdout; the tests read its result.
+    with contextlib.redirect_stdout(io.StringIO()):
+        result = unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(suite)
+    if not result.wasSuccessful():
+        raise SystemExit("the derived-table oracle's self-tests failed")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--derived", nargs="*", metavar="COMMAND")
     parser.add_argument("--home", type=Path)
@@ -247,6 +365,9 @@ def main() -> None:
     parser.add_argument("--cache-dir")
     parser.add_argument("--native-tables", type=Path)
     args = parser.parse_args()
+    if args.self_test:
+        run_self_tests()
+        return
     if args.worker:
         if args.derived is not None:
             isolate_home(args.home)
@@ -262,6 +383,8 @@ def main() -> None:
         )
     ):
         parser.error("source, cache-dir and native-tables are required")
+    if args.derived is not None:
+        run_self_tests()
     harness_venv.validate_host_python("the argument table check")
     source = Path(args.aws_cli_source).resolve()
     cache_dir = Path(args.cache_dir).resolve()

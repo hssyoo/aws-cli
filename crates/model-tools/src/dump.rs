@@ -1,8 +1,11 @@
 //! The derived tables in the form `cargo xtask check-argparse --derived`
 //! compares with the AWS CLI's own (`tests/argparse/argtables.py`).
-use awscli_argparse::{Action, Nargs, ValueType};
-use command::models::{ArgDefault, DerivedArgument, ModelSource};
+use awscli_argparse::chain::Outcome;
+use awscli_argparse::{Action, Nargs, Options, ValueType};
+use command::models::{ArgDefault, DerivedArgument, Table};
+use command::{Entry, Registry};
 use serde_json::{Map, Value as Json, json};
+use service_command::{ServiceSource, WaitCommands};
 
 fn action(action: Action) -> &'static str {
     match action {
@@ -55,9 +58,40 @@ pub fn argument(argument: &DerivedArgument) -> Json {
     })
 }
 
+/// An operation's table, with what decides whether it renders natively.
+fn table(table: &Table) -> Json {
+    let arguments: Vec<Json> = table.arguments.iter().map(argument).collect();
+    json!({"customized": table.customized, "typed": table.typed(), "arguments": arguments})
+}
+
+/// Why the router runs `[command, name]` on Python, for a name the parse
+/// over `registry` leaves unresolved at `command`'s table (a choice that is
+/// no operation: a command an editor sets, `wait`, `wizard`); `None` for
+/// one it parses or fails natively.
+fn routed(registry: &Registry<'_>, command: &str, name: &str) -> Option<&'static str> {
+    let argv = [command.to_owned(), name.to_owned()];
+    let parsed = awscli_argparse::parse(&argv, &Options::default(), &registry.tables());
+    match parsed.outcome {
+        Outcome::Unresolved {
+            command: unresolved,
+            ..
+        } if unresolved == name => Some(registry.unknown_command_reason().name()),
+        _ => None,
+    }
+}
+
 /// The model roots, and for each of `commands` that is one, its table and
-/// its operations' tables with what decides whether they render natively.
-pub fn tables(source: &ModelSource<'_>, commands: &[String]) -> Json {
+/// its operations' tables with what decides whether they render natively,
+/// why the router leaves each of its other choices to Python (over the
+/// CLI's registry: the source and its `wait` entries), and its `wait`
+/// command's waiters and their tables, or null for none.
+pub fn tables(service_source: &ServiceSource<'_>, commands: &[String]) -> Json {
+    let source = service_source.models();
+    let wait = WaitCommands::new(service_source);
+    let entries: [&dyn Entry; 1] = [&wait];
+    let registry = Registry::new(&[&awscli_argparse::tables::S3], Some(source))
+        .with_binder(service_source)
+        .with_entries(&entries);
     let roots: Vec<&str> = source
         .roots()
         .map(|roots| roots.keys().map(String::as_str).collect())
@@ -68,23 +102,31 @@ pub fn tables(source: &ModelSource<'_>, commands: &[String]) -> Json {
             services.insert(command.clone(), Json::Null);
             continue;
         };
-        let mut operations = Map::new();
-        for name in &service.operations {
-            let Some(table) = source.table(command, name) else {
-                continue;
-            };
-            let arguments: Vec<Json> = table.arguments.iter().map(argument).collect();
-            operations.insert(
-                name.clone(),
-                json!({"customized": table.customized, "typed": table.typed(),
-                       "arguments": arguments}),
-            );
-        }
+        let operations: Map<String, Json> = (service.operations.iter())
+            .filter_map(|name| Some((name.clone(), table(source.table(command, name)?))))
+            .collect();
+        let waiters = source.waiters(command).map(|waiters| {
+            let operations: Map<String, Json> = (waiters.choices())
+                .filter_map(|name| {
+                    Some((name.to_owned(), table(source.waiter_table(command, name)?)))
+                })
+                .collect();
+            json!({"customized": waiters.customized,
+                   "choices": waiters.choices().collect::<Vec<_>>(),
+                   "operations": operations})
+        });
+        let routed: Map<String, Json> = (service.choices.iter())
+            .filter(|name| !service.operations.contains(name))
+            .filter_map(|name| Some((name.clone(), routed(&registry, command, name)?.into())))
+            .collect();
         services.insert(
             command.clone(),
             json!({"customized": service.customized, "choices": &service.choices,
-                   "operations": operations}),
+                   "operations": operations, "routed": routed, "waiters": waiters}),
         );
     }
     json!({"roots": roots, "services": services})
 }
+
+#[cfg(test)]
+mod tests;

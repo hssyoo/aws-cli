@@ -13,9 +13,10 @@
 use awscli_argparse::unpack;
 use command::models::ModelSource;
 use model_tools::Error;
+use service_command::ServiceSource;
 use std::io::Write;
 use std::path::Path;
-use {cli_core as _, client as _, customizations as _, pyload as _, service_command as _};
+use {cli_core as _, client as _, customizations as _, pyload as _};
 
 fn main() -> Result<(), Error> {
     let mut args = std::env::args_os().skip(1);
@@ -27,14 +28,16 @@ fn main() -> Result<(), Error> {
         .map(|arg| arg.into_string().map_err(|_| "an argument is not Unicode"))
         .collect::<Result<Vec<String>, _>>()?;
     let data_path = std::env::var_os("AWS_DATA_PATH");
-    model_tools::with_source(home, data_path, |source| run(source, &rest))?
+    model_tools::with_service_source(home, data_path, |source| run(source, &rest))?
 }
 
 /// The mode `rest` names, over `source`, to stdout.
-fn run(source: &ModelSource<'_>, rest: &[String]) -> Result<(), Error> {
+fn run(source: &ServiceSource<'_>, rest: &[String]) -> Result<(), Error> {
     let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
     match rest {
-        [mode, requests] if mode == "parse" => parse(source, Path::new(requests), &mut stdout)?,
+        [mode, requests] if mode == "parse" => {
+            parse(source.models(), Path::new(requests), &mut stdout)?;
+        }
         commands => {
             let tables = model_tools::dump::tables(source, commands);
             serde_json::to_writer(&mut stdout, &tables)?;
