@@ -153,9 +153,6 @@ pub enum FailureKind {
     /// limit: a bare ValueError naming the limit and the literal's digit
     /// count, its payload.
     IntegerDigitLimit(usize),
-    /// Native policy with no upstream counterpart: an int() literal outside
-    /// i64. Upstream forwards any magnitude to the service.
-    IntegerOutOfRange(String),
     /// Leftover tokens after the unpack loop, rendered by
     /// argparser.format_unknown_options_error. BasicCommand.__call__ raises
     /// it as ParamValidationError; ServiceOperation.__call__ as
@@ -249,7 +246,6 @@ impl FailureKind {
             Self::EndpointUrlBrackets(_) => "endpoint_url_brackets",
             Self::InvalidInteger(_) => "invalid_integer",
             Self::IntegerDigitLimit(_) => "integer_digit_limit",
-            Self::IntegerOutOfRange(_) => "integer_out_of_range",
             Self::UnknownOptions { .. } => "unknown_options",
             Self::TooFewArguments(_) => "too_few_arguments",
             Self::ParamfileLoad { .. } => "paramfile_load",
@@ -267,7 +263,6 @@ impl FailureKind {
             Self::EndpointUrlBrackets(_)
             | Self::InvalidInteger(_)
             | Self::IntegerDigitLimit(_)
-            | Self::IntegerOutOfRange(_)
             | Self::SessionInitialized(_) => FailureClass::General,
             Self::UnknownOptions { kind, .. } => match kind {
                 CommandKind::Operation => FailureClass::UnknownArgument,
@@ -315,10 +310,6 @@ impl FailureKind {
                 INTEGER_REPR_CODEPOINTS_MAX,
             )),
             Self::IntegerDigitLimit(digits) => pytext::number::digit_limit_message(*digits),
-            Self::IntegerOutOfRange(value) => format!(
-                "integer outside the 64-bit range of the native command: {}",
-                pyrepr::limited(value, INTEGER_REPR_CODEPOINTS_MAX)
-            ),
             Self::UnknownOptions {
                 tokens,
                 suggestions,
@@ -418,14 +409,15 @@ impl Failure {
     pub fn parsing(parse: ParseFailure) -> Self {
         Self::new(FailureKind::Parse(Box::new(parse)))
     }
-    /// An int() literal Python rejects, one over its digit limit, or one
-    /// outside the native i64 range.
-    pub fn integer(text: &str, error: ParseIntError) -> Self {
-        Self::new(match error {
+    /// The ValueError of an int() literal Python rejects, or one over its
+    /// digit limit; `None` for a literal outside i64, which Python reads at
+    /// any magnitude and native does not hold, so Python runs the command.
+    pub fn integer(text: &str, error: ParseIntError) -> Option<Self> {
+        Some(Self::new(match error {
             ParseIntError::InvalidLiteral => FailureKind::InvalidInteger(text.into()),
             ParseIntError::DigitLimit(digits) => FailureKind::IntegerDigitLimit(digits),
-            ParseIntError::OutOfRange => FailureKind::IntegerOutOfRange(text.into()),
-        })
+            ParseIntError::OutOfRange(_) => return None,
+        }))
     }
     /// Render str(exception), with no error-handler prefix.
     pub fn error_text(&self, color: Color) -> String {

@@ -49,14 +49,16 @@ const _: () = {
 /// however small the value: `int("0" * 4300 + "5")` fails while
 /// `int("0" * 4299 + "5")` is 5.
 pub const PYTHON_INT_MAX_STR_DIGITS: usize = pytext::number::INT_MAX_STR_DIGITS;
-/// Integer parsing failure preserves the native signed 64-bit policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why [`parse_int`] gives no `i64`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseIntError {
     InvalidLiteral,
     /// A valid literal with more than `PYTHON_INT_MAX_STR_DIGITS` digits;
     /// the payload is its digit count.
     DigitLimit(usize),
-    OutOfRange,
+    /// A valid literal outside `i64`, which Python's `int` holds: its
+    /// canonical decimal text.
+    OutOfRange(String),
 }
 /// Python's `int()` of a `str` in base 10.
 ///
@@ -77,17 +79,42 @@ pub fn parse_int(text: &str) -> Result<i64, ParseIntError> {
     if count > PYTHON_INT_MAX_STR_DIGITS {
         return Err(ParseIntError::DigitLimit(count));
     }
-    canonical.parse().map_err(|_| ParseIntError::OutOfRange)
+    canonical
+        .parse()
+        .map_err(|_| ParseIntError::OutOfRange(canonical))
 }
-/// `int()` of an argv value, as a failure when it fails. A value that is not
-/// Unicode decodes to surrogates, which are neither digits nor whitespace,
-/// so it is an invalid literal however long it is.
-pub fn parse_int_os(text: &OsStr) -> Result<i64, Failure> {
+/// `int()` of a `str` as the value it gives, any magnitude: a number
+/// outside `i64` is its digits, which [`Value::as_i64`] does not read.
+///
+/// # Errors
+/// `int()`'s failure ([`Failure::integer`]).
+pub fn int_value(text: &str) -> Result<Value, Option<Failure>> {
+    match parse_int(text) {
+        Ok(number) => Ok(Value::from(number)),
+        Err(ParseIntError::OutOfRange(digits)) => Ok(Value::Number(digits)),
+        Err(error) => Err(Failure::integer(text, error)),
+    }
+}
+/// [`int_value`] of an argv value. A value that is not Unicode decodes to
+/// surrogates, which are neither digits nor whitespace, so it is an invalid
+/// literal however long it is.
+///
+/// # Errors
+/// As [`int_value`].
+pub fn int_value_os(text: &OsStr) -> Result<Value, Option<Failure>> {
     match text.to_str() {
-        Some(text) => parse_int(text).map_err(|error| Failure::integer(text, error)),
-        None => Err(Failure::new(FailureKind::InvalidInteger(
+        Some(text) => int_value(text),
+        None => Err(Some(Failure::new(FailureKind::InvalidInteger(
             text.to_os_string(),
-        ))),
+        )))),
+    }
+}
+/// An `s3` integer, which native holds as an `i64`: one outside it goes to
+/// Python, whose `int` holds any magnitude.
+fn s3_integer(value: Result<Value, Option<Failure>>) -> Result<Value, Option<Failure>> {
+    match value? {
+        value if value.as_i64().is_some() => Ok(value),
+        _ => Err(None),
     }
 }
 /// File classification obtained before any content read.
@@ -251,29 +278,17 @@ fn convert(argument: Option<&Argument>, value: Value) -> Result<Value, Option<Fa
     if arg.nargs.is_some() || value.is_null() {
         return Ok(value);
     }
-    if let (Some(CliType::Integer | CliType::UnboundedInteger), Value::OsString(text)) =
-        (arg.cli_type, &value)
-    {
-        return parse_int_os(text).map(Value::from).map_err(Some);
+    match (arg.cli_type, &value) {
+        (Some(CliType::Integer), Value::OsString(text)) => return s3_integer(int_value_os(text)),
+        (Some(CliType::UnboundedInteger), Value::OsString(text)) => return int_value_os(text),
+        _ => {}
     }
     let Value::String(text) = &value else {
         return Ok(value);
     };
     match arg.cli_type {
-        Some(CliType::Integer) => parse_int(text)
-            .map(Value::from)
-            .map_err(|e| Some(Failure::integer(text, e))),
-        Some(CliType::UnboundedInteger) => match parse_int(text) {
-            Ok(number) => Ok(Value::from(number)),
-            Err(ParseIntError::OutOfRange) => match crate::convert::convert(
-                crate::ValueType::Int,
-                std::ffi::OsStr::new(text.as_str()),
-            ) {
-                crate::convert::Converted::Value(digits) => Ok(Value::Number(digits)),
-                _ => Err(None),
-            },
-            Err(e) => Err(Some(Failure::integer(text, e))),
-        },
+        Some(CliType::Integer) => s3_integer(int_value(text)),
+        Some(CliType::UnboundedInteger) => int_value(text),
         Some(CliType::Map) => convert_map(arg, text),
         _ => Ok(value),
     }

@@ -1382,9 +1382,14 @@ fn value_processing_precedes_the_leftover_check() {
             &["s3", "cp", "--page-size", "4294967296", "a", "s3://b/k"][..],
             Expected::Python(PythonReason::UnsupportedValue),
         ),
+        // Python's `int` holds any magnitude; native's an `i64`.
         (
             &["s3", "ls", "--page-size", "99999999999999999999"][..],
-            Expected::Failure("integer_out_of_range"),
+            Expected::Python(PythonReason::UnsupportedValue),
+        ),
+        (
+            &["--cli-read-timeout", "99999999999999999999", "s3", "ls"][..],
+            Expected::Python(PythonReason::UnsupportedValue),
         ),
         (
             &["s3", "cp", "--page-size", "abc", "file://a", "s3://b/k"][..],

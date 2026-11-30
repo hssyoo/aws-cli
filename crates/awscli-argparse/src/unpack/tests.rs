@@ -116,7 +116,7 @@ fn one(dest: &str, value: impl Into<Value>) -> Namespace {
     ns
 }
 #[test]
-fn parse_int_accepts_int_ascii_policy() {
+fn parse_int_reads_as_cpython_s_int() {
     for (text, expected) in [
         ("10", 10),
         (" \t10\n", 10),
@@ -147,7 +147,8 @@ fn parse_int_accepts_int_ascii_policy() {
         "-9223372036854775809",
         "99999999999999999999",
     ] {
-        assert_eq!(parse_int(text), Err(ParseIntError::OutOfRange));
+        let canonical = text.trim_start_matches('+').to_owned();
+        assert_eq!(parse_int(text), Err(ParseIntError::OutOfRange(canonical)));
     }
     let text = format!("{}7", " ".repeat(PARAMFILE_BYTES_MAX - 1));
     assert_eq!(parse_int(&text), Ok(7));
@@ -161,7 +162,7 @@ fn parse_int_applies_cpythons_digit_limit_after_the_syntax() {
         (format!(" \t-{}5\n", "0_".repeat(limit - 1)), Ok(-5)),
         (
             format!("-{}", "1".repeat(limit)),
-            Err(ParseIntError::OutOfRange),
+            Err(ParseIntError::OutOfRange(format!("-{}", "1".repeat(limit)))),
         ),
         (
             format!("0{at_limit}"),
@@ -991,6 +992,10 @@ fn model_integers_keep_any_magnitude_and_fail_as_int_does() {
         ("5", "5"),
         (" -0_7 ", "-7"),
         ("99999999999999999999999", "99999999999999999999999"),
+        (
+            "１２３４５６７８９０１２３４５６７８９０１",
+            "123456789012345678901",
+        ),
         ("file://ten.txt", "10"),
     ] {
         let values = unpack(MODEL_TABLE, &one("count", text), &environment).unwrap();
@@ -1005,6 +1010,27 @@ fn model_integers_keep_any_magnitude_and_fail_as_int_does() {
         error.failure.unwrap().error_text(Color::default()),
         "invalid literal for int() with base 10: 'x'"
     );
+}
+
+/// An s3 integer outside i64 is no failure: Python's `int` holds it, so
+/// the parse stops at its destination and Python runs the command.
+#[test]
+fn an_s3_integer_outside_i64_stops_for_python() {
+    let files = FakeFiles::fixtures();
+    let vars = variables();
+    let environment = environment(&vars, &files);
+    for text in [
+        "99999999999999999999",
+        "-9223372036854775809",
+        "９２２３３７２０３６８５４７７５８０８",
+    ] {
+        let error = unpack(TABLE, &one("page_size", text), &environment).unwrap_err();
+        assert_eq!(
+            (error.dest.as_str(), error.failure),
+            ("page_size", None),
+            "{text}"
+        );
+    }
 }
 
 /// A value only Python unpacks stops at its destination before its

@@ -37,22 +37,12 @@ fn integer_failure_precision_and_handler_class() {
             "invalid literal for int() with base 10: ",
         ),
         (
-            "99999999999999999999".to_owned(),
-            ParseIntError::OutOfRange,
-            "integer outside the 64-bit range of the native command: ",
-        ),
-        (
             "x".repeat(250),
             ParseIntError::InvalidLiteral,
             "invalid literal for int() with base 10: ",
         ),
-        (
-            "1".repeat(250),
-            ParseIntError::OutOfRange,
-            "integer outside the 64-bit range of the native command: ",
-        ),
     ] {
-        let failure = Failure::integer(&text, error);
+        let failure = Failure::integer(&text, error).unwrap();
         assert_eq!(failure.class, FailureClass::General);
         assert_eq!(
             failure.error_text(Color::default()),
@@ -60,10 +50,17 @@ fn integer_failure_precision_and_handler_class() {
         );
     }
 }
+/// A literal outside i64 is no failure: Python's `int` holds it, so
+/// Python runs the command.
+#[test]
+fn an_integer_outside_i64_goes_to_python() {
+    let error = ParseIntError::OutOfRange("99999999999999999999".into());
+    assert_eq!(Failure::integer("99999999999999999999", error), None);
+}
 #[test]
 fn integer_digit_limit_names_the_digit_count_not_the_literal() {
     let text = format!(" +{}5", "0_".repeat(4300));
-    let failure = Failure::integer(&text, ParseIntError::DigitLimit(4301));
+    let failure = Failure::integer(&text, ParseIntError::DigitLimit(4301)).unwrap();
     assert_eq!(failure.kind, FailureKind::IntegerDigitLimit(4301));
     assert_eq!(failure.kind, "integer_digit_limit");
     assert_eq!(failure.class, FailureClass::General);
@@ -163,11 +160,6 @@ fn awscli_unknown_options_cases() -> Vec<(FailureKind, FailureClass, String)> {
 fn awscli_integer_cases() -> Vec<(FailureKind, FailureClass, String)> {
     vec![
         (
-            FailureKind::IntegerOutOfRange("99999999999999999999".into()),
-            FailureClass::General,
-            "integer outside the 64-bit range of the native command: '99999999999999999999'".into(),
-        ),
-        (
             FailureKind::InvalidInteger("abc".into()),
             FailureClass::General,
             "invalid literal for int() with base 10: 'abc'".into(),
@@ -185,14 +177,6 @@ fn awscli_integer_cases() -> Vec<(FailureKind, FailureClass, String)> {
             format!(
                 "invalid literal for int() with base 10: '{}",
                 "x".repeat(199)
-            ),
-        ),
-        (
-            FailureKind::IntegerOutOfRange("1".repeat(250)),
-            FailureClass::General,
-            format!(
-                "integer outside the 64-bit range of the native command: '{}",
-                "1".repeat(199)
             ),
         ),
     ]
@@ -270,7 +254,7 @@ fn awscli_failures_render_their_upstream_text_and_handler_class() {
     cases.extend(awscli_value_cases());
     let names: std::collections::BTreeSet<_> =
         cases.iter().map(|(kind, _, _)| kind.name()).collect();
-    assert_eq!(names.len(), 14, "one case per kind: {names:?}");
+    assert_eq!(names.len(), 13, "one case per kind: {names:?}");
     for (kind, class, text) in cases {
         let failure = Failure::new(kind.clone());
         assert_eq!(kind.class(), class, "{kind:?}");
@@ -335,5 +319,5 @@ fn every_corpus_failure_class_is_its_kind_class() {
         );
         kinds.insert(failure.kind.name());
     }
-    assert_eq!(kinds.len(), 13, "{kinds:?}");
+    assert_eq!(kinds.len(), 12, "{kinds:?}");
 }
