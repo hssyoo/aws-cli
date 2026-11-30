@@ -1,5 +1,5 @@
 //! Python's `str` operations on text: what is whitespace
-//! (`str.isspace`), `str.strip()`, and `bytes.decode('utf-8')` with the
+//! (`str.isspace`), `str.strip()`, `bytes.strip()`, and `bytes.decode('utf-8')` with the
 //! error CPython raises.
 
 /// `str.isspace()` of one character: Unicode's `White_Space`, and the
@@ -12,6 +12,21 @@ pub fn is_space(character: char) -> bool {
 /// `str.strip()`: [`is_space`] characters off both ends.
 pub fn strip(text: &str) -> &str {
     text.trim_matches(is_space)
+}
+
+/// `bytes.strip()`: the ASCII whitespace [`crate::number::C_SPACE`] names
+/// off both ends, `\x0b` and `\x0c` among it.
+pub fn strip_bytes(bytes: &[u8]) -> &[u8] {
+    let space = |byte: &u8| crate::number::C_SPACE.contains(&char::from(*byte));
+    let start = bytes
+        .iter()
+        .position(|byte| !space(byte))
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|byte| !space(byte))
+        .map_or(start, |at| at + 1);
+    &bytes[start..end]
 }
 
 /// `bytes.decode('utf-8')`; `Err` holds the `UnicodeDecodeError`'s text,

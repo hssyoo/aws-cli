@@ -153,9 +153,6 @@ pub enum FailureKind {
     /// limit: a bare ValueError naming the limit and the literal's digit
     /// count, its payload.
     IntegerDigitLimit(usize),
-    /// Native policy with no upstream counterpart: an int() literal outside
-    /// i64. Upstream forwards any magnitude to the service.
-    IntegerOutOfRange(String),
     /// Leftover tokens after the unpack loop, rendered by
     /// argparser.format_unknown_options_error. BasicCommand.__call__ raises
     /// it as ParamValidationError; ServiceOperation.__call__ as
@@ -200,17 +197,6 @@ pub enum FailureKind {
         /// The grammar's message, including its caret block.
         text: String,
     },
-    /// argprocess._unpack_json_cli_arg as ParamError: "Invalid JSON:
-    /// MSG\nJSON received: VALUE". MSG explains the syntax error and its
-    /// location.
-    InvalidJson {
-        /// The argument's cli_name for the ParamError prefix.
-        name: String,
-        /// The decoder's explanation, with its location.
-        decoder_text: String,
-        /// The value as given, after parameter-file loading.
-        value: String,
-    },
     /// argprocess._unpack_complex_cli_arg on a map value that starts with
     /// '[' after lstrip, as ParamError: "Invalid JSON:\nVALUE".
     NotJsonObject {
@@ -249,13 +235,11 @@ impl FailureKind {
             Self::EndpointUrlBrackets(_) => "endpoint_url_brackets",
             Self::InvalidInteger(_) => "invalid_integer",
             Self::IntegerDigitLimit(_) => "integer_digit_limit",
-            Self::IntegerOutOfRange(_) => "integer_out_of_range",
             Self::UnknownOptions { .. } => "unknown_options",
             Self::TooFewArguments(_) => "too_few_arguments",
             Self::ParamfileLoad { .. } => "paramfile_load",
             Self::ParamfileDecode { .. } => "paramfile_decode",
             Self::Shorthand { .. } => "shorthand",
-            Self::InvalidJson { .. } => "invalid_json",
             Self::NotJsonObject { .. } => "not_json_object",
             Self::SchemaValidation { .. } => "schema_validation",
             Self::SessionInitialized(_) => "session_initialized",
@@ -267,7 +251,6 @@ impl FailureKind {
             Self::EndpointUrlBrackets(_)
             | Self::InvalidInteger(_)
             | Self::IntegerDigitLimit(_)
-            | Self::IntegerOutOfRange(_)
             | Self::SessionInitialized(_) => FailureClass::General,
             Self::UnknownOptions { kind, .. } => match kind {
                 CommandKind::Operation => FailureClass::UnknownArgument,
@@ -280,7 +263,6 @@ impl FailureKind {
             | Self::ParamfileLoad { .. }
             | Self::ParamfileDecode { .. }
             | Self::Shorthand { .. }
-            | Self::InvalidJson { .. }
             | Self::NotJsonObject { .. }
             | Self::SchemaValidation { .. } => FailureClass::ParamValidation,
         }
@@ -291,7 +273,6 @@ impl FailureKind {
             Self::ParamfileLoad { name, .. }
             | Self::ParamfileDecode { name, .. }
             | Self::Shorthand { name, .. }
-            | Self::InvalidJson { name, .. }
             | Self::NotJsonObject { name, .. } => Some(name),
             _ => None,
         }
@@ -315,10 +296,6 @@ impl FailureKind {
                 INTEGER_REPR_CODEPOINTS_MAX,
             )),
             Self::IntegerDigitLimit(digits) => pytext::number::digit_limit_message(*digits),
-            Self::IntegerOutOfRange(value) => format!(
-                "integer outside the 64-bit range of the native command: {}",
-                pyrepr::limited(value, INTEGER_REPR_CODEPOINTS_MAX)
-            ),
             Self::UnknownOptions {
                 tokens,
                 suggestions,
@@ -333,15 +310,6 @@ impl FailureKind {
                 text + " <subcommand> [parameters]\naws: [ERROR]: too few arguments"
             }
             Self::EndpointUrlBrackets(text) | Self::SessionInitialized(text) => text.clone(),
-            _ => self.error_text_value(),
-        }
-    }
-    #[expect(
-        clippy::unreachable,
-        reason = "error_text dispatches only the value kinds here"
-    )]
-    fn error_text_value(&self) -> String {
-        match self {
             Self::ParamfileLoad {
                 name,
                 uri,
@@ -355,19 +323,10 @@ impl FailureKind {
                  fileb:// prefix instead of the file:// prefix."
             ),
             Self::Shorthand { name, text } => format!("Error parsing parameter '{name}': {text}"),
-            Self::InvalidJson {
-                name,
-                decoder_text,
-                value,
-            } => format!(
-                "Error parsing parameter '{name}': Invalid JSON: {decoder_text}\nJSON received: \
-                 {value}"
-            ),
             Self::NotJsonObject { name, value } => {
                 format!("Error parsing parameter '{name}': Invalid JSON:\n{value}")
             }
             Self::SchemaValidation { report } => format!("Parameter validation failed:\n{report}"),
-            _ => unreachable!("not a value failure: {}", self.name()),
         }
     }
 }
@@ -418,14 +377,15 @@ impl Failure {
     pub fn parsing(parse: ParseFailure) -> Self {
         Self::new(FailureKind::Parse(Box::new(parse)))
     }
-    /// An int() literal Python rejects, one over its digit limit, or one
-    /// outside the native i64 range.
-    pub fn integer(text: &str, error: ParseIntError) -> Self {
-        Self::new(match error {
+    /// The ValueError of an int() literal Python rejects, or one over its
+    /// digit limit; `None` for a literal outside i64, which Python reads at
+    /// any magnitude and native does not hold, so Python runs the command.
+    pub fn integer(text: &str, error: ParseIntError) -> Option<Self> {
+        Some(Self::new(match error {
             ParseIntError::InvalidLiteral => FailureKind::InvalidInteger(text.into()),
             ParseIntError::DigitLimit(digits) => FailureKind::IntegerDigitLimit(digits),
-            ParseIntError::OutOfRange => FailureKind::IntegerOutOfRange(text.into()),
-        })
+            ParseIntError::OutOfRange(_) => return None,
+        }))
     }
     /// Render str(exception), with no error-handler prefix.
     pub fn error_text(&self, color: Color) -> String {

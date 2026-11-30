@@ -90,7 +90,6 @@ fn the_rest_is_python_s() {
         "to_string(&Id)",
         "sort_by(&Id, @)",
         "map(@, &Id)",
-        "sort_by(@, (&Id))",
         "\"sort_by\"(@, &Id)",
         "max_by(@, &length(&x))",
         "sort_by(@, &a) || &b",
@@ -123,6 +122,8 @@ fn an_expression_reference_is_admitted_as_its_function_s_argument() {
         "sort_by(@, &`\"&\"`)",
         "sort_by(@, &\"a,&\")",
         "sort_by(join(',', @), &a)",
+        // Parentheses are no node: jmespath 1.0.1 sorts by the reference.
+        "sort_by(@, (&Id))",
     ] {
         assert!(Query::compile(text).is_ok(), "{text:?}");
     }

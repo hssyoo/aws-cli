@@ -209,6 +209,21 @@ fn the_decoder_fails_with_botocore_s_texts() {
     assert!(read(&deeper).is_err_and(|error| error.starts_with("native client limit")));
 }
 
+/// The known difference [`MAX_DEPTH`] leaves: botocore's reader on the
+/// pinned CPython, with no frames above it, reads 331 maps and 497 arrays.
+/// The CLI's frames above the parser take a few levels of maps, so the
+/// limit stays well below.
+#[test]
+fn the_depth_limit_stays_below_python_s() {
+    const PYTHON_MAPS: usize = 331;
+    let margin = PYTHON_MAPS - MAX_DEPTH;
+    assert!((100..=150).contains(&margin), "{margin}");
+    let maps = "a1616b".repeat(MAX_DEPTH) + "00";
+    assert!(read(&maps).is_ok());
+    let past = "a1616b".repeat(MAX_DEPTH + 1) + "00";
+    assert!(read(&past).is_err_and(|error| error.contains(&format!("more than {MAX_DEPTH} deep"))));
+}
+
 /// A map key that is not text reaches no output: the call fails, naming
 /// the limit; a structure looks its members up past it.
 #[test]

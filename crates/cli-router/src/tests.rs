@@ -1382,9 +1382,27 @@ fn value_processing_precedes_the_leftover_check() {
             &["s3", "cp", "--page-size", "4294967296", "a", "s3://b/k"][..],
             Expected::Python(PythonReason::UnsupportedValue),
         ),
+        // Python's `int` holds any magnitude; native's an `i64`.
         (
             &["s3", "ls", "--page-size", "99999999999999999999"][..],
-            Expected::Failure("integer_out_of_range"),
+            Expected::Python(PythonReason::UnsupportedValue),
+        ),
+        (
+            &["--cli-read-timeout", "99999999999999999999", "s3", "ls"][..],
+            Expected::Python(PythonReason::UnsupportedValue),
+        ),
+        // `json.loads`' own texts, which native's scanner does not write.
+        (
+            &[
+                "s3",
+                "cp",
+                "--metadata",
+                "{bad",
+                "./a",
+                "s3://b/k",
+                "--bogus",
+            ][..],
+            Expected::Python(PythonReason::UnsupportedValue),
         ),
         (
             &["s3", "cp", "--page-size", "abc", "file://a", "s3://b/k"][..],
@@ -2234,88 +2252,83 @@ fn exact_failure_text_2() {
 )]
 fn exact_failure_text_3() {
     for (argv, expected) in [
-    (&[
-"s3",
-"cp",
-"s3://one/key",
-"s3://two/key",
-"-h"
-][..], &[
-"Unknown options: -h"
-].concat()),
-    (&[
-"s3",
-"cp",
-"-",
-"s3://bucket/key",
-"-h"
-][..], &[
-"Unknown options: -h"
-].concat()),
-    (&[
-"s3",
-"cp",
-"--metadata",
-"a==b",
-"./a",
-"s3://b/k",
-"--bogus"
-][..], &[
-"Error parsing parameter '--metadata': Expected: ',', received: '=' for input:\n",
-" a==b\n  ^"
-].concat()),
-    (&[
-"s3",
-"cp",
-"--metadata",
-"[1]",
-"./a",
-"s3://b/k",
-"--bogus"
-][..], &[
-"Error parsing parameter '--metadata': Invalid JSON:\n[1]"
-].concat()),
-    (&[
-"s3",
-"cp",
-"--metadata",
-"{bad",
-"./a",
-"s3://b/k",
-"--bogus"
-][..], &[
-"Error parsing parameter '--metadata': Invalid JSON: syntax error: line 1 column 2 ",
-"(byte 1)\nJSON received: {bad"
-].concat()),
-    (&[
-"s3",
-"cp",
-"--metadata",
-"{\"x\": 1}",
-"./a",
-"s3://b/k",
-"--bogus"
-][..], &[
-"Parameter validation failed:\nInvalid type for parameter x, value: 1, ",
-"type: <class 'int'>, valid types: <class 'str'>"
-].concat()),
-    (&[
-"s3",
-"cp",
-"--sse-c-key",
-"fileb://missing",
-"./a",
-"s3://b/k",
-"--bogus"
-][..], &[
-"Error parsing parameter '--sse-c-key': Unable to load paramfile fileb://missing: ",
-"[Errno 2] No such file or directory: 'missing'"
-].concat()),
+        (
+            &["s3", "cp", "s3://one/key", "s3://two/key", "-h"][..],
+            &["Unknown options: -h"].concat(),
+        ),
+        (
+            &["s3", "cp", "-", "s3://bucket/key", "-h"][..],
+            &["Unknown options: -h"].concat(),
+        ),
+        (
+            &[
+                "s3",
+                "cp",
+                "--metadata",
+                "a==b",
+                "./a",
+                "s3://b/k",
+                "--bogus",
+            ][..],
+            &[
+                "Error parsing parameter '--metadata': Expected: ',', received: '=' for input:\n",
+                " a==b\n  ^",
+            ]
+            .concat(),
+        ),
+        (
+            &[
+                "s3",
+                "cp",
+                "--metadata",
+                "[1]",
+                "./a",
+                "s3://b/k",
+                "--bogus",
+            ][..],
+            &["Error parsing parameter '--metadata': Invalid JSON:\n[1]"].concat(),
+        ),
+        (
+            &[
+                "s3",
+                "cp",
+                "--metadata",
+                "{\"x\": 1}",
+                "./a",
+                "s3://b/k",
+                "--bogus",
+            ][..],
+            &[
+                "Parameter validation failed:\nInvalid type for parameter x, value: 1, ",
+                "type: <class 'int'>, valid types: <class 'str'>",
+            ]
+            .concat(),
+        ),
+        (
+            &[
+                "s3",
+                "cp",
+                "--sse-c-key",
+                "fileb://missing",
+                "./a",
+                "s3://b/k",
+                "--bogus",
+            ][..],
+            &[
+                "Error parsing parameter '--sse-c-key': Unable to load paramfile fileb://missing: ",
+                "[Errno 2] No such file or directory: 'missing'",
+            ]
+            .concat(),
+        ),
     ] {
         let Verdict::Failure(failure) = evaluate(argv, &BTreeMap::new(), &files("")) else {
             panic!()
         };
-        assert_eq!(failure.error_text(Default::default()), *expected, "{argv:?}");
+        assert_eq!(
+            failure.error_text(Default::default()),
+            *expected,
+            "{argv:?}"
+        );
     }
 }
 

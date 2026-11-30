@@ -49,42 +49,72 @@ const _: () = {
 /// however small the value: `int("0" * 4300 + "5")` fails while
 /// `int("0" * 4299 + "5")` is 5.
 pub const PYTHON_INT_MAX_STR_DIGITS: usize = pytext::number::INT_MAX_STR_DIGITS;
-/// Integer parsing failure preserves the native signed 64-bit policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why [`parse_int`] gives no `i64`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseIntError {
     InvalidLiteral,
     /// A valid literal with more than `PYTHON_INT_MAX_STR_DIGITS` digits;
     /// the payload is its digit count.
     DigitLimit(usize),
-    OutOfRange,
+    /// A valid literal outside `i64`, which Python's `int` holds: its
+    /// canonical decimal text.
+    OutOfRange(String),
 }
-/// Python int syntax with the declared ASCII-only policy.
+/// Python's `int()` of a `str` in base 10.
 ///
-/// `int()` strips C's six whitespace characters from ASCII text, the
-/// vertical tab among them, but not the separators U+001C to U+001F that
-/// `str.strip()` also removes. Like CPython, it checks the whole literal's
-/// syntax, then the digit limit, and only then converts, so an invalid
-/// literal is reported as one however many digits it has, and the 64-bit
-/// range applies only to a literal within the limit.
+/// CPython first maps the text to ASCII (Unicode decimal digits to theirs,
+/// Unicode whitespace to a space; [`pytext::number::ascii_literal`]), then
+/// strips C's six whitespace characters, the vertical tab among them, but
+/// not the separators U+001C to U+001F that `str.strip()` also removes.
+/// Like CPython, it checks the whole literal's syntax, then the digit
+/// limit, and only then converts, so an invalid literal is reported as one
+/// however many digits it has, and the 64-bit range applies only to a
+/// literal within the limit.
 pub fn parse_int(text: &str) -> Result<i64, ParseIntError> {
     assert!(text.len() <= INT_TEXT_LEN_MAX);
-    let body = text.trim_matches(pytext::number::C_SPACE);
+    let ascii = pytext::number::ascii_literal(text);
+    let body = ascii.trim_matches(pytext::number::C_SPACE);
     let canonical = pytext::number::int(body).ok_or(ParseIntError::InvalidLiteral)?;
     let count = pytext::number::digit_count(body);
     if count > PYTHON_INT_MAX_STR_DIGITS {
         return Err(ParseIntError::DigitLimit(count));
     }
-    canonical.parse().map_err(|_| ParseIntError::OutOfRange)
+    canonical
+        .parse()
+        .map_err(|_| ParseIntError::OutOfRange(canonical))
 }
-/// `int()` of an argv value, as a failure when it fails. A value that is not
-/// Unicode decodes to surrogates, which are neither digits nor whitespace,
-/// so it is an invalid literal however long it is.
-pub fn parse_int_os(text: &OsStr) -> Result<i64, Failure> {
+/// `int()` of a `str` as the value it gives, any magnitude: a number
+/// outside `i64` is its digits, which [`Value::as_i64`] does not read.
+///
+/// # Errors
+/// `int()`'s failure ([`Failure::integer`]).
+pub fn int_value(text: &str) -> Result<Value, Option<Failure>> {
+    match parse_int(text) {
+        Ok(number) => Ok(Value::from(number)),
+        Err(ParseIntError::OutOfRange(digits)) => Ok(Value::Number(digits)),
+        Err(error) => Err(Failure::integer(text, error)),
+    }
+}
+/// [`int_value`] of an argv value. A value that is not Unicode decodes to
+/// surrogates, which are neither digits nor whitespace, so it is an invalid
+/// literal however long it is.
+///
+/// # Errors
+/// As [`int_value`].
+pub fn int_value_os(text: &OsStr) -> Result<Value, Option<Failure>> {
     match text.to_str() {
-        Some(text) => parse_int(text).map_err(|error| Failure::integer(text, error)),
-        None => Err(Failure::new(FailureKind::InvalidInteger(
+        Some(text) => int_value(text),
+        None => Err(Some(Failure::new(FailureKind::InvalidInteger(
             text.to_os_string(),
-        ))),
+        )))),
+    }
+}
+/// An `s3` integer, which native holds as an `i64`: one outside it goes to
+/// Python, whose `int` holds any magnitude.
+fn s3_integer(value: Result<Value, Option<Failure>>) -> Result<Value, Option<Failure>> {
+    match value? {
+        value if value.as_i64().is_some() => Ok(value),
+        _ => Err(None),
     }
 }
 /// File classification obtained before any content read.
@@ -248,29 +278,17 @@ fn convert(argument: Option<&Argument>, value: Value) -> Result<Value, Option<Fa
     if arg.nargs.is_some() || value.is_null() {
         return Ok(value);
     }
-    if let (Some(CliType::Integer | CliType::UnboundedInteger), Value::OsString(text)) =
-        (arg.cli_type, &value)
-    {
-        return parse_int_os(text).map(Value::from).map_err(Some);
+    match (arg.cli_type, &value) {
+        (Some(CliType::Integer), Value::OsString(text)) => return s3_integer(int_value_os(text)),
+        (Some(CliType::UnboundedInteger), Value::OsString(text)) => return int_value_os(text),
+        _ => {}
     }
     let Value::String(text) = &value else {
         return Ok(value);
     };
     match arg.cli_type {
-        Some(CliType::Integer) => parse_int(text)
-            .map(Value::from)
-            .map_err(|e| Some(Failure::integer(text, e))),
-        Some(CliType::UnboundedInteger) => match parse_int(text) {
-            Ok(number) => Ok(Value::from(number)),
-            Err(ParseIntError::OutOfRange) => match crate::convert::convert(
-                crate::ValueType::Int,
-                std::ffi::OsStr::new(text.as_str()),
-            ) {
-                crate::convert::Converted::Value(digits) => Ok(Value::Number(digits)),
-                _ => Err(None),
-            },
-            Err(e) => Err(Some(Failure::integer(text, e))),
-        },
+        Some(CliType::Integer) => s3_integer(int_value(text)),
+        Some(CliType::UnboundedInteger) => int_value(text),
         Some(CliType::Map) => convert_map(arg, text),
         _ => Ok(value),
     }
@@ -278,7 +296,7 @@ fn convert(argument: Option<&Argument>, value: Value) -> Result<Value, Option<Fa
 fn convert_map(arg: &Argument, text: &str) -> Result<Value, Option<Failure>> {
     let body = shorthand::lstrip(text);
     if body.starts_with('{') {
-        return convert_json(arg, text);
+        return convert_json(text);
     }
     if body.starts_with('[') {
         return Err(Some(Failure::new(FailureKind::NotJsonObject {
@@ -307,15 +325,20 @@ fn convert_shorthand(arg: &Argument, text: &str) -> Result<Value, Option<Failure
     }
     finish_map(report, parsed)
 }
-fn convert_json(arg: &Argument, text: &str) -> Result<Value, Option<Failure>> {
-    let parsed = crate::json::parse(text.as_bytes()).map_err(|e| match e {
-        crate::json::JsonError::TooDeep | crate::json::JsonError::TooLong => None,
-        _ => Some(Failure::new(FailureKind::InvalidJson {
-            name: arg.spelling(),
-            decoder_text: e.describe(text),
-            value: text.into(),
-        })),
-    })?;
+/// `json.loads` of a map value. Its failures are `json`'s own texts
+/// (`JSONDecodeError`, `int()`'s digit limit on an integer token), which
+/// this scanner does not write, so each goes to Python: a value it cannot
+/// read, and one with a run of digits longer than that limit, an integer
+/// token native would keep as text.
+fn convert_json(text: &str) -> Result<Value, Option<Failure>> {
+    let longest_digits = text
+        .split(|character: char| !character.is_ascii_digit())
+        .map(str::len)
+        .max();
+    if longest_digits.unwrap_or(0) > PYTHON_INT_MAX_STR_DIGITS {
+        return Err(None);
+    }
+    let parsed = crate::json::parse(text.as_bytes()).map_err(|_| None)?;
     let crate::json::JsonValue::Object(pairs) = parsed else {
         return Err(None);
     };

@@ -262,7 +262,6 @@ fn copy_output_flags_retain_bound_values_and_integer_errors() {
     let digits = "1".repeat(4301);
     for (value, reason) in [
         ("abc", "invalid_integer"),
-        ("99999999999999999999", "integer_out_of_range"),
         (digits.as_str(), "integer_digit_limit"),
     ] {
         expect(
@@ -277,6 +276,18 @@ fn copy_output_flags_retain_bound_values_and_integer_errors() {
             Expected::Failure(reason),
         );
     }
+    // Python's `int` holds any magnitude; native's an `i64`.
+    expect(
+        &[
+            "s3",
+            "cp",
+            "--progress-frequency",
+            "99999999999999999999",
+            "file",
+            "s3://bucket/key",
+        ],
+        Expected::Python(PythonReason::UnsupportedValue),
+    );
 }
 
 #[test]
