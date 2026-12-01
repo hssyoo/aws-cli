@@ -130,6 +130,10 @@ struct zaws_http_options {
     bool tls;
     /* Sets SO_KEEPALIVE on the connection's socket, at the system's timings. */
     bool keep_alive;
+    /* The caller opens the response body's read window, ZAWS_HTTP_WINDOW at first, with
+     * zaws_http_open_window as it takes the body; otherwise each part's window reopens as it
+     * arrives. */
+    bool manual_window;
     /* Takes a connection from this pool, which must be the server's, and gives it back once the
      * response has been read whole; NULL takes it from a pool of the call's own that keeps no
      * connection, so it is closed after. Either way the call holds its pool until it finishes. */
@@ -160,10 +164,17 @@ enum zaws_http_event {
      * one event each, in order. An informational response's headers are one event with no
      * `header`. */
     ZAWS_HTTP_HEADERS = 1,
-    /* Some of the response's body arrived: `body`, borrowed for the callback. */
+    /* Some of the response's body arrived: `body`, borrowed for the callback. With
+     * `manual_window`, it closed that much of the read window. */
     ZAWS_HTTP_BODY = 2,
+    /* The final response's headers ended: `status` is its status, before any of its body. */
+    ZAWS_HTTP_STATUS = 3,
 };
-typedef void(zaws_http_event_fn)(int event, const struct zaws_header *header, struct aws_byte_cursor body, void *data);
+/* `status` is the response's for ZAWS_HTTP_STATUS, else 0. */
+typedef void(zaws_http_event_fn)(int event, int status, const struct zaws_header *header, struct aws_byte_cursor body, void *data);
+/* How much of a response's body a connection reads ahead of its caller: each stream's first
+ * read window. */
+#define ZAWS_HTTP_WINDOW (256 * 1024)
 /* `status` is the response's when `error_code` is 0. */
 typedef void(zaws_http_finish_fn)(int error_code, int status, void *data);
 struct zaws_http_call;
@@ -177,6 +188,9 @@ struct zaws_http_call *zaws_http_request(struct zaws_runtime *, const struct zaw
  * still runs, with whatever error the close left. A connect in progress cannot be interrupted,
  * nor can the TLS handshake that follows it; each has `connect_timeout_ms`. */
 void zaws_http_cancel(struct zaws_http_call *);
+/* Opens the call's read window by `size` more bytes of its body, from any thread; nothing once
+ * the response has ended. For a call with `manual_window`. */
+void zaws_http_open_window(struct zaws_http_call *, size_t size);
 /* Gives up the caller's reference. */
 void zaws_http_release(struct zaws_http_call *);
 struct zaws_runtime *zaws_runtime_allocate(void);
