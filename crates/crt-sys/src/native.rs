@@ -142,6 +142,10 @@ pub struct HttpOptions {
     /// Sets SO_KEEPALIVE on the connection's socket, at the system's
     /// timings.
     pub keep_alive: bool,
+    /// The caller opens the body's read window, [`HTTP_WINDOW`] at first,
+    /// with `zaws_http_open_window` as it takes the body; otherwise each
+    /// part's window reopens as it arrives.
+    pub manual_window: bool,
     /// Takes a connection from this pool, the server's, and gives it back
     /// once the response is read whole; null connects anew and closes the
     /// connection after.
@@ -175,12 +179,19 @@ pub const HTTP_CONNECTED: c_int = 0;
 /// header pointer, one event each and in order; an informational
 /// response's headers are one event with a null pointer.
 pub const HTTP_HEADERS: c_int = 1;
-/// `ZAWS_HTTP_BODY`: some of the response's body arrived, in the cursor.
+/// `ZAWS_HTTP_BODY`: some of the response's body arrived, in the cursor;
+/// with `manual_window`, it closed that much of the read window.
 pub const HTTP_BODY: c_int = 2;
+/// `ZAWS_HTTP_STATUS`: the final response's headers ended, with its status,
+/// before any of its body.
+pub const HTTP_STATUS: c_int = 3;
+/// `ZAWS_HTTP_WINDOW`: each response body's first read window.
+pub const HTTP_WINDOW: usize = 256 * 1024;
 /// An event of a call in flight, on a CRT thread: the `HTTP_` kind, the
-/// header of a headers event or null, and the bytes of a body event, each
-/// borrowed for the callback.
-pub type HttpEventFn = unsafe extern "C" fn(c_int, *const Header, AwsByteCursor, *mut c_void);
+/// status of a status event or 0, the header of a headers event or null,
+/// and the bytes of a body event, each borrowed for the callback.
+pub type HttpEventFn =
+    unsafe extern "C" fn(c_int, c_int, *const Header, AwsByteCursor, *mut c_void);
 /// The error code, then the response's status when the code is 0.
 pub type HttpFinishFn = unsafe extern "C" fn(c_int, c_int, *mut c_void);
 /// `struct zaws_http_call`: one request in flight.
@@ -353,6 +364,9 @@ c_functions! {
     /// Abandons the call from any thread by closing its connection, now or
     /// as soon as it is up; `finish` still runs.
     pub fn zaws_http_cancel(call: *mut HttpCall);
+    /// Opens a `manual_window` call's read window by `size` more bytes of
+    /// its body, from any thread; nothing once the response has ended.
+    pub fn zaws_http_open_window(call: *mut HttpCall, size: usize);
     /// Gives up the caller's reference.
     pub fn zaws_http_release(call: *mut HttpCall);
     /// A pool on the runtime's bootstrap; null, with the CRT's error
@@ -500,6 +514,7 @@ const _: () = {
     assert!(std::mem::offset_of!(HttpPoolOptions, keep_alive) == 49);
     assert!(std::mem::offset_of!(HttpOptions, tls) == 140);
     assert!(std::mem::offset_of!(HttpOptions, keep_alive) == 141);
+    assert!(std::mem::offset_of!(HttpOptions, manual_window) == 142);
     assert!(std::mem::offset_of!(HttpOptions, tunnel_host) == 96);
     assert!(std::mem::offset_of!(HttpOptions, headers) == 112);
     assert!(std::mem::offset_of!(HttpOptions, port) == 128);

@@ -361,6 +361,7 @@ impl Shared {
             tunnel_port: u32::from(tunnel.port),
             tls: request.tls,
             keep_alive: request.keep_alive,
+            manual_window: exchange.streams,
             pool: std::ptr::null_mut(),
         };
         let mut state = lock(&self.state);
@@ -451,6 +452,9 @@ fn milliseconds(timeout: Duration) -> u32 {
 struct Exchange {
     progress: Mutex<Progress>,
     wake: Condvar,
+    /// The waiting thread may give the body to a sink, and opens the read
+    /// window as it takes each part (`manual_window`).
+    streams: bool,
 }
 
 #[derive(Default)]
@@ -460,6 +464,9 @@ struct Progress {
     /// How many times something arrived.
     events: u64,
     headers: Vec<(String, String)>,
+    /// The final response's status, once its headers ended.
+    status: Option<u16>,
+    /// The body that arrived and the waiting thread has not taken.
     body: Vec<u8>,
     /// The CRT's error code, then the response's status.
     finished: Option<(c_int, c_int)>,
@@ -469,6 +476,7 @@ struct Progress {
 /// stalls every connection of the event loop: it stores and returns.
 unsafe extern "C" fn on_event(
     event: c_int,
+    status: c_int,
     header: *const c::Header,
     body: ffi::AwsByteCursor,
     data: *mut c_void,
@@ -481,6 +489,9 @@ unsafe extern "C" fn on_event(
     if event == c::HTTP_CONNECTED {
         progress.connected = true;
     }
+    if event == c::HTTP_STATUS {
+        progress.status = u16::try_from(status).ok();
+    }
     if event == c::HTTP_HEADERS && !header.is_null() {
         // SAFETY: a headers event's header and the bytes its cursors point
         // at are live for this call.
@@ -488,7 +499,8 @@ unsafe extern "C" fn on_event(
         // SAFETY: as above.
         let field = |cursor| latin1(unsafe { bytes(cursor) });
         let (name, value) = (field(name), field(value));
-        if name.eq_ignore_ascii_case("content-length") {
+        // A body the waiting thread takes as it arrives is never whole here.
+        if name.eq_ignore_ascii_case("content-length") && !exchange.streams {
             let reservation = body_reservation(&value);
             let received = progress.body.len();
             progress
@@ -549,29 +561,127 @@ unsafe extern "C" fn on_finish(error_code: c_int, status: c_int, data: *mut c_vo
     drop(progress);
 }
 
+/// How [`Exchange::wait`] ended.
+enum Waited {
+    /// The call ended.
+    Done(Result<Response, Error>),
+    /// Nothing arrived for the read timeout once the connection was up, or
+    /// the setup outlasted its bound.
+    Silent,
+    /// The sink stopped: the response as it stood before its body.
+    Stopped(Response),
+}
+
+/// Where the waiting thread puts a body it takes as it arrives: the sink's,
+/// once [`http_wire::BodySink::begin`] took it, else a buffer of its own.
+struct Taker<'s> {
+    sink: &'s mut dyn http_wire::BodySink,
+    call: NonNull<c::HttpCall>,
+    /// The sink was asked, and whether it took the body.
+    taken: Option<bool>,
+    whole: Vec<u8>,
+}
+
+impl Taker<'_> {
+    /// Asks the sink, once the status is known.
+    fn begin(
+        &mut self,
+        status: u16,
+        headers: &[(String, String)],
+    ) -> Result<(), http_wire::Stopped> {
+        let pairs = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()));
+        let headers = http_wire::Headers::from_pairs(pairs);
+        self.taken = Some(self.sink.begin(status, &headers)?);
+        Ok(())
+    }
+    /// Puts `part` where the body goes, then opens the read window by as
+    /// much again.
+    fn take(&mut self, part: &[u8]) -> Result<(), http_wire::Stopped> {
+        if part.is_empty() {
+            return Ok(());
+        }
+        match self.taken {
+            Some(true) => self.sink.write(part)?,
+            _ => self.whole.extend_from_slice(part),
+        }
+        // SAFETY: the sender's reference is live until `finish`.
+        unsafe { c::zaws_http_open_window(self.call.as_ptr(), part.len()) };
+        Ok(())
+    }
+}
+
 impl Exchange {
+    /// Gives `taker` what arrived: asks its sink once the status is known,
+    /// then hands over the body that arrived, outside the lock. `Ok(true)`
+    /// when it handed some over, which restarts the read timeout: the time
+    /// the sink takes is not the server's silence.
+    fn feed<'g>(
+        &'g self,
+        mut progress: std::sync::MutexGuard<'g, Progress>,
+        taker: &mut Taker<'_>,
+    ) -> (
+        std::sync::MutexGuard<'g, Progress>,
+        Result<bool, http_wire::Stopped>,
+    ) {
+        if let (None, Some(status)) = (taker.taken, progress.status) {
+            let headers = progress.headers.clone();
+            drop(progress);
+            let begun = taker.begin(status, &headers);
+            progress = lock(&self.progress);
+            if let Err(stopped) = begun {
+                return (progress, Err(stopped));
+            }
+        }
+        let part = std::mem::take(&mut progress.body);
+        if part.is_empty() {
+            return (progress, Ok(false));
+        }
+        drop(progress);
+        let taken = taker.take(&part);
+        (lock(&self.progress), taken.map(|()| true))
+    }
     /// Waits for the call's end, or for a silence of `read_timeout` once
-    /// the connection is up, which is `None`.
-    /// `setup` bounds the wait for the connection, for one the CRT does not
-    /// bound itself.
+    /// the connection is up. `setup` bounds the wait for the connection,
+    /// for one the CRT does not bound itself. With `taker`, each part of
+    /// the body goes to it as it arrives, outside the lock, so the CRT's
+    /// threads never wait on the sink; the time the sink takes is not
+    /// silence.
     fn wait(
         &self,
         read_timeout: Duration,
         setup: Option<Duration>,
-    ) -> Option<Result<Response, Error>> {
+        mut taker: Option<Taker<'_>>,
+    ) -> Waited {
         let mut progress = lock(&self.progress);
         let mut seen = progress.events;
         let mut deadline = Instant::now() + read_timeout;
         let setup_deadline = setup.map(|setup| Instant::now() + setup);
         loop {
+            if let Some(taker) = taker.as_mut() {
+                let fed;
+                (progress, fed) = self.feed(progress, taker);
+                if fed.is_err() {
+                    let status = progress.status.unwrap_or_default();
+                    return Waited::Stopped(progress.response(status, Vec::new()));
+                }
+                if fed == Ok(true) {
+                    seen = progress.events;
+                    deadline = Instant::now() + read_timeout;
+                }
+                if !progress.body.is_empty() {
+                    continue;
+                }
+            }
             if let Some((error_code, status)) = progress.finished {
                 let connected = progress.connected;
-                let response = Response {
-                    status: 0,
-                    headers: std::mem::take(&mut progress.headers),
-                    body: std::mem::take(&mut progress.body),
+                let body = match taker.as_mut() {
+                    Some(taker) => std::mem::take(&mut taker.whole),
+                    None => std::mem::take(&mut progress.body),
                 };
-                return Some(outcome(error_code, status, connected, response));
+                let response = progress.response(0, body);
+                return Waited::Done(outcome(error_code, status, connected, response));
             }
             if !progress.connected {
                 let Some(setup_deadline) = setup_deadline else {
@@ -579,29 +689,46 @@ impl Exchange {
                     progress = crate::signal::wait(&self.wake, progress);
                     continue;
                 };
-                let left = setup_deadline
+                let Some(left) = setup_deadline
                     .checked_duration_since(Instant::now())
-                    .filter(|left| !left.is_zero())?;
-                progress = self
-                    .wake
-                    .wait_timeout(progress, left)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
+                    .filter(|left| !left.is_zero())
+                else {
+                    return Waited::Silent;
+                };
+                progress = self.wait_at_most(progress, left);
                 continue;
             }
             if progress.events != seen {
                 seen = progress.events;
                 deadline = Instant::now() + read_timeout;
             }
-            // `None` here is the silence that outlasted the timeout.
-            let left = deadline
+            let Some(left) = deadline
                 .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())?;
-            progress = self
-                .wake
-                .wait_timeout(progress, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+                .filter(|left| !left.is_zero())
+            else {
+                return Waited::Silent;
+            };
+            progress = self.wait_at_most(progress, left);
+        }
+    }
+    fn wait_at_most<'g>(
+        &'g self,
+        progress: std::sync::MutexGuard<'g, Progress>,
+        left: Duration,
+    ) -> std::sync::MutexGuard<'g, Progress> {
+        (self.wake.wait_timeout(progress, left))
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+    }
+}
+
+impl Progress {
+    /// The response as it arrived, with `body`, under `status`.
+    fn response(&mut self, status: u16, body: Vec<u8>) -> Response {
+        Response {
+            status,
+            headers: std::mem::take(&mut self.headers),
+            body,
         }
     }
 }
@@ -641,7 +768,7 @@ impl Client {
     /// See [`Error`]. A request signed by a delegate that fails its query
     /// gives `Connect` with `AWS_AUTH_SIGNING_NO_CREDENTIALS`.
     pub fn send(&self, request: &Request<'_>) -> Result<Response, Error> {
-        self.exchange(request, None)
+        self.exchange(request, None, None)
     }
     /// Sends `request` as [`Self::send`] does, on a kept connection to its
     /// server: see the module's notes on pooling. The pool keeps at most
@@ -656,29 +783,67 @@ impl Client {
         max_connections: NonZeroU32,
     ) -> Result<Response, Error> {
         let _one_at_a_time = lock(&self.0.pooled);
-        self.exchange(request, Some(max_connections))
+        self.exchange(request, Some(max_connections), None)
+    }
+    /// Sends `request` as [`Self::send_pooled`] does, giving the response's
+    /// body to `sink` as it arrives when the sink takes it
+    /// ([`http_wire::BodySink::begin`]): the response then holds none, and
+    /// the connection reads ahead of the sink by at most the shim's read
+    /// window. A body the sink declines is read whole. A sink that stops
+    /// closes the connection, and the response holds what arrived before
+    /// the body.
+    ///
+    /// # Errors
+    /// As [`Self::send`]; a body that ended early fails once each part that
+    /// arrived went to the sink.
+    pub fn send_pooled_into(
+        &self,
+        request: &Request<'_>,
+        max_connections: NonZeroU32,
+        sink: &mut dyn http_wire::BodySink,
+    ) -> Result<Response, Error> {
+        let _one_at_a_time = lock(&self.0.pooled);
+        self.exchange(request, Some(max_connections), Some(sink))
     }
     fn exchange(
         &self,
         request: &Request<'_>,
         pooled: Option<NonZeroU32>,
+        sink: Option<&mut dyn http_wire::BodySink>,
     ) -> Result<Response, Error> {
-        let exchange = Arc::new(Exchange::default());
+        let exchange = Arc::new(Exchange {
+            streams: sink.is_some(),
+            ..Exchange::default()
+        });
         let call = self.0.start(request, pooled, &exchange)?;
         // The shim bounds a tunnel's CONNECT unless aws-c-http's private
         // state did not check out; this bounds it then.
         let setup = request
             .tunnel
             .map(|_| (request.connect_timeout + request.read_timeout) * 2);
-        let result = exchange
-            .wait(request.read_timeout, setup)
-            .unwrap_or_else(|| {
-                // The close ends the call on the CRT's threads, which keep
-                // what they need of it; nothing here waits for that.
-                // SAFETY: this sender's reference is live until `finish`.
-                unsafe { c::zaws_http_cancel(call.as_ptr()) };
+        let taker = sink.map(|sink| Taker {
+            sink,
+            call,
+            taken: None,
+            whole: Vec::new(),
+        });
+        let cancel = || {
+            // The close ends the call on the CRT's threads, which keep what
+            // they need of it; nothing here waits for that.
+            // SAFETY: this sender's reference is live until `finish`.
+            unsafe { c::zaws_http_cancel(call.as_ptr()) };
+        };
+        let result = match exchange.wait(request.read_timeout, setup, taker) {
+            Waited::Done(result) => result,
+            Waited::Silent => {
+                cancel();
                 Err(Error::ReadTimeout)
-            });
+            }
+            Waited::Stopped(response) => {
+                cancel();
+                Ok(response)
+            }
+        };
         self.0.finish(call);
         result
     }

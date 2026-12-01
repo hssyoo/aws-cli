@@ -1227,3 +1227,85 @@ fn a_post_through_a_proxy_tunnel_is_verified_with_the_given_ca_bundle() -> TestR
     }
     Ok(())
 }
+
+/// What a test sink was given, and what it answers.
+#[derive(Default)]
+struct Kept {
+    take: bool,
+    stop: bool,
+    begun: Vec<u16>,
+    parts: Vec<usize>,
+    body: Vec<u8>,
+}
+
+impl http_wire::BodySink for Kept {
+    fn begin(
+        &mut self,
+        status: u16,
+        _headers: &http_wire::Headers,
+    ) -> Result<bool, http_wire::Stopped> {
+        self.begun.push(status);
+        if self.stop {
+            return Err(http_wire::Stopped);
+        }
+        Ok(self.take)
+    }
+    fn write(&mut self, part: &[u8]) -> Result<(), http_wire::Stopped> {
+        self.parts.push(part.len());
+        self.body.extend_from_slice(part);
+        Ok(())
+    }
+}
+
+/// A body the sink takes reaches it in parts as it arrives, whole and in
+/// order, past many read windows, and the response holds none of it; one
+/// it declines is read whole; one it stops at its status ends the request
+/// with the headers that arrived.
+#[test]
+fn a_body_goes_to_the_sink_that_takes_it() -> TestResult {
+    let body: Vec<u8> = (0..4 << 20).map(|at: u32| at.to_le_bytes()[1]).collect();
+    let mut answer = format!(
+        "HTTP/1.1 200 OK\r\nx-amzn-RequestId: s-1\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    answer.extend_from_slice(&body);
+    let answer: &'static [u8] = Box::leak(answer.into_boxed_slice());
+    let runtime = http_runtime(crate::runtime::Trust::Platform)?;
+    let one = std::num::NonZeroU32::MIN;
+    let headers = [("Host", "127.0.0.1")];
+    for (take, stop) in [(true, false), (false, false), (true, true)] {
+        let server = Server::start(Script::Answer(answer))?;
+        let mut sink = Kept {
+            take,
+            stop,
+            ..Kept::default()
+        };
+        let sent = Request {
+            read_timeout: PATIENCE,
+            ..request(server.port, &headers)
+        };
+        let response = runtime
+            .http_client()
+            .send_pooled_into(&sent, one, &mut sink)?;
+        // A server whose client stopped may fail its write.
+        let served = server.finish();
+        assert!(stop || served.is_ok(), "{served:?}");
+        assert_eq!((response.status, sink.begun.as_slice()), (200, &[200][..]));
+        assert_eq!(
+            response.headers.first(),
+            Some(&("x-amzn-RequestId".to_owned(), "s-1".to_owned()))
+        );
+        match (take, stop) {
+            (true, false) => {
+                assert!(response.body.is_empty());
+                assert!(sink.body == body, "the body arrived whole and in order");
+                assert!(sink.parts.len() >= body.len() / crt_sys::native::HTTP_WINDOW);
+            }
+            (false, _) => assert!(response.body == body && sink.parts.is_empty()),
+            (true, true) => assert!(response.body.is_empty() && sink.parts.is_empty()),
+        }
+    }
+    Ok(())
+}

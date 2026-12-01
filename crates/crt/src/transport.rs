@@ -29,7 +29,7 @@
 //!   connection is dropped).
 use botocore_runtime::proxy::{Forward, ForwardProxy};
 use http_wire::{
-    Headers, HttpRequest, HttpResponse, Location, Timeouts, Transport, TransportError,
+    BodySink, Headers, HttpRequest, HttpResponse, Location, Timeouts, Transport, TransportError,
 };
 use std::sync::Arc;
 
@@ -152,6 +152,28 @@ impl Transport for CrtTransport {
         request: &HttpRequest,
         timeouts: Timeouts,
     ) -> Result<HttpResponse, TransportError> {
+        self.exchange(request, timeouts, None)
+    }
+    /// The body goes to `sink` as the connection reads it, the read window
+    /// opened as the sink takes each part, so a body the sink takes is
+    /// never held whole.
+    fn send_into(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+        sink: &mut dyn BodySink,
+    ) -> Result<HttpResponse, TransportError> {
+        self.exchange(request, timeouts, Some(sink))
+    }
+}
+
+impl CrtTransport {
+    fn exchange(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+        sink: Option<&mut dyn BodySink>,
+    ) -> Result<HttpResponse, TransportError> {
         let url = request.url.to_string();
         let forward = self.proxies.forward(&url);
         let route = Route::of(&forward, &url)?;
@@ -179,10 +201,14 @@ impl Transport for CrtTransport {
             connect_timeout: timeouts.connect,
             read_timeout: timeouts.read,
         };
-        let response = self
-            .client
-            .send_pooled(&sent, MAX_POOL_CONNECTIONS)
-            .map_err(|error| transport_error(error, route.forward.or(route.tunnel)))?;
+        let response = match sink {
+            Some(sink) => self
+                .client
+                .send_pooled_into(&sent, MAX_POOL_CONNECTIONS, sink),
+            None => self.client.send_pooled(&sent, MAX_POOL_CONNECTIONS),
+        };
+        let response =
+            response.map_err(|error| transport_error(error, route.forward.or(route.tunnel)))?;
         Ok(HttpResponse {
             status: response.status,
             headers: Headers::from_pairs(
