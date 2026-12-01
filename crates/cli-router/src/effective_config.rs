@@ -1139,7 +1139,7 @@ pub fn admit<E: EnvMap>(inputs: &Inputs<'_, E>) -> Option<PythonReason> {
     if proxy::Environment::from_map(inputs.env).requires_python() {
         return Some(PythonReason::NetworkSetting);
     }
-    if credentials_need_python(inputs) {
+    if credentials_need_python(inputs, profile) {
         return Some(PythonReason::CredentialForm);
     }
     SETTINGS.iter().find_map(|setting| {
@@ -1160,7 +1160,7 @@ pub fn admit<E: EnvMap>(inputs: &Inputs<'_, E>) -> Option<PythonReason> {
         matches(setting.matching, &value).then_some(reason)
     })
 }
-fn credentials_need_python<E: EnvMap>(inputs: &Inputs<'_, E>) -> bool {
+fn credentials_need_python<E: EnvMap>(inputs: &Inputs<'_, E>, profile: &str) -> bool {
     let env = inputs.env;
     // botocore reads each variable as text with surrogate escapes; the
     // native providers read Unicode alone. The instance metadata service's
@@ -1175,6 +1175,11 @@ fn credentials_need_python<E: EnvMap>(inputs: &Inputs<'_, E>) -> bool {
         // botocore's boto provider reads `BOTO_CONFIG`, `/etc/boto.cfg`, and
         // `~/.boto`; a file that supplies no credentials changes nothing.
         || inputs.boto_config_credentials
+        // botocore asks an instance metadata endpoint in forms the native
+        // fetcher does not read, such as one with a space before its
+        // scheme or an IPv6 address with a zone, whichever provider would
+        // answer.
+        || credentials::InstanceMetadataSettings::endpoint_unread(env, inputs.shared_files, profile)
 }
 
 fn resolve<'a, E: EnvMap>(

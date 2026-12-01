@@ -17,7 +17,8 @@
 //! A configured endpoint is not an AWS product. Its URL is read as far as
 //! [`super::Location`] reads one, a user and a password in it are dropped
 //! and never shown, and a form that is not read fails the fetch that would
-//! use it.
+//! use it. The CLI leaves an invocation with such an endpoint to botocore
+//! ([`InstanceMetadataSettings::endpoint_unread`]).
 use super::DISABLED;
 use crate::LoadError;
 use crate::process::parse_failure;
@@ -241,6 +242,15 @@ impl InstanceMetadataSettings {
     /// chain, so only a fetch meets it.
     pub(super) fn unsendable(&self) -> Option<String> {
         (form(&self.base_url) == Form::Unsupported).then(|| UNSUPPORTED_ENDPOINT.to_owned())
+    }
+
+    /// Whether the settings resolve to a configured endpoint in a form
+    /// [`Self::unsendable`] refuses, which botocore accepts and asks in its
+    /// own way: the invocation is then botocore's to run. `false` for
+    /// settings botocore refuses as it builds its chain, which are reported
+    /// natively ([`Self::refusal`]).
+    pub fn endpoint_unread(env: &impl EnvMap, files: &ParsedFiles, profile: &str) -> bool {
+        Self::resolve(env, files, profile).is_ok_and(|settings| settings.unsendable().is_some())
     }
 }
 

@@ -950,11 +950,6 @@ TIMEOUT_NOT_POSITIVE: Final = (
     "Attempted to set connect timeout to {}, but the timeout cannot be set "
     "to a value less than or equal to 0."
 )
-# The native route's error for an endpoint URL in a form it does not read.
-UNSUPPORTED_ENDPOINT: Final = HTTP_CLIENT_ERROR.format(
-    "cannot ask the instance metadata service for credentials: this form of "
-    "ec2_metadata_service_endpoint is not supported"
-)
 # A username and password in an endpoint's URL.
 ENDPOINT_LOGIN: Final = "user:endpoint-secret"
 
@@ -1468,34 +1463,48 @@ async def test_imds_invalid_endpoint_is_named_without_its_login(
     assert run.requests == ()
 
 
-# Forms of an endpoint's URL the native route does not read: a space
-# before the scheme, and an IPv6 address with a zone. botocore accepts each
-# as it builds its chain, so a command that has credentials elsewhere is
-# not affected. A fetch that would use the endpoint fails before anything
-# is sent, with an error that says the form is not supported. Neither has
-# a test on the AWS CLI's route, where it would look up a name or leave
-# loopback.
-@pytest.mark.parametrize(
-    "template",
-    [" http://{host}", "http://[fe80::1%eth0]"],
-    ids=["leading-space", "ipv6-zone"],
-)
-async def test_imds_unsupported_endpoint_form_fails_listing(
-    scenario: Scenario, forwarder: AsyncHTTPTestServer, template: str
+# botocore accepts an endpoint with a space before its scheme
+# (`urlsplit` strips it), but every request for it is refused before it is
+# sent: http.client rejects a URL with a space in it. Nothing is asked, and
+# the listing has no credentials.
+async def test_imds_endpoint_with_leading_space_finds_no_credentials(
+    scenario: Scenario, forwarder: AsyncHTTPTestServer
 ) -> None:
     scenario.send_direct(forwarder)
-    scenario.env[ENDPOINT_VAR] = template.format(host=scenario.direct_host)
+    scenario.env[ENDPOINT_VAR] = f" http://{scenario.direct_host}"
 
     run = await scenario.list(
         v2_script(host=scenario.direct_host), servers=[forwarder]
     )
 
-    message = freeze_error(UNSUPPORTED_ENDPOINT)
-    assert_outcome(run, FREEZE_ERROR_RC, stderr=message)
+    assert_outcome(run, LOAD_ERROR_RC, stderr=LISTING_NO_CREDENTIALS)
     assert run.requests == ()
 
 
-async def test_imds_unsupported_endpoint_form_is_unused_with_env_credentials(
+# botocore accepts an IPv6 endpoint with a zone and asks it through
+# HTTP_PROXY, the metadata stub here, which NO_PROXY does not name: each
+# request's target keeps the zone, and its Host header drops it.
+async def test_imds_ipv6_endpoint_with_zone_is_asked_through_the_proxy(
+    scenario: Scenario,
+) -> None:
+    base = "http://[fe80::1%eth0]"
+    scenario.env[ENDPOINT_VAR] = base
+
+    run = await scenario.list(v2_script(host="[fe80::1]"))
+
+    assert run.returncode == 0, run.describe()
+    assert_signed_with(run, "AKIDIMDS", "IMDS-token")
+    asked = [
+        (request.method, request.target, request.host)
+        for request in without_s3(run).requests
+    ]
+    assert asked == [
+        (method, target, "[fe80::1]")
+        for method, target, _ in credential_round(base=base)
+    ], run.describe()
+
+
+async def test_imds_endpoint_with_leading_space_is_unused_with_env_credentials(
     scenario: Scenario,
 ) -> None:
     scenario.env.update(
