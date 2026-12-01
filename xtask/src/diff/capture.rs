@@ -12,7 +12,7 @@ use super::{Run, Side};
 use crate::{TaskError, deps, process};
 
 /// The version of the job and capture formats.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// One run of one row on one side.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -43,6 +43,23 @@ pub struct Capture {
     /// Each request the metadata endpoint received.
     #[serde(default)]
     pub metadata: Vec<Request>,
+    /// What the run left in its working directory, by path. Required, so a
+    /// capture that stopped looking is an error, not a run that wrote
+    /// nothing.
+    pub files: Vec<File>,
+}
+
+/// One entry of a run's working directory.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    /// Relative to the working directory, `/`-separated; Latin-1 text.
+    pub path: String,
+    /// `file`, `dir`, `symlink` or `other`.
+    pub kind: String,
+    /// A file's bytes, a symlink's target, else empty.
+    #[serde(deserialize_with = "latin1")]
+    pub content: Vec<u8>,
 }
 
 /// A request as the stub received it.

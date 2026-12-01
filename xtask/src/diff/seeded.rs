@@ -18,7 +18,10 @@
 //! request limit, a chunked body's framing and the metadata endpoint (its
 //! IMDSv2 exchange, its token check, its container credentials, and the
 //! environment a `credentials` row gets) must reach the capture as
-//! documented.
+//! documented. So must the files a run leaves in its working directory: a
+//! binary file, a nested one, an empty directory and a symlink, each run's
+//! directory fresh, a file of fresh digits named by its own fingerprint,
+//! and files past the capture's limit an uncoverable harness error.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -39,10 +42,15 @@ pub const EXPECTED: [&str; 2] = [
     "stdout:$.ThingId",
 ];
 /// The stand-in rows that must differ from themselves, and by what.
-const STANDIN_DIFFERS: [(&str, &[&str]); 4] = [
+const STANDIN_DIFFERS: [(&str, &[&str]); 6] = [
     (
         "standin-declared-none",
         &["requests:declared:0:a", "requests:declared:0:b"],
+    ),
+    ("standin-files", &["file:fresh.txt:$"]),
+    (
+        "standin-files-limit",
+        &["harness:a:files_limit", "harness:b:files_limit"],
     ),
     (
         "standin-malformed",
@@ -243,6 +251,7 @@ pub fn check_standin(report: &Report, captures: &[Capture]) -> Result<(), TaskEr
         ));
     }
     problems.extend(metadata(captures));
+    problems.extend(files(captures));
     if problems.is_empty() {
         return Ok(());
     }
@@ -280,6 +289,56 @@ fn metadata(captures: &[Capture]) -> Vec<String> {
                     capture.side
                 ));
             }
+        }
+    }
+    problems
+}
+
+/// The entries the stand-in's `write` leaves, by path and kind, with the
+/// content of each but `fresh.txt`, whose digits are fresh each run.
+const STANDIN_FILES: [(&str, &str, Option<&[u8]>); 6] = [
+    ("d", "dir", Some(b"")),
+    ("d/nested.json", "file", Some(br#"{"a": 1}"#)),
+    ("empty", "dir", Some(b"")),
+    ("fresh.txt", "file", None),
+    ("link", "symlink", Some(b"out.bin")),
+    ("out.bin", "file", Some(b"\xff\x00bin")),
+];
+
+/// Problems unless `standin-files` left `STANDIN_FILES`, and nothing else,
+/// on each side: a stale working directory would add `leaked`.
+fn files(captures: &[Capture]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for side in ["a", "b"] {
+        let found = captures
+            .iter()
+            .find(|capture| capture.id == "standin-files" && capture.side == side);
+        let entries: Vec<(&str, &str, &[u8])> = found
+            .map(|capture| {
+                capture
+                    .files
+                    .iter()
+                    .map(|file| {
+                        (
+                            file.path.as_str(),
+                            file.kind.as_str(),
+                            file.content.as_slice(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let matches = entries.len() == STANDIN_FILES.len()
+            && entries
+                .iter()
+                .zip(STANDIN_FILES)
+                .all(|(entry, (path, kind, content))| {
+                    entry.0 == path
+                        && entry.1 == kind
+                        && content.map_or(entry.2.len() == 12, |bytes| entry.2 == bytes)
+                });
+        if !matches {
+            problems.push(format!("standin-files on {side} left {entries:?}"));
         }
     }
     problems

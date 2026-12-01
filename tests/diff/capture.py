@@ -41,10 +41,14 @@ the CONNECTs the proxy accepted (sorted), every request as the server
 received it (method, target, HTTP version, headers in wire order, body
 without chunk framing, a chunked body's size and trailer lines, and whether
 the body was complete), `metadata`: every request the metadata endpoint
-received, in the same form, and `harness`: what the capture could not see
-whole, each `<kind>: <detail>` (a request the server could not parse, a
+received, in the same form, `files`: what the run left in its working
+directory, each entry's path (relative, `/`-separated, in sorted order), its
+`kind` (`file`, `dir`, `symlink` or `other`) and `content` (a file's bytes,
+a symlink's target, else empty), and `harness`: what the capture could not
+see whole, each `<kind>: <detail>` (a request the server could not parse, a
 connection the proxy refused, requests the recorder dropped, a warning the
-stub logged, output a stray process held open). Byte strings are written as
+stub logged, output a stray process held open, files past `FILES_LIMIT`
+bytes, whose content is then left out). Byte strings are written as
 Latin-1 text, one character per byte.
 """
 
@@ -74,7 +78,9 @@ from localstub import (
 )
 from localstub.ca import TLSProxyCA
 
-FORMAT: Final = 1
+FORMAT: Final = 2
+# The most bytes the capture keeps of the files one run writes.
+FILES_LIMIT: Final = 4 * 1024 * 1024
 # Replies a run gets, the last repeating, before its connections close.
 REQUEST_LIMIT: Final = 64
 TIMEOUT_SECONDS: Final = 60
@@ -282,6 +288,36 @@ def fresh_scratch(scratch: Path) -> Path:
     return work
 
 
+def written_files(work: Path) -> tuple[list[dict[str, str]], list[str]]:
+    """What a run left in `work`, each entry as the module docstring gives,
+    and the harness errors: the files past `FILES_LIMIT` bytes."""
+    entries = []
+    kept = 0
+    errors = []
+    found = []
+    for directory, dirs, names in os.walk(work):
+        found += [Path(directory, name) for name in dirs + names]
+    for path in sorted(found, key=lambda entry: entry.relative_to(work).parts):
+        name = latin1(os.fsencode(path.relative_to(work).as_posix()))
+        content = b""
+        if path.is_symlink():
+            kind, content = "symlink", os.fsencode(os.readlink(path))
+        elif path.is_dir():
+            kind = "dir"
+        elif path.is_file():
+            kind = "file"
+            size = path.stat().st_size
+            if kept + size > FILES_LIMIT:
+                errors.append(f"files_limit: {name} is past {FILES_LIMIT} bytes")
+            else:
+                content = path.read_bytes()
+                kept += size
+        else:
+            kind = "other"
+        entries.append({"path": name, "kind": kind, "content": latin1(content)})
+    return entries, errors
+
+
 async def execute(
     binary: str, argv: list[str], env: dict[str, str], cwd: Path, timeout: float
 ) -> tuple[int | None, bytes, bytes, list[str]]:
@@ -408,10 +444,11 @@ async def run_row(
         TIMEOUT_SECONDS if timeout is None else timeout,
     )
     await asyncio.sleep(SETTLE_SECONDS)
+    files, file_errors = written_files(work)
     return {
         "id": row["id"],
         "side": side["name"],
-        "harness": errors + stub.harness_errors(),
+        "harness": errors + file_errors + stub.harness_errors(),
         "exit": status,
         "timed_out": status is None,
         "stdout": latin1(stdout),
@@ -424,6 +461,7 @@ async def run_row(
         "connects": sorted(stub.ca.hosts),
         "requests": [request_record(request) for request in stub.server.requests],
         "metadata": [request_record(request) for request in stub.metadata.requests],
+        "files": files,
     }
 
 

@@ -16,6 +16,9 @@
 //!   (after the lines both share at either end), as `text:<A>-><B>` with
 //!   digits masked.
 //! - `connects:count|host`: the hosts each run asked the proxy for.
+//! - `file:<path>:missing|extra|kind`, then `file:<path>` for a file's or a
+//!   symlink's content, compared as stdout is: what each run left in its
+//!   working directory, an empty file or directory included.
 //! - `requests:count`, then per request (its index collapsed to `[*]`):
 //!   - `request[*].line:method|version|host|path`, `request[*].line:query:<name>`
 //!     (a field without `=` differs from one with an empty value),
@@ -37,6 +40,7 @@
 
 use serde::Serialize;
 
+use super::capture::File;
 use super::json::{self, Document, Element, Kind, Member, Node};
 use super::normalize::{self, Fields, Normal};
 
@@ -80,6 +84,8 @@ pub struct Outcome<'a> {
     pub stdout: &'a [u8],
     pub stderr: &'a [u8],
     pub connects: &'a [String],
+    /// What the run left in its working directory, by path.
+    pub files: &'a [File],
     pub requests: Vec<Normal>,
     /// The requests the metadata endpoint received.
     pub metadata: Vec<Normal>,
@@ -169,6 +175,7 @@ pub fn diffs(a: &Outcome<'_>, b: &Outcome<'_>) -> Vec<Diff> {
     stream("stdout", a.stdout, b.stdout, &mut found);
     stream("stderr", a.stderr, b.stderr, &mut found);
     connects(a.connects, b.connects, &mut found);
+    files(a.files, b.files, &mut found);
     requests("requests", &a.requests, &b.requests, &mut found);
     found.stage = METADATA;
     requests("metadata", &a.metadata, &b.metadata, &mut found);
@@ -412,6 +419,21 @@ fn mask(text: &str, chars: usize) -> String {
         })
         .take(chars)
         .collect()
+}
+
+fn files(a: &[File], b: &[File], found: &mut Found) {
+    for x in a {
+        match b.iter().find(|y| y.path == x.path) {
+            None => found.add(format!("file:{}:missing", x.path), &x.kind, ""),
+            Some(y) if y.kind != x.kind => {
+                found.add(format!("file:{}:kind", x.path), &x.kind, &y.kind);
+            }
+            Some(y) => stream(&format!("file:{}", x.path), &x.content, &y.content, found),
+        }
+    }
+    for y in b.iter().filter(|y| a.iter().all(|x| x.path != y.path)) {
+        found.add(format!("file:{}:extra", y.path), "", &y.kind);
+    }
 }
 
 fn connects(a: &[String], b: &[String], found: &mut Found) {
