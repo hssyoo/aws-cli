@@ -1,7 +1,6 @@
-//! The engine's two errors. Each displays the text the CRT engine's
-//! `ResolveError` displays for the same failure, so a caller that shows
-//! the error keeps today's message; [`DecodeError::detail`] and
-//! [`EvalError::detail`] say what went wrong.
+//! The engine's two errors: a document it refuses, which displays which
+//! document with [`DecodeError::detail`] saying why, and an evaluation
+//! that fails.
 use std::fmt;
 
 /// Which document failed to decode.
@@ -54,29 +53,47 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-/// An evaluation that ends without an endpoint or a rule's error: a
-/// missing required parameter, an argument of the wrong type, no matching
-/// rule.
+/// An evaluation that ends without an endpoint or a rule's error. Either
+/// botocore's provider raises `EndpointResolutionError` here, and the error
+/// displays its text (a parameter of the wrong type, no matching rule, a
+/// function's argument check), or it raises another exception (a
+/// `KeyError`, a `TypeError`), which the engine does not reproduce and
+/// leaves to the Python route ([`EvalError::is_unsupported`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvalError {
-    detail: Box<str>,
+    unsupported: bool,
+    text: Box<str>,
 }
 
 impl EvalError {
-    pub(crate) fn new(detail: impl Into<Box<str>>) -> Self {
+    /// `EndpointResolutionError(msg=text)`.
+    pub(crate) fn resolution(text: impl Into<Box<str>>) -> Self {
         Self {
-            detail: detail.into(),
+            unsupported: false,
+            text: text.into(),
         }
     }
-    /// Why evaluation failed, for diagnostics.
+    /// What botocore raises another exception for, said in `detail`.
+    pub(crate) fn unsupported(detail: impl Into<Box<str>>) -> Self {
+        Self {
+            unsupported: true,
+            text: detail.into(),
+        }
+    }
+    /// botocore's message, or what the engine leaves to Python.
     pub fn detail(&self) -> &str {
-        &self.detail
+        &self.text
+    }
+    /// Whether botocore's provider raises something other than
+    /// `EndpointResolutionError` here, which the engine leaves to Python.
+    pub fn is_unsupported(&self) -> bool {
+        self.unsupported
     }
 }
 
 impl fmt::Display for EvalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("endpoint resolution failed")
+        f.write_str(&self.text)
     }
 }
 
