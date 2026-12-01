@@ -4,4 +4,4 @@
 # ratcheted (ratchets.txt).
 # concept	file	item	reason
 python-truthiness	crates/client/src/paginate/object.rs	truthy	bool() of the paginator's own JMESPath object, whose lists and dicts are its own; a value is Value::truthy
-python-truthiness	crates/endpoint-rules/src/ir.rs	truthy	the rules engine's own truthiness, which Smithy's rules language defines
+python-truthiness	crates/endpoint-rules/src/ir.rs	truthy	Python truthiness over the engine's own values, as botocore's EndpointProvider applies it; the leaf crate cannot use pytext
