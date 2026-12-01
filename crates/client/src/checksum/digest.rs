@@ -62,7 +62,7 @@ fn crc32_with(table: &[u32; 256], bytes: &[u8]) -> u32 {
 }
 
 /// `binascii.crc32(bytes)`.
-pub(super) fn crc32(bytes: &[u8]) -> u32 {
+pub fn crc32(bytes: &[u8]) -> u32 {
     crc32_with(&CRC32, bytes)
 }
 

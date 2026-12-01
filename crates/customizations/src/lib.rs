@@ -6,6 +6,7 @@
 //! [`TABLE`] is the table a client chooses from
 //! (`ServicePlugins::for_service`).
 #![forbid(unsafe_code)]
+use client::checksum::crc32;
 use client::hooks::{Basis, HookError, Refusal, RouterReason, Scope, SettingDefault};
 use client::interceptors::InterceptorContext;
 use client::retry::{Attempt, RetryDecision};
@@ -332,22 +333,6 @@ pub static SWF_POLL_FOR_ACTIVITY_TASK: Customization =
     long_polling("swf-activity-long-poll", "swf", "PollForActivityTask");
 pub static SWF_POLL_FOR_DECISION_TASK: Customization =
     long_polling("swf-decision-long-poll", "swf", "PollForDecisionTask");
-
-/// `binascii.crc32`: CRC-32 (IEEE 802.3), bit by bit.
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
 
 #[cfg(test)]
 mod tests;
