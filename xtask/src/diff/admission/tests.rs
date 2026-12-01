@@ -63,7 +63,7 @@ fn classified_row(
     let listed = refusal
         .map(|reason| format!("r\t{reason}\n"))
         .unwrap_or_default();
-    corpus::apply_refusals(&mut rows, &listed, true)?;
+    corpus::apply_refusals(&mut rows, &listed, true, &std::collections::BTreeSet::new())?;
     let row = rows.first().ok_or_else(|| crate::deps::error("no row"))?;
     let mut refusals = Refusals::new();
     let found = diffs(run, row, (a, b), &mut refusals);

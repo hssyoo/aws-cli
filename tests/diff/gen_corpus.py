@@ -68,7 +68,10 @@ native route unpacks (`command::models::unpack`):
   shorthand errors, on the real models, or on the fake ones
   (`data_path`), each declaring whether it sends.
 
-`services` writes `corpus/services.jsonl`: for each command the verdicts
+`services` writes `corpus-nightly/services.jsonl` (the nightly run's; the
+default corpus leaves it out) and `services-sample` writes
+`corpus/services-sample.jsonl`, the first-ranked row of each command, ids
+`services-sample-*`, which every run reads. `services`: for each command the verdicts
 admit an operation of, in name order, up to three admitted operations
 (`services_rows` gives the ranking: an outfile command first, then signed
 requests that get a filled reply), filled as above. A filled reply holds
@@ -977,9 +980,9 @@ def filled_reply(
     return built
 
 
-def services_corpus(source: Path, verdicts: Path) -> str:
-    """Up to `SAMPLED` rows per command whose operations the verdicts
-    admit, each command in name order; see `services_rows`."""
+def services_corpus(source: Path, verdicts: Path, count: int = SAMPLED, prefix: str = "services") -> str:
+    """Up to `count` rows per command whose operations the verdicts admit,
+    each command in name order, ids under `prefix`; see `services_rows`."""
     sys.path.insert(0, str(source))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import awscli  # noqa: F401  (aliases botocore to the in-tree copy)
@@ -998,7 +1001,8 @@ def services_corpus(source: Path, verdicts: Path) -> str:
         except Exception:  # noqa: BLE001  (a service with no paginators)
             paginators = {}
         rows += services_rows(
-            command_name, model, admitted(verdicts, command_name), wire, xform_name, paginators
+            command_name, model, admitted(verdicts, command_name), wire, xform_name, paginators,
+            count, prefix,
         )
     return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
 
@@ -1019,13 +1023,16 @@ def services_rows(
     wire: Any,
     xform_name: Any,
     paginators: dict[str, Any],
+    count: int,
+    prefix: str,
 ) -> list[dict[str, Any]]:
     """`command_name`'s rows: of its admitted operations, in turn the
     best-ranked (one writing a file; one that sends a signed request and
     gets a filled reply; an unsigned one that does; one that sends, signed
     then unsigned, with the empty answer; one that sends nothing), the
     first in model order on a tie, each with the reply it ranked by; in
-    model order. Replies are filled in that order until `SAMPLED` are.
+    model order, up to `count`. Replies are filled in that order until
+    `count` are.
 
     An argument named for an ARN is one (`arn_sample`); the file a
     streaming output is written to comes before the options, which a list
@@ -1040,7 +1047,7 @@ def services_rows(
         outfile = streams_output(operation)
         built = row(operation, cli_name, "", [], {}, True, xform_name, command_name,
                     arn_sample(model))
-        built["id"] = f"services-{built['id']}"
+        built["id"] = f"{prefix}-{built['id']}"
         if outfile:
             built["argv"].insert(2, OUTFILE)
         if "--version" in built["argv"]:
@@ -1056,21 +1063,21 @@ def services_rows(
     filled = 0
     for candidate in sorted(candidates, key=lambda item: item[:2]):
         rank, _, built, operation = candidate
-        if filled >= SAMPLED or rank == 5:
+        if filled >= count or rank == 5:
             break
         reply_filled = filled_reply(operation, wire, paginators.get(operation.name))
         if reply_filled is not None:
             built["responses"] = [reply_filled]
             filled += 1
             candidate[0] = rank - 2 if rank in (3, 4) else rank
-    chosen = sorted(candidates, key=lambda item: item[:2])[:SAMPLED]
+    chosen = sorted(candidates, key=lambda item: item[:2])[:count]
     return [item[2] for item in sorted(chosen, key=lambda item: item[1])]
 
 
-def services_self_test(written: str, verdicts: Path) -> None:
+def services_self_test(written: str, verdicts: Path, count: int = SAMPLED) -> None:
     """Attack `--check`, then check the rows' shape: unique ids, every
-    command the verdicts admit with one to `SAMPLED` rows, each of an
-    admitted operation."""
+    command the verdicts admit with one to `count` rows (exactly one for
+    the sample), each of an admitted operation."""
     attack(written)
     rows = [json.loads(line) for line in written.splitlines()]
     ids = [row["id"] for row in rows]
@@ -1084,7 +1091,7 @@ def services_self_test(written: str, verdicts: Path) -> None:
         raise SystemExit(f"commands differ from the admitted set: {sorted(set(by_command) ^ commands)}")
     for command_name, mine in by_command.items():
         wanted = admitted(verdicts, command_name)
-        if not 1 <= len(mine) <= SAMPLED:
+        if not 1 <= len(mine) <= count:
             raise SystemExit(f"{command_name}: {len(mine)} rows")
         for row in mine:
             if row["argv"][1] not in wanted:
@@ -1097,6 +1104,10 @@ CORPORA: Final = {
     "ec2": (ec2_corpus, lambda written, verdicts: self_test(written, admitted(verdicts))),
     "command-adders": (adders_corpus, adders_self_test),
     "services": (services_corpus, services_self_test),
+    "services-sample": (
+        lambda source, verdicts: services_corpus(source, verdicts, 1, "services-sample"),
+        lambda written, verdicts: services_self_test(written, verdicts, 1),
+    ),
     "structured": (structured_corpus, structured_self_test),
 }
 

@@ -106,11 +106,18 @@ capture's other paths: a timeout, a request the stub cannot parse, the
 environment, the reply sequence, the request limit, a chunked body and the
 files a run writes.
 
-`services.jsonl` (`gen_corpus.py services`) samples every command the
-verdicts admit an operation of: up to three operations each, an outfile
-command first (its file given before the options), then those that send a
-signed request and get a filled reply, every member of the output as the
-protocol writes it, kept only when botocore reads it back.
+`corpus-nightly/services.jsonl` (`gen_corpus.py services`) samples every
+command the verdicts admit an operation of: up to three operations each,
+an outfile command first (its file given before the options), then those
+that send a signed request and get a filled reply, every member of the
+output as the protocol writes it, kept only when botocore reads it back.
+The default run leaves `corpus-nightly/` out, for time; the nightly run
+reads it (`--corpus tests/diff/corpus-nightly/services.jsonl`), and
+`corpus/services-sample.jsonl` (`gen_corpus.py services-sample`), each
+command's first-ranked row, is in every run. `--check-corpus` checks a
+listed corpus in whichever of the two directories holds it, and fails on
+one in both. `refusals.tsv` lists the nightly rows too; a whole run of the
+default corpus counts those entries as naming rows.
 
 ## What is normalized, and fingerprints
 
