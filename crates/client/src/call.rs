@@ -85,7 +85,6 @@ pub struct Client {
     /// and page of the client shares its one retry strategy and quota,
     /// and its service's customizations, which op scope filters per call.
     pub(crate) components: RuntimeComponents,
-    pub(crate) region: Option<String>,
     pub(crate) timeouts: Timeouts,
 }
 

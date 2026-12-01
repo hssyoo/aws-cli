@@ -4,8 +4,9 @@
 # normalizes FIPS pseudo-regions, applies the region rules of
 # `ClientArgsCreator._build_endpoint_resolver` and computes the built-ins)
 # and resolves the operation's endpoint with `EndpointRulesetResolver`,
-# then `auth_schemes_to_signing_ctx` for the signing context. Nothing is
-# sent.
+# then `auth_schemes_to_signing_ctx` for the signing context, and the
+# region and name the request signs with over the client's signer. Nothing
+# is sent.
 #
 # It runs under the toolchain's CPython, which has the standard library
 # only: botocore's third-party imports, which this path imports but never
@@ -87,8 +88,13 @@ def resolve(session, case):
     endpoint = resolver.construct_endpoint(model, {}, {})
     schemes = endpoint.properties.get('authSchemes')
     signing = resolver.auth_schemes_to_signing_ctx(schemes)[1] if schemes else {}
+    # What the request is signed with: the endpoint's signing context over
+    # the client's signer (`RequestSigner._choose_signer`).
+    signer = client._request_signer
     return {
         'url': endpoint.url,
+        'signer_region': signing.get('region') or signer._region_name,
+        'signer_name': signing.get('signing_name') or signer._signing_name,
         'signing_region': signing.get('region'),
         'signing_name': signing.get('signing_name'),
     }

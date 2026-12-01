@@ -292,7 +292,57 @@ fn cases() -> Vec<Value> {
         iam(Some("us-east-1"), Some(true)),
     ]);
     cases.extend(variant_cases());
+    cases.extend(signer_cases());
     cases
+}
+
+/// Where the client's signer, not the endpoint, gives the signing region
+/// or name (`ClientEndpointBridge.resolve`): a service that is not
+/// regionalized (its partition endpoint's `credentialScope`, or its name
+/// where it has none), with FIPS, dual-stack and an endpoint URL; a
+/// variant's own `credentialScope`; a pseudo-region `endpoints.json`
+/// lists; a `credentialScope` that names the service; and regional
+/// services, which sign for their region.
+fn signer_cases() -> Vec<Value> {
+    // A region of "" is none; the flags are FIPS, dual-stack and an endpoint URL.
+    let rows = [
+        ("health", "DescribeEvents", "us-west-2", ""),
+        ("health", "DescribeEvents", "cn-northwest-1", ""),
+        ("health", "DescribeEvents", "us-gov-west-1", ""),
+        ("health", "DescribeEvents", "us-west-2", "f"),
+        ("health", "DescribeEvents", "us-west-2", "u"),
+        ("health", "DescribeEvents", "", ""),
+        ("health", "DescribeEvents", "us-iso-east-1", ""),
+        ("codecatalyst", "ListSpaces", "eu-west-1", ""),
+        ("savingsplans", "DescribeSavingsPlans", "ap-east-1", "f"),
+        ("shield", "ListProtections", "eu-west-1", "d"),
+        ("waf", "ListWebACLs", "eu-west-1", "fd"),
+        ("ecr", "DescribeRepositories", "dkr-us-east-1", ""),
+        ("support", "DescribeServices", "aws-cn-global", "d"),
+        ("importexport", "ListJobs", "us-west-2", ""),
+        ("importexport", "ListJobs", "us-west-2", "u"),
+        ("sts", "GetCallerIdentity", "aws-global", "f"),
+        ("dynamodb", "ListTables", "local", ""),
+        (
+            "bedrock",
+            "ListFoundationModels",
+            "bedrock-ap-northeast-1",
+            "",
+        ),
+        ("dynamodb", "ListTables", "eu-west-1", "d"),
+    ];
+    rows.iter()
+        .map(|(service, operation, region, flags)| {
+            case(
+                service,
+                operation,
+                Some(*region).filter(|region| !region.is_empty()),
+                flags.contains('f').then_some(true),
+                flags.contains('d').then_some(true),
+                flags.contains('u').then_some("http://localhost:4566"),
+            )
+        })
+        .collect()
 }
 
 /// FIPS and dual-stack where `endpoints.json` may have no variant
@@ -453,11 +503,26 @@ fn native(case: &Value) -> TestResult<Value> {
             let signing = endpoint.signing_context().map_err(|e| e.to_string())?;
             let opt = |value: Option<String>| value.map_or(Value::Null, Value::String);
             result.insert("url".into(), Value::String(endpoint.url));
+            let defaults = config.signer_defaults(&data).map_err(|e| e.to_string())?;
+            let schema = model.schema().service();
+            let model_name = schema.sigv4_name().or(schema.endpoint_prefix());
+            let model_name = model_name.unwrap_or(text(case, "service").unwrap_or_default());
+            let region = signing.as_ref().and_then(|s| s.region.clone());
+            let name = signing.as_ref().and_then(|s| s.name.clone());
             result.insert(
-                "signing_region".into(),
-                opt(signing.as_ref().and_then(|s| s.region.clone())),
+                "signer_region".into(),
+                opt(region.clone().or(defaults.region)),
             );
-            result.insert("signing_name".into(), opt(signing.and_then(|s| s.name)));
+            result.insert(
+                "signer_name".into(),
+                opt(Some(
+                    name.clone()
+                        .or(defaults.name)
+                        .unwrap_or(model_name.to_owned()),
+                )),
+            );
+            result.insert("signing_region".into(), opt(region));
+            result.insert("signing_name".into(), opt(name));
         }
         Err(error) => {
             let name = match &error {
@@ -478,7 +543,9 @@ fn native(case: &Value) -> TestResult<Value> {
 /// or fails with its error and text: sts across partitions, with FIPS,
 /// dual-stack, a configured endpoint, a FIPS pseudo-region, `aws-global`,
 /// a region `endpoints.json` lacks, one no partition matches, and none;
-/// dynamodb with and without a region; iam's global endpoint.
+/// dynamodb with and without a region; iam's global endpoint; and the
+/// region and name the request is signed with, the endpoint's else the
+/// client signer's ([`signer_cases`]).
 #[test]
 #[cfg_attr(miri, ignore = "runs CPython and the CRT, which Miri cannot")]
 fn endpoints_resolve_as_botocore_resolves_them() -> TestResult {
@@ -891,4 +958,172 @@ fn legacy_hostnames_are_the_endpoint_s_own() {
         LegacyDocument::new(b"[]".to_vec(), "s3").hostname("aws-global"),
         None
     );
+}
+
+/// `ClientEndpointBridge.resolve`'s signer: the first `credentialScope`
+/// `_resolve` merges (the variant asked for of the endpoint, the service's
+/// defaults and the partition's, then the endpoint itself, the service's
+/// defaults and the partition's), its region else the endpoint name, which
+/// is the partition endpoint for a service that is not regionalized; with
+/// an endpoint URL, the client's region but still the scope's service.
+#[test]
+fn the_signer_signs_with_the_legacy_credential_scope() -> TestResult {
+    // An empty text is none; the flags are FIPS and an endpoint URL.
+    let some = |text: &'static str| Some(text).filter(|text| !text.is_empty());
+    for (prefix, region, flags, signing_region, signing_name) in [
+        ("glob", "us-west-2", "", "us-east-1", ""),
+        ("glob", "", "", "us-east-1", ""),
+        ("glob", "us-west-2", "f", "us-east-2", ""),
+        ("glob", "us-west-2", "u", "us-west-2", ""),
+        ("bare", "eu-west-1", "", "aws-global", ""),
+        ("reg", "us-west-2", "", "us-west-2", "other"),
+        ("reg", "us-west-2", "f", "eu-west-9", ""),
+        ("reg", "pseudo", "", "us-east-1", ""),
+        ("reg", "scoped", "u", "scoped", "own"),
+        ("absent", "mars-1", "", "mars-1", ""),
+    ] {
+        let data = EndpointData::from_documents(
+            SIGNER_RULES.to_vec(),
+            b"{}".to_vec(),
+            Some((SIGNER_ENDPOINTS, prefix)),
+        )?;
+        let url = flags.contains('u').then_some("http://localhost:4566");
+        let found = signer_of(&data, some(region), flags.contains('f'), url)?;
+        let expected = (some(signing_region), some(signing_name));
+        let expected = (expected.0.map(str::to_owned), expected.1.map(str::to_owned));
+        assert_eq!(found, expected, "{prefix} {region} {flags}");
+    }
+    let data = EndpointData::from_documents(SIGNER_RULES.to_vec(), b"{}".to_vec(), None)?;
+    let found = signer_of(&data, Some("us-west-2"), false, None)?;
+    assert_eq!(found, (Some("us-west-2".to_owned()), None));
+    Ok(())
+}
+
+const SIGNER_RULES: &[u8] = br#"{"version": "1.0", "parameters": {}, "rules": []}"#;
+
+const SIGNER_ENDPOINTS: &[u8] = br#"{"partitions":[
+    {"partition":"aws","dnsSuffix":"amazonaws.com","regionRegex":"^(us|eu)\\-\\w+\\-\\d+$",
+     "regions":{"us-east-1":{}},
+     "defaults":{"variants":[{"tags":["dualstack"],"hostname":"x"},
+                             {"tags":["fips"],"hostname":"x"}]},
+     "services":{
+        "glob":{"partitionEndpoint":"aws-global","isRegionalized":false,"endpoints":{
+            "aws-global":{"credentialScope":{"region":"us-east-1"},
+                "variants":[{"tags":["fips"],"credentialScope":{"region":"us-east-2"}}]}}},
+        "bare":{"partitionEndpoint":"aws-global","isRegionalized":false,
+            "endpoints":{"aws-global":{}}},
+        "reg":{"defaults":{"credentialScope":{"service":"other"},
+                "variants":[{"tags":["fips"],"credentialScope":{"region":"eu-west-9"}}]},
+            "endpoints":{"us-east-1":{},
+                "pseudo":{"credentialScope":{"region":"us-east-1"}},
+                "scoped":{"credentialScope":{"service":"own"}}}}}}
+]}"#;
+
+/// The signer defaults of a client of `data` with these settings.
+fn signer_of(
+    data: &EndpointData,
+    region: Option<&str>,
+    fips: bool,
+    endpoint_url: Option<&str>,
+) -> TestResult<(Option<String>, Option<String>)> {
+    let config = EndpointConfig::new(&EndpointInputs {
+        region,
+        use_fips: Some(fips),
+        endpoint_url,
+        signing: true,
+        ..EndpointInputs::default()
+    });
+    let defaults = config.signer_defaults(data)?;
+    Ok((defaults.region, defaults.name))
+}
+
+/// The legacy resolver's view of `endpoints.json` for `prefix`: each
+/// partition with only `prefix`'s entry among its services.
+fn service_view(document: &Value, prefix: &str) -> Value {
+    let mut document = document.clone();
+    if let Value::Map(top) = &mut document
+        && let Some(Value::List(partitions)) = top.get_mut("partitions")
+    {
+        for partition in partitions {
+            if let Value::Map(partition) = partition
+                && let Some(Value::Map(services)) = partition.get_mut("services")
+            {
+                let kept: Map = services
+                    .iter()
+                    .filter(|(key, _)| key.text() == prefix)
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                *services = kept;
+            }
+        }
+    }
+    document
+}
+
+/// The cut of the shipped `endpoints.json` is, for every service it lists
+/// and one it does not, the document with only that service's entries.
+#[test]
+fn the_service_cut_is_the_document_s_view_of_the_service() -> TestResult {
+    let bytes = std::fs::read(repository().join("awscli/botocore/data/endpoints.json"))?;
+    let document = Value::from_json(&bytes)?;
+    let mut prefixes = std::collections::BTreeSet::new();
+    if let Some(Value::List(partitions)) = field(&document, "partitions") {
+        for partition in partitions {
+            if let Some(Value::Map(services)) = field(partition, "services") {
+                prefixes.extend(services.keys().map(|key| key.text().into_owned()));
+            }
+        }
+    }
+    assert!(prefixes.len() > 300, "{}", prefixes.len());
+    prefixes.insert("no-such-service".to_owned());
+    for prefix in &prefixes {
+        let cut = legacy::service_document(&bytes, prefix).ok_or("no cut")?;
+        assert_eq!(
+            Value::from_json(&cut)?,
+            service_view(&document, prefix),
+            "{prefix}"
+        );
+    }
+    Ok(())
+}
+
+/// What the cut does not follow it leaves to the whole document's parse:
+/// a document that is not an object, a `partitions` that is not a list of
+/// objects, an escaped key, content after the document, or truncation. It
+/// keeps strings whole, with brackets and escaped quotes in them, and
+/// copies every other member as written.
+#[test]
+fn the_service_cut_declines_what_it_does_not_follow() -> TestResult {
+    for document in [
+        &br#"[]"#[..],
+        br#"{"partitions": {}}"#,
+        br#"{"partitions": [1]}"#,
+        br#"{"partitions": [{"services": {"s\u0076c": {}}}]}"#,
+        br#"{"partitions": []} x"#,
+        br#"{"partitions": [{"services": {"svc": {"a": "#,
+        br#"{"partitions": [{"services": {"svc": "unterminated}}]}"#,
+        br#"{"partitions": [{"services": {"svc": }}]}"#,
+        b"{not json",
+    ] {
+        assert_eq!(
+            legacy::service_document(document, "svc"),
+            None,
+            "{}",
+            String::from_utf8_lossy(document)
+        );
+    }
+    let document = br#" { "version" : 3, "partitions" : [ { "dnsSuffix" : "x{]\"}",
+        "services" : { "other" : { "hostname" : "{service}]" }, "svc" : {
+        "a" : [1, {"b": "]}"}],
+        "c" : true, "d" : null } } }, {} ] } "#;
+    let cut = legacy::service_document(document, "svc").ok_or("no cut")?;
+    let expected = br#"{"version":3,"partitions":[{"dnsSuffix":"x{]\"}","services":{"svc":{
+        "a" : [1, {"b": "]}"}],
+        "c" : true, "d" : null }}},{}]}"#;
+    assert_eq!(Value::from_json(&cut)?, Value::from_json(expected)?);
+    assert_eq!(
+        String::from_utf8_lossy(&cut),
+        String::from_utf8_lossy(expected)
+    );
+    Ok(())
 }

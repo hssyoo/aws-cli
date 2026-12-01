@@ -297,7 +297,7 @@ fn resolve_auth_scheme(
                 operation,
                 endpoint,
                 signing_enabled: client.config.signing,
-                client_region: client.region.as_deref(),
+                endpoint_resolver: &components.endpoint_resolver,
                 payload_signing: client.config.payload_signing,
             })?;
     auth::choose(options, components.auth_schemes)
