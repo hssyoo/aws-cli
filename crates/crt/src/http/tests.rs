@@ -1228,6 +1228,56 @@ fn a_post_through_a_proxy_tunnel_is_verified_with_the_given_ca_bundle() -> TestR
     Ok(())
 }
 
+/// A certificate the runtime's trust rejects ends its request at once,
+/// with the same connect error, whether the handshake is direct or through
+/// a proxy's tunnel: neither waits out s2n's blinding delay, ten seconds
+/// or more.
+#[test]
+#[cfg(unix)]
+fn a_rejected_certificate_through_a_tunnel_ends_at_once_as_a_direct_one_does() -> TestResult {
+    const AT_ONCE: Duration = Duration::from_secs(2);
+    let server =
+        crate::loopback::TlsServer::start(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", 2)?;
+    let proxy = crate::loopback::tunnelling_proxy(server.port)?;
+    let direct = Request {
+        host: "localhost",
+        port: server.port,
+        tls: true,
+        connect_timeout: Duration::from_secs(5),
+        read_timeout: Duration::from_secs(5),
+        ..request(0, &[("Host", "localhost")])
+    };
+    let tunnelled = Request {
+        port: 443,
+        tunnel: Some(super::Tunnel {
+            host: "127.0.0.1",
+            port: proxy.port,
+        }),
+        ..direct
+    };
+    let runtime = http_runtime(crate::runtime::Trust::Platform)?;
+    let mut failures = Vec::new();
+    for sent in [&direct, &tunnelled] {
+        let started = Instant::now();
+        let refused = runtime.http_client().send(sent);
+        let waited = started.elapsed();
+        assert!(matches!(refused, Err(Error::Connect(_))), "{refused:?}");
+        assert!(waited < AT_ONCE, "{waited:?}");
+        failures.push(refused);
+    }
+    drop(runtime);
+    assert_eq!(failures[0], failures[1]);
+    assert_eq!(server.finish()?, [None, None]);
+    let heads = proxy.finish()?;
+    assert_eq!(heads.len(), 1, "{heads:?}");
+    assert!(
+        heads[0].starts_with("CONNECT localhost:443 HTTP/1.1\r\n"),
+        "{}",
+        heads[0]
+    );
+    Ok(())
+}
+
 /// What a test sink was given, and what it answers.
 #[derive(Default)]
 struct Kept {

@@ -37,6 +37,9 @@ enum After {
     StallFirst,
     /// Closes each connection as soon as it is accepted.
     CloseAtOnce,
+    /// Answers every request with these bytes and keeps the connection
+    /// open for the next.
+    Answer(&'static [u8]),
 }
 
 /// A count a test waits on: how many times something happened on the
@@ -215,6 +218,7 @@ fn answer(after: After, index: usize, request: usize) -> Option<&'static [u8]> {
             Some(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok")
         }
         After::Http10 => Some(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+        After::Answer(response) => Some(response),
         _ => Some(OK),
     }
 }
@@ -472,6 +476,59 @@ fn an_http_1_0_server_that_closes_is_not_reused() -> TestResult {
         ok(client.send_pooled(&get(server.port), POOL))?;
     }
     assert_eq!((server.accepted(), server.answered()), (3, 3));
+    Ok(())
+}
+
+/// `http.client` closes a connection after an HTTP/1.0 response unless the
+/// response asks to persist (`HTTPResponse._check_close`), even when the
+/// server would keep it: a `Keep-Alive` with a value, or `keep-alive` in
+/// `Connection` or `Proxy-Connection`, the first header of each name and
+/// without case. Only the final response's status line counts, after any
+/// informational one, and nothing in a body does.
+#[test]
+fn an_http_1_0_response_ends_its_connection_unless_it_asks_to_persist() -> TestResult {
+    let runtime = http_runtime(crate::runtime::Trust::Platform)?;
+    let client = runtime.http_client();
+    // Each response's head before its framing, `Content-Length: 2`, and body.
+    for (head, connections) in [
+        ("HTTP/1.0 200 OK\r\n", 3),
+        ("HTTP/1.0 200 OK\r\nConnection: Keep-Alive\r\n", 1),
+        ("HTTP/1.0 200 OK\r\nConnection: x, KEEP-ALIVE\r\n", 1),
+        ("HTTP/1.0 200 OK\r\nKeep-Alive: timeout=5\r\n", 1),
+        ("HTTP/1.0 200 OK\r\nProxy-Connection: keep-alive\r\n", 1),
+        (
+            "HTTP/1.0 200 OK\r\nKeep-Alive:\r\nKeep-Alive: timeout=5\r\n",
+            3,
+        ),
+        (
+            "HTTP/1.0 200 OK\r\nConnection: x\r\nConnection: keep-alive\r\n",
+            3,
+        ),
+        ("HTTP/1.0 200 OK\r\nX-Keep-Alive: 1\r\n", 3),
+        ("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.0 200 OK\r\n", 3),
+        ("HTTP/1.0 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n", 1),
+        ("HTTP/1.1 200 OK\r\nX-Version: HTTP/1.0\r\n", 1),
+    ] {
+        let whole = format!("{head}Content-Length: 2\r\n\r\nok").into_bytes();
+        // The server's threads may outlive the loop; the bytes are few.
+        let response: &'static [u8] = Vec::leak(whole);
+        let server = Server::start(After::Answer(response))?;
+        for _ in 0..3 {
+            ok(client.send_pooled(&get(server.port), POOL))?;
+        }
+        assert_eq!(
+            (server.accepted(), server.answered()),
+            (connections, 3),
+            "{head}"
+        );
+    }
+    let body = b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n\r\n\r\nHTTP/1.0 200";
+    let server = Server::start(After::Answer(body))?;
+    for _ in 0..3 {
+        let response = client.send_pooled(&get(server.port), POOL)?;
+        assert_eq!(response.body, b"\r\n\r\nHTTP/1.0 200");
+    }
+    assert_eq!((server.accepted(), server.answered()), (1, 3));
     Ok(())
 }
 

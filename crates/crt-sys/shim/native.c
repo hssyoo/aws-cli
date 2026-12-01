@@ -13,6 +13,7 @@
 #include <aws/common/logging.h>
 #include <aws/common/mutex.h>
 #include <aws/common/string.h>
+#include <aws/common/thread.h>
 #include <aws/common/uri.h>
 #include <aws/common/xml_parser.h>
 #include <aws/http/connection.h>
@@ -110,11 +111,15 @@ struct zaws_runtime *zaws_runtime_allocate(void) {
 #ifdef ZAWS_PROXY_STATE
 #include <aws/http/private/proxy_impl.h>
 #endif
+struct zaws_http_pool;
 struct zaws_tunnel_strategy {
     struct aws_http_proxy_strategy base;
     struct aws_allocator *allocator;
     struct aws_http_proxy_strategy *auth;
     uint32_t timeout_ms;
+    /* The pool whose connections the tunnel carries, if any, unowned: a pool outlives its manager,
+     * which outlives every connection it is making (s_tunnel_setup_client_tls). */
+    struct zaws_http_pool *pool;
 };
 /* One CONNECT's deadline. The task and the negotiator each hold a reference; both run on the
  * channel's thread, the negotiator's release excepted, which only drops its reference. */
@@ -131,6 +136,11 @@ struct zaws_tunnel_negotiator {
     struct aws_http_proxy_negotiator *auth;
     uint32_t timeout_ms;
     struct zaws_connect_deadline *deadline;
+    struct zaws_http_pool *pool;
+    /* aws-c-http's own handshake callback for the server through the tunnel, which the pool's
+     * hook runs ahead of (s_tunnel_setup_client_tls). */
+    aws_tls_on_negotiation_result_fn *on_origin_negotiated;
+    void *origin_user_data;
 };
 static void s_deadline_release(struct zaws_connect_deadline *d) {
     if (d && aws_atomic_fetch_sub(&d->refs, 1) == 1) aws_mem_release(d->allocator, d);
@@ -234,6 +244,7 @@ static struct aws_http_proxy_negotiator *s_tunnel_create_negotiator(struct aws_h
     if (!n) return NULL;
     n->allocator = allocator;
     n->timeout_ms = s->timeout_ms;
+    n->pool = s->pool;
     if (s->auth && !(n->auth = aws_http_proxy_strategy_create_negotiator(s->auth, allocator))) {
         aws_mem_release(allocator, n);
         return NULL;
@@ -250,13 +261,13 @@ static void s_tunnel_strategy_destroy(void *object) {
     aws_mem_release(s->allocator, s);
 }
 /* Takes `auth`, which may be NULL, and releases it on failure too. */
-static struct aws_http_proxy_strategy *s_tunnel_strategy_new(struct aws_allocator *allocator, struct aws_http_proxy_strategy *auth, uint32_t timeout_ms) {
+static struct aws_http_proxy_strategy *s_tunnel_strategy_new(struct aws_allocator *allocator, struct aws_http_proxy_strategy *auth, uint32_t timeout_ms, struct zaws_http_pool *pool) {
     struct zaws_tunnel_strategy *s = aws_mem_calloc(allocator, 1, sizeof(*s));
     if (!s) {
         aws_http_proxy_strategy_release(auth);
         return NULL;
     }
-    s->allocator = allocator; s->auth = auth; s->timeout_ms = timeout_ms;
+    s->allocator = allocator; s->auth = auth; s->timeout_ms = timeout_ms; s->pool = pool;
     s->base.impl = s;
     s->base.vtable = &s_tunnel_strategy_vtable;
     s->base.proxy_connection_type = AWS_HPCT_HTTP_TUNNEL;
@@ -319,7 +330,7 @@ static int s_proxy_init(struct zaws_proxy *p, struct aws_allocator *allocator, c
         if (!p->options.proxy_strategy) goto fail;
     }
     if (o->destination_tls) {
-        p->options.proxy_strategy = s_tunnel_strategy_new(allocator, p->options.proxy_strategy, o->connect_timeout_ms);
+        p->options.proxy_strategy = s_tunnel_strategy_new(allocator, p->options.proxy_strategy, o->connect_timeout_ms, NULL);
         if (!p->options.proxy_strategy) goto fail;
     }
     return AWS_OP_SUCCESS;
@@ -610,6 +621,54 @@ static void s_pool_on_negotiated(struct aws_channel_handler *handler, struct aws
     aws_atomic_store_int(&pool->handshake_error, (size_t)error);
     aws_channel_shutdown(slot->channel, AWS_IO_SOCKET_CLOSED);
 }
+/* Through a tunnel, aws-c-http hands the server's handshake its own callback in place of the
+ * pool's (proxy_connection.c, `s_aws_http_on_stream_complete_tunnel_proxy`), so a certificate that
+ * does not verify would wait out s2n's blinding delay there. Its proxy system vtable, which starts
+ * that handshake, is the one place to put the pool's hook back: for a tunnel of a pool's, the
+ * handshake gets a callback that runs the pool's first and then aws-c-http's, with its own data.
+ * The handler copies the options' callbacks as it is made, so the copy given it may go. Any other
+ * tunnel, the S3 client's among them, starts its handshake as aws-c-http would.
+ *
+ * The negotiator holds what the callback needs, and lives as long as aws-c-http's proxy state,
+ * whose callback reads that state too. The pool it names outlives its manager, which waits for
+ * the connections it is making. Only where the proxy state is compiled in (ZAWS_PROXY_STATE),
+ * and checked as s_tunnel_arm checks it; elsewhere a tunnelled handshake that fails still waits. */
+#ifdef ZAWS_PROXY_STATE
+static void s_tunnel_on_origin_negotiated(struct aws_channel_handler *handler, struct aws_channel_slot *slot, int error, void *data) {
+    struct zaws_tunnel_negotiator *n = data;
+    s_pool_on_negotiated(handler, slot, error, n->pool);
+    n->on_origin_negotiated(handler, slot, error, n->origin_user_data);
+}
+static int s_tunnel_setup_client_tls(struct aws_channel_slot *right_of_slot, struct aws_tls_connection_options *tls_options) {
+    struct aws_http_proxy_user_data *ud = tls_options->user_data;
+    struct aws_http_proxy_negotiator *negotiator = ud ? ud->proxy_negotiator : NULL;
+    if (!negotiator || negotiator->strategy_vtable.tunnelling_vtable != &s_tunnel_negotiator_vtable) {
+        return aws_channel_setup_client_tls(right_of_slot, tls_options);
+    }
+    struct zaws_tunnel_negotiator *n = negotiator->impl;
+    if (!n->pool || ud->allocator != n->allocator || ud->state != AWS_PBS_TLS_NEGOTIATION || !tls_options->on_negotiation_result) {
+        return aws_channel_setup_client_tls(right_of_slot, tls_options);
+    }
+    n->on_origin_negotiated = tls_options->on_negotiation_result;
+    n->origin_user_data = tls_options->user_data;
+    struct aws_tls_connection_options hooked = *tls_options;
+    hooked.on_negotiation_result = s_tunnel_on_origin_negotiated;
+    hooked.user_data = n;
+    return aws_channel_setup_client_tls(right_of_slot, &hooked);
+}
+static struct aws_http_proxy_system_vtable s_tunnel_proxy_system = { .aws_channel_setup_client_tls = s_tunnel_setup_client_tls };
+static void s_tunnel_install_proxy_system(void *data) {
+    (void)data;
+    aws_http_proxy_system_set_vtable(&s_tunnel_proxy_system);
+}
+#endif
+/* Installs the hook above once, before the first pool tunnel connects. */
+static void s_tunnel_hook_origin_tls(void) {
+#ifdef ZAWS_PROXY_STATE
+    static aws_thread_once once = AWS_THREAD_ONCE_STATIC_INIT;
+    aws_thread_call_once(&once, s_tunnel_install_proxy_system, NULL);
+#endif
+}
 /* The runtime's trust and peer verification, for a server named as the pool's host. The CRT's
  * handshake timer (`timeout_ms`, ten seconds when it is zero) gets the connect's own bound: a
  * handshake, like a connect, has no handle to cancel it by. */
@@ -649,8 +708,9 @@ static struct zaws_http_pool *s_pool_new(struct zaws_runtime *r, const struct za
     struct aws_http_proxy_options tunnel = { .connection_type = AWS_HPCT_HTTP_TUNNEL, .host = o->tunnel_host, .port = o->tunnel_port };
     if (o->tunnel_host.len) {
         /* The proxy answers CONNECT within the connect's own bound. */
-        pool->tunnel_strategy = s_tunnel_strategy_new(allocator, NULL, o->connect_timeout_ms);
+        pool->tunnel_strategy = s_tunnel_strategy_new(allocator, NULL, o->connect_timeout_ms, pool->tls ? pool : NULL);
         if (!pool->tunnel_strategy) goto fail;
+        s_tunnel_hook_origin_tls();
         tunnel.proxy_strategy = pool->tunnel_strategy;
     }
     struct aws_socket_options socket = { .type = AWS_SOCKET_STREAM, .domain = AWS_SOCKET_IPV4, .connect_timeout_ms = o->connect_timeout_ms, .keepalive = o->keep_alive };
@@ -730,6 +790,125 @@ static bool s_connection_dropped(struct aws_http_connection *connection) {
 #endif
 }
 
+/* Whether a response said `HTTP/1.0`, which aws-c-http parses and keeps none of (h1_decoder.c),
+ * while `http.client` closes the connection after such a response unless it asks to persist
+ * (HTTPResponse._check_close). A pass-through handler just left of the connection's HTTP handler
+ * reads the version off the status line of each response's final head, the heads of informational
+ * (1xx) responses skipped as aws-c-http skips them, and passes every byte on untouched.
+ *
+ * It is put in on a connection's first request, on the connection's own thread (the manager hands
+ * connections over there), and re-armed before each request, which is sent on that thread too, so
+ * no byte of the response is read before it is armed. Its read window starts as the HTTP slot's
+ * own and takes every increment the HTTP handler grants (the channel's window update walks from
+ * the right), and every byte it passes on comes off both, so it never lets in more than the HTTP
+ * handler would and grants upstream nothing of its own. The channel frees it with the connection. */
+enum zaws_head_state { ZAWS_HEAD_OFF, ZAWS_HEAD_READING, ZAWS_HEAD_DONE };
+struct zaws_head_sniffer {
+    struct aws_channel_handler handler;
+    enum zaws_head_state state;
+    /* The head's first bytes, "HTTP/1.x NNN", and its last four, to find the blank line. */
+    uint8_t start[12];
+    size_t start_len;
+    uint32_t tail;
+    bool http_1_0;
+};
+static void s_head_sniff(struct zaws_head_sniffer *s, struct aws_byte_cursor data) {
+    for (size_t i = 0; i < data.len && s->state == ZAWS_HEAD_READING; i++) {
+        if (s->start_len < sizeof(s->start)) s->start[s->start_len++] = data.ptr[i];
+        s->tail = (s->tail << 8) | data.ptr[i];
+        if (s->tail != 0x0d0a0d0a) continue;
+        if (s->start_len > 9 && s->start[9] == '1') {
+            s->start_len = 0;
+            s->tail = 0;
+            continue;
+        }
+        s->http_1_0 = s->start_len >= 8 && !memcmp(s->start, "HTTP/1.0", 8);
+        s->state = ZAWS_HEAD_DONE;
+    }
+}
+static int s_head_on_read(struct aws_channel_handler *handler, struct aws_channel_slot *slot, struct aws_io_message *message) {
+    s_head_sniff(handler->impl, aws_byte_cursor_from_buf(&message->message_data));
+    return aws_channel_slot_send_message(slot, message, AWS_CHANNEL_DIR_READ);
+}
+static int s_head_on_write(struct aws_channel_handler *handler, struct aws_channel_slot *slot, struct aws_io_message *message) {
+    (void)handler;
+    return aws_channel_slot_send_message(slot, message, AWS_CHANNEL_DIR_WRITE);
+}
+static int s_head_on_window(struct aws_channel_handler *handler, struct aws_channel_slot *slot, size_t size) {
+    (void)handler;
+    return aws_channel_slot_increment_read_window(slot, size);
+}
+static int s_head_on_shutdown(struct aws_channel_handler *handler, struct aws_channel_slot *slot, enum aws_channel_direction dir, int error, bool free_scarce_resources_immediately) {
+    (void)handler;
+    return aws_channel_slot_on_handler_shutdown_complete(slot, dir, error, free_scarce_resources_immediately);
+}
+/* None of its own: s_head_sniffer_arm gives it the HTTP slot's. */
+static size_t s_head_window(struct aws_channel_handler *handler) {
+    (void)handler;
+    return 0;
+}
+static size_t s_head_overhead(struct aws_channel_handler *handler) {
+    (void)handler;
+    return 0;
+}
+static void s_head_destroy(struct aws_channel_handler *handler) {
+    aws_mem_release(handler->alloc, handler->impl);
+}
+static struct aws_channel_handler_vtable s_head_sniffer_vtable = {
+    .process_read_message = s_head_on_read, .process_write_message = s_head_on_write,
+    .increment_read_window = s_head_on_window, .shutdown = s_head_on_shutdown,
+    .initial_window_size = s_head_window, .message_overhead = s_head_overhead, .destroy = s_head_destroy,
+};
+/* The connection's sniffer, put in if it has none, armed for the next response; NULL if it could
+ * not be put in, when the connection is kept as aws-c-http would keep it. */
+static struct zaws_head_sniffer *s_head_sniffer_arm(struct aws_http_connection *connection) {
+    struct aws_channel *channel = aws_http_connection_get_channel(connection);
+    struct aws_channel_slot *http = channel ? aws_channel_get_first_slot(channel) : NULL;
+    while (http && http->adj_right) http = http->adj_right;
+    if (!http || !http->adj_left || !aws_channel_thread_is_callers_thread(channel)) return NULL;
+    struct aws_channel_handler *left = http->adj_left->handler;
+    struct zaws_head_sniffer *s = left && left->vtable == &s_head_sniffer_vtable ? left->impl : NULL;
+    if (!s) {
+        struct aws_allocator *allocator = rust_crt_allocator();
+        s = aws_mem_calloc(allocator, 1, sizeof(*s));
+        struct aws_channel_slot *slot = s ? aws_channel_slot_new(channel) : NULL;
+        if (!slot) {
+            aws_mem_release(allocator, s);
+            return NULL;
+        }
+        s->handler = (struct aws_channel_handler){ .vtable = &s_head_sniffer_vtable, .alloc = allocator, .impl = s };
+        aws_channel_slot_insert_left(http, slot);
+        aws_channel_slot_set_handler(slot, &s->handler);
+        slot->window_size = http->window_size;
+    }
+    s->state = ZAWS_HEAD_READING;
+    s->start_len = 0;
+    s->tail = 0;
+    s->http_1_0 = false;
+    return s;
+}
+/* `http.client`'s test that an HTTP/1.0 response persists, on the first header of each name, as
+ * `Message.get` reads it: a `Keep-Alive` with a value, or `keep-alive` in `Connection` or in
+ * `Proxy-Connection`, compared without case. */
+static bool s_contains_keep_alive(struct aws_byte_cursor value) {
+    struct aws_byte_cursor token = aws_byte_cursor_from_c_str("keep-alive");
+    for (size_t i = 0; i + token.len <= value.len; i++) {
+        struct aws_byte_cursor at = { .ptr = value.ptr + i, .len = token.len };
+        if (aws_byte_cursor_eq_ignore_case(&at, &token)) return true;
+    }
+    return false;
+}
+enum { ZAWS_SEEN_KEEP_ALIVE = 1, ZAWS_SEEN_CONNECTION = 2, ZAWS_SEEN_PROXY_CONNECTION = 4 };
+static bool s_header_persists(unsigned *seen, const struct aws_http_header *header) {
+    static const char *names[] = { "keep-alive", "connection", "proxy-connection" };
+    for (unsigned i = 0; i < AWS_ARRAY_SIZE(names); i++) {
+        if (!aws_byte_cursor_eq_c_str_ignore_case(&header->name, names[i]) || (*seen & (1u << i))) continue;
+        *seen |= 1u << i;
+        return i == 0 ? header->value.len > 0 : s_contains_keep_alive(header->value);
+    }
+    return false;
+}
+
 /* One zaws_http_request, from signing to its stream's completion. The caller and the CRT each hold
  * a reference. `lock` guards `connection` and `cancelled`, which zaws_http_cancel reads on the
  * caller's thread while the CRT's threads write them. */
@@ -752,6 +931,11 @@ struct zaws_http_call {
     /* The stream in flight, from before its activation until it completes. */
     struct aws_http_stream *stream;
     bool cancelled, manual_window;
+    /* The connection's sniffer, NULL when it has none; the response's persistence headers seen,
+     * and whether one asked to persist; and whether the response ends its connection. */
+    struct zaws_head_sniffer *sniffer;
+    unsigned persistence_seen;
+    bool persists, closes;
     zaws_http_event_fn *event;
     zaws_http_finish_fn *finish;
     void *data;
@@ -777,7 +961,7 @@ static void s_http_release_connection(struct zaws_http_call *call) {
     aws_mutex_lock(&call->lock);
     struct aws_http_connection *connection = call->connection;
     call->connection = NULL;
-    bool reusable = !call->error && !call->cancelled && !call->pool->single_use;
+    bool reusable = !call->error && !call->cancelled && !call->closes && !call->pool->single_use;
     aws_mutex_unlock(&call->lock);
     if (connection) {
         if (reusable) {
@@ -806,6 +990,7 @@ static int s_http_on_headers(struct aws_http_stream *stream, enum aws_http_heade
         return AWS_OP_SUCCESS;
     }
     for (size_t i = 0; i < count; i++) {
+        if (s_header_persists(&call->persistence_seen, &headers[i])) call->persists = true;
         struct zaws_header header = { .name = headers[i].name, .value = headers[i].value };
         call->event(ZAWS_HTTP_HEADERS, 0, &header, (struct aws_byte_cursor){0}, call->data);
     }
@@ -840,6 +1025,9 @@ static void s_http_on_stream_complete(struct aws_http_stream *stream, int error,
     aws_mutex_unlock(&call->lock);
     call->error = error;
     if (!error && aws_http_stream_get_incoming_response_status(stream, &call->status)) call->error = aws_last_error();
+    /* Runs on the connection's thread, which the sniffer reads on. */
+    struct zaws_head_sniffer *s = call->sniffer;
+    call->closes = s && s->state == ZAWS_HEAD_DONE && s->http_1_0 && !call->persists;
     aws_http_stream_release(stream);
     s_http_release_connection(call);
 }
@@ -851,6 +1039,9 @@ static void s_http_send(struct zaws_http_call *call, struct aws_http_connection 
         .on_response_header_block_done = s_http_on_header_block_done,
         .on_complete = s_http_on_stream_complete,
     };
+    call->sniffer = s_head_sniffer_arm(connection);
+    call->persistence_seen = 0;
+    call->persists = false;
     struct aws_http_stream *stream = aws_http_connection_make_request(connection, &options);
     aws_mutex_lock(&call->lock);
     call->stream = stream;
