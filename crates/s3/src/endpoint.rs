@@ -8,8 +8,10 @@
 use cli_core::endpoint_config::{AddressingStyle, S3Block};
 #[doc(inline)]
 pub use cli_core::proxy::netloc;
+#[doc(inline)]
+pub use client::admission::Unsupported;
+use client::endpoint::{Resolution, ResolvedEndpoint, RuleTranslation};
 use crt::redirect::ResolveError;
-use serde_json::Value as JsonValue;
 /// The region botocore's S3 client resolves to when none is configured: the
 /// partition endpoint its legacy resolver names, which the rules map to the
 /// global endpoint.
@@ -104,6 +106,14 @@ impl crt::redirect::Resolver for Recipe {
     }
     /// Evaluates the rules directly: the discovered region gets no name check
     /// or FIPS normalization, and the original proxy decision is untouched.
+    ///
+    /// This runs after credentials, from a redirect's region, so nothing it
+    /// meets can hand the command to Python: as botocore's
+    /// `S3RegionRedirectorv2.redirect_from_error`, where an exception of
+    /// `construct_endpoint` fails the request, every outcome but an
+    /// endpoint fails the redirect, and the command reports the request's
+    /// own failure. Admission resolved the bucket for the client's region;
+    /// only a rule set from the data path can tell another region apart.
     fn resolve(&self, region: &str) -> Result<crt::redirect::ResolvedEndpoint, ResolveError> {
         let options = Options {
             endpoint: self.endpoint.as_deref(),
@@ -115,7 +125,8 @@ impl crt::redirect::Resolver for Recipe {
         };
         let endpoint = match resolve_rules(&self.rules, region, Some(&self.bucket), options) {
             Ok(Resolved::Endpoint(endpoint)) => endpoint,
-            Ok(Resolved::RuleError(_)) | Err(EndpointError::InvalidEndpoint) => {
+            Ok(Resolved::RuleError(_))
+            | Err(EndpointError::InvalidEndpoint | EndpointError::Unsupported(_)) => {
                 return Err(ResolveError::InvalidEndpoint);
             }
             Err(_) => return Err(ResolveError::RulesUnavailable),
@@ -135,7 +146,6 @@ pub enum EndpointError {
     Unsupported(Unsupported),
     UserVisibleFailure,
     Configuration(cli_core::endpoint_config::EndpointError),
-    Rules(crate::endpoint_rules::RulesError),
     Io(std::io::Error),
 }
 impl std::fmt::Display for EndpointError {
@@ -145,33 +155,11 @@ impl std::fmt::Display for EndpointError {
             Self::InvalidEndpoint => f.write_str("invalid endpoint"),
             Self::UserVisibleFailure => f.write_str("endpoint configuration failed"),
             Self::Configuration(error) => error.fmt(f),
-            Self::Rules(error) => error.fmt(f),
             Self::Io(error) => error.fmt(f),
         }
     }
 }
 impl std::error::Error for EndpointError {}
-/// What a resolved endpoint asks for that the native client does not do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Unsupported {
-    /// The auth scheme botocore signs with
-    /// (`EndpointRulesetResolver.auth_schemes_to_signing_ctx`), which is
-    /// not SigV4 for `s3`: S3 Express's `sigv4-s3express`, SigV4a, or a
-    /// signing name the CRT's S3 signer does not use; or a scheme botocore
-    /// knows none of, whose error is botocore's to raise.
-    AuthScheme(String),
-    /// Headers the endpoint adds to the request, which the native client
-    /// does not send.
-    EndpointHeaders,
-}
-impl std::fmt::Display for Unsupported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::AuthScheme(name) => write!(f, "unsupported endpoint auth scheme {name}"),
-            Self::EndpointHeaders => f.write_str("unsupported endpoint headers"),
-        }
-    }
-}
 /// The error botocore raises at request time for a rule error of the
 /// ruleset: `str()` of the exception, which the handlers render in each
 /// command's shape.
@@ -199,13 +187,11 @@ pub enum Resolved {
 /// `ResolvedEndpoint::signing_context`): the first scheme botocore signs
 /// with must be SigV4 (`v4`) for `s3`, which the CRT's S3 signer signs,
 /// unescaped, as botocore's `S3SigV4Auth` does; any other is
-/// [`Unsupported::AuthScheme`]. `None` for an endpoint without schemes,
-/// which botocore signs with the client's region.
-pub fn signing_region(url: &str, properties: &JsonValue) -> Result<Option<String>, EndpointError> {
-    let endpoint = client::endpoint::ResolvedEndpoint {
-        url: url.to_owned(),
-        auth_schemes: client::endpoint::auth_schemes(properties),
-    };
+/// [`Unsupported::Auth`]: S3 Express's `sigv4-s3express`, SigV4a, a
+/// signing name the CRT's S3 signer does not use, or a scheme botocore
+/// knows none of, whose error is botocore's to raise. `None` for an
+/// endpoint without schemes, which botocore signs with the client's region.
+pub fn signing_region(endpoint: &ResolvedEndpoint) -> Result<Option<String>, EndpointError> {
     let context = match endpoint.signing_context() {
         Ok(Some(context)) => context,
         Ok(None) => return Ok(None),
@@ -215,7 +201,7 @@ pub fn signing_region(url: &str, properties: &JsonValue) -> Result<Option<String
                 .iter()
                 .map(|scheme| scheme.name.as_str());
             let names = names.collect::<Vec<_>>().join(", ");
-            return Err(EndpointError::Unsupported(Unsupported::AuthScheme(names)));
+            return Err(EndpointError::Unsupported(Unsupported::Auth(names)));
         }
     };
     let s3 = context.name.as_deref().is_none_or(|name| name == SERVICE);
@@ -225,7 +211,7 @@ pub fn signing_region(url: &str, properties: &JsonValue) -> Result<Option<String
             context.auth_type,
             context.name.unwrap_or_default()
         );
-        return Err(EndpointError::Unsupported(Unsupported::AuthScheme(scheme)));
+        return Err(EndpointError::Unsupported(Unsupported::Auth(scheme)));
     }
     Ok(context.region)
 }
@@ -235,14 +221,14 @@ pub fn signing_region(url: &str, properties: &JsonValue) -> Result<Option<String
 /// bucket when there is one, FIPS and dual-stack, the endpoint when one is
 /// configured, then the client's addressing, acceleration, global-endpoint
 /// and access-point settings. The rule set's others stay unset.
-pub fn parameters<'a>(
-    region: &'a str,
-    bucket: Option<&'a str>,
-    options: Options<'a>,
-) -> Vec<(&'static str, crate::endpoint_rules::ParamValue<'a>)> {
-    use crate::endpoint_rules::ParamValue::{Boolean, String};
-    let mut parameters = vec![("Region", String(region))];
-    parameters.extend(bucket.map(|bucket| ("Bucket", String(bucket))));
+pub fn parameters(
+    region: &str,
+    bucket: Option<&str>,
+    options: Options<'_>,
+) -> Vec<(&'static str, client::endpoint::ParamValue)> {
+    use client::endpoint::ParamValue::{Boolean, String};
+    let mut parameters = vec![("Region", String(region.to_owned()))];
+    parameters.extend(bucket.map(|bucket| ("Bucket", String(bucket.to_owned()))));
     parameters.extend([
         ("UseFIPS", Boolean(options.use_fips)),
         ("UseDualStack", Boolean(options.use_dual_stack)),
@@ -250,7 +236,7 @@ pub fn parameters<'a>(
     parameters.extend(
         options
             .endpoint
-            .map(|endpoint| ("Endpoint", String(endpoint))),
+            .map(|endpoint| ("Endpoint", String(endpoint.to_owned()))),
     );
     let path_style = force_path_style(
         options.addressing_style,
@@ -340,21 +326,15 @@ fn resolve_rules(
 ) -> Result<Resolved, EndpointError> {
     let resolved = rules
         .resolve(&parameters(region, bucket, options))
-        .map_err(EndpointError::Rules)?;
+        .map_err(EndpointError::Unsupported)?;
     match resolved {
-        endpoint_rules::Outcome::Endpoint(endpoint) => {
-            if !endpoint.headers.is_empty() {
-                return Err(EndpointError::Unsupported(Unsupported::EndpointHeaders));
-            }
-            let signing_region = signing_region(&endpoint.url, &endpoint.properties)?;
-            Ok(Resolved::Endpoint(Endpoint {
-                url: endpoint.url.into_bytes(),
-                signing_region,
-                client_netloc: None,
-                recipe: None,
-            }))
-        }
-        endpoint_rules::Outcome::Error(message) => Ok(Resolved::RuleError(rule_error(&message)?)),
+        Resolution::Endpoint(endpoint) => Ok(Resolved::Endpoint(Endpoint {
+            signing_region: signing_region(&endpoint)?,
+            url: endpoint.url.into_bytes(),
+            client_netloc: None,
+            recipe: None,
+        })),
+        Resolution::Error(message) => Ok(Resolved::RuleError(rule_error(&message)?)),
     }
 }
 /// Resolves configuration while preserving the missing-services diagnostic bytes.
@@ -473,10 +453,9 @@ pub fn is_s3_accelerate_url(url: &str) -> bool {
     labels.first() == Some(&"s3-accelerate")
         && (labels.len() <= 3 || (labels.len() == 4 && labels[1] == ACCELERATE_FEATURE_LABEL))
 }
-/// The rule messages botocore translates into its older exception types
+/// S3's rule messages botocore translates into its older exception types
 /// (`EndpointRulesetResolver.ruleset_error_to_botocore_exception`), each with
-/// the `str()` prefix of the exception's `fmt`. An exact entry precedes the
-/// prefix entry that would also match it.
+/// the `str()` prefix of the exception's `fmt`.
 const RULE_TRANSLATIONS: [RuleTranslation; 8] = [
     RuleTranslation::exact(
         "S3 Object Lambda does not support S3 Accelerate",
@@ -500,37 +479,9 @@ const RULE_TRANSLATIONS: [RuleTranslation; 8] = [
 const UNSUPPORTED_S3: &str = "Unsupported configuration when using S3: ";
 /// `UnsupportedS3AccesspointConfigurationError`'s format before the message.
 const UNSUPPORTED_ACCESS_POINTS: &str = "Unsupported configuration when using S3 access-points: ";
-#[derive(Debug, Clone, Copy)]
-struct RuleTranslation {
-    whole: bool,
-    text: &'static str,
-    format_prefix: &'static str,
-}
-impl RuleTranslation {
-    const fn exact(text: &'static str, format_prefix: &'static str) -> Self {
-        Self {
-            whole: true,
-            text,
-            format_prefix,
-        }
-    }
-    const fn prefix(text: &'static str, format_prefix: &'static str) -> Self {
-        Self {
-            whole: false,
-            text,
-            format_prefix,
-        }
-    }
-    fn matches(&self, message: &str) -> bool {
-        if self.whole {
-            return message == self.text;
-        }
-        message.starts_with(self.text)
-    }
-}
 /// botocore's request-time error for the rule error `message`: the message,
 /// or the older exception botocore translates it into
-/// (`ruleset_error_to_botocore_exception`). `EndpointError::InvalidEndpoint`
+/// (`client::endpoint::rule_error_text` over S3's translations). `EndpointError::InvalidEndpoint`
 /// for a rule upstream never reaches at request time, which native keeps
 /// reporting as an unresolvable endpoint: a custom endpoint that is no URL,
 /// which botocore's client creation rejects first
@@ -541,12 +492,8 @@ pub fn rule_error(message: &str) -> Result<RuleError, EndpointError> {
     if is_preempted_rule(message) {
         return Err(EndpointError::InvalidEndpoint);
     }
-    let prefix = RULE_TRANSLATIONS
-        .iter()
-        .find(|translation| translation.matches(message))
-        .map_or("", |translation| translation.format_prefix);
     Ok(RuleError {
-        message: format!("{prefix}{message}"),
+        message: client::endpoint::rule_error_text(message, &RULE_TRANSLATIONS),
         client_url: None,
     })
 }

@@ -353,14 +353,22 @@ pub enum EndpointOutcome {
 /// `EndpointProvider.resolve_endpoint(**params)` over `rules`.
 pub fn resolve_case(rules: &RuleSet, params: &[(&str, ParamValue)]) -> EndpointOutcome {
     let params = params.iter().map(|(name, value)| (*name, value));
-    match crate::endpoint::evaluate(&rules.data, params) {
+    let refusal = || {
+        let refusal = CallError::Unsupported(crate::admission::Unsupported::EndpointData);
+        EndpointOutcome::Error(refusal.to_string())
+    };
+    let Ok((program, partitions)) = rules.data.decoded() else {
+        return refusal();
+    };
+    match crate::endpoint::evaluate_rules(program, partitions, params) {
         Ok(endpoint_rules::Outcome::Endpoint(endpoint)) => EndpointOutcome::Endpoint {
             url: endpoint.url,
             properties: endpoint.properties.to_string(),
             headers: endpoint.headers.len(),
         },
         Ok(endpoint_rules::Outcome::Error(message)) => EndpointOutcome::Error(message),
-        Err(error) => EndpointOutcome::Error(error.to_string()),
+        Err(error) if error.is_unsupported() => refusal(),
+        Err(error) => EndpointOutcome::Error(crate::endpoint::rule_error_text(error.detail(), &[])),
     }
 }
 

@@ -61,18 +61,17 @@ fn a_data_path_rule_set_wins_over_the_payload_s() -> Result<(), Box<dyn std::err
         Some(path.to_vec())
     })?;
     let resolved =
-        Rules::load(&search, "s3")?.resolve(&[("Region", ParamValue::String("us-west-2"))]);
+        Rules::load(&search, "s3")?.resolve(&[("Region", ParamValue::String("us-west-2".into()))]);
     std::fs::remove_dir_all(&dir)?;
     let url = match &resolved {
-        Ok(Outcome::Endpoint(endpoint)) => Some(endpoint.url.as_str()),
+        Ok(Resolution::Endpoint(endpoint)) => Some(endpoint.url.as_str()),
         _ => None,
     };
     assert_eq!(url, Some("https://custom.example"), "{resolved:?}");
     Ok(())
 }
-use endpoint_rules::Outcome;
 /// The S3 client's settings, as a plain client sets them.
-const SETTINGS: [(&str, ParamValue<'_>); 6] = [
+const SETTINGS: [(&str, ParamValue); 6] = [
     ("UseFIPS", ParamValue::Boolean(false)),
     ("UseDualStack", ParamValue::Boolean(false)),
     ("ForcePathStyle", ParamValue::Boolean(false)),
@@ -109,14 +108,16 @@ fn embedded_s3_bucket_partition_endpoint_variants() -> Result<(), Box<dyn std::e
         ("cn-north-1", None, "https://s3.cn-north-1.amazonaws.com.cn"),
         ("us-east-1", None, "https://s3.us-east-1.amazonaws.com"),
     ] {
-        let mut parameters = vec![("Region", ParamValue::String(region))];
-        parameters.extend(bucket.map(|bucket| ("Bucket", ParamValue::String(bucket))));
+        let mut parameters = vec![("Region", ParamValue::String(region.into()))];
+        parameters.extend(bucket.map(|bucket| ("Bucket", ParamValue::String(bucket.into()))));
         parameters.extend(SETTINGS);
-        let resolved = rules.resolve(&parameters)?;
+        let resolved = rules
+            .resolve(&parameters)
+            .map_err(|error| error.to_string())?;
         assert!(
             matches!(
                 &resolved,
-                Outcome::Endpoint(endpoint) if endpoint.url == url
+                Resolution::Endpoint(endpoint) if endpoint.url == url
             ),
             "{resolved:?}"
         );
@@ -133,15 +134,16 @@ fn resolutions_survive_runtime_libraries_released_around_them()
         "s3",
     )?;
     let mut parameters = vec![
-        ("Region", ParamValue::String("us-west-2")),
-        ("Bucket", ParamValue::String("plain-bucket")),
+        ("Region", ParamValue::String("us-west-2".into())),
+        ("Bucket", ParamValue::String("plain-bucket".into())),
     ];
     parameters.extend(SETTINGS);
     std::thread::scope(|scope| {
         let resolving: Vec<_> = (0..2)
             .map(|_| {
                 scope.spawn(|| {
-                    (0..50).all(|_| matches!(rules.resolve(&parameters), Ok(Outcome::Endpoint(_))))
+                    (0..50)
+                        .all(|_| matches!(rules.resolve(&parameters), Ok(Resolution::Endpoint(_))))
                 })
             })
             .collect();
