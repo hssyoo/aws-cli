@@ -816,11 +816,11 @@ fn auth_schemes_come_from_the_native_properties() -> TestResult {
     Ok(())
 }
 
-/// A document the engine cannot decode fails each resolution with the CRT
-/// engine's text, the rule set's before the partitions'; and a parameter of
-/// the wrong type, which crashed the CRT engine, fails as an evaluation.
+/// A document the engine cannot decode leaves each resolution to Python,
+/// the rule set read before the partitions; a parameter of the wrong type
+/// fails with botocore's `validate_input` text.
 #[test]
-fn engine_failures_keep_the_crt_texts() -> TestResult {
+fn engine_failures_are_botocore_s() -> TestResult {
     let failure = |rules: &str, partitions: &str, params: &EndpointParams| {
         let data = EndpointData::from_documents(
             rules.as_bytes().to_vec(),
@@ -831,7 +831,7 @@ fn engine_failures_keep_the_crt_texts() -> TestResult {
         // A second resolution fails alike, from the cached error.
         assert_eq!(result, resolve(&data, params));
         match result {
-            Err(CallError::Endpoint(text)) => Ok::<_, Box<dyn std::error::Error>>(text),
+            Err(error) => Ok::<_, Box<dyn std::error::Error>>(error),
             other => Err(format!("{other:?}").into()),
         }
     };
@@ -839,17 +839,17 @@ fn engine_failures_keep_the_crt_texts() -> TestResult {
     let params = region("us-west-2");
     assert_eq!(
         failure(bad_rules, "[]", &params)?,
-        "invalid endpoint ruleset"
+        CallError::Unsupported(Unsupported::EndpointData)
     );
     assert_eq!(
         failure(PARSED, "[]", &params)?,
-        "invalid endpoint partitions"
+        CallError::Unsupported(Unsupported::EndpointData)
     );
     let mut wrong = region("us-west-2");
     wrong.set("Endpoint", ParamValue::Boolean(true));
     assert_eq!(
         failure(PARSED, PARTITIONS, &wrong)?,
-        "endpoint resolution failed"
+        CallError::Endpoint("Value (Endpoint) is the wrong type. Must be <class 'str'>.".into())
     );
     Ok(())
 }

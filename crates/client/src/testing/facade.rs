@@ -360,7 +360,7 @@ pub fn resolve_case(rules: &RuleSet, params: &[(&str, ParamValue)]) -> EndpointO
             headers: endpoint.headers.len(),
         },
         Ok(endpoint_rules::Outcome::Error(message)) => EndpointOutcome::Error(message),
-        Err(text) => EndpointOutcome::Error(text),
+        Err(error) => EndpointOutcome::Error(error.to_string()),
     }
 }
 
