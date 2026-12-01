@@ -12,7 +12,7 @@ use super::{Run, Side};
 use crate::{TaskError, deps, process};
 
 /// The version of the job and capture formats.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// One run of one row on one side.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -43,6 +43,23 @@ pub struct Capture {
     /// Each request the metadata endpoint received.
     #[serde(default)]
     pub metadata: Vec<Request>,
+    /// What the run left in its working directory, by path. Required, so a
+    /// capture that stopped looking is an error, not a run that wrote
+    /// nothing.
+    pub files: Vec<File>,
+}
+
+/// One entry of a run's working directory.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    /// Relative to the working directory, `/`-separated; Latin-1 text.
+    pub path: String,
+    /// `file`, `dir`, `symlink` or `other`.
+    pub kind: String,
+    /// A file's bytes, a symlink's target, else empty.
+    #[serde(deserialize_with = "latin1")]
+    pub content: Vec<u8>,
 }
 
 /// A request as the stub received it.
@@ -135,7 +152,10 @@ pub fn check_corpus(root: &Path) -> Result<Vec<String>, TaskError> {
     let listed = process::output(runner(root, GENERATOR).arg("--list"))?;
     let corpora = generated(
         &String::from_utf8_lossy(&listed.stdout),
-        &root.join(super::CORPUS_DIRECTORY),
+        &[
+            &root.join(super::CORPUS_DIRECTORY),
+            &root.join(super::NIGHTLY_DIRECTORY),
+        ],
     )?;
     let mut drifted = Vec::new();
     for (name, path) in &corpora {
@@ -168,10 +188,15 @@ const GENERATOR: &str = "gen_corpus.py";
 const VERDICTS: &str = "crates/model-tools/tests/verdicts/verdicts.tsv";
 
 /// Each corpus `listing` (the generator's `--list`) names, with its file
-/// under `directory`. Fails closed: on an empty listing, a name that is
-/// not a plain lowercase word, a name listed twice, the parity corpus
-/// (which has its own converter), or a listed corpus with no file.
-pub fn generated(listing: &str, directory: &Path) -> Result<Vec<(String, PathBuf)>, TaskError> {
+/// in exactly one of `directories` (the default corpus and the nightly
+/// one). Fails closed: on an empty listing, a name that is not a plain
+/// lowercase word, a name listed twice, the parity corpus (which has its
+/// own converter), a listed corpus with no file, or one with a file in two
+/// directories, which would leave a copy unchecked.
+pub fn generated(
+    listing: &str,
+    directories: &[&Path],
+) -> Result<Vec<(String, PathBuf)>, TaskError> {
     let mut corpora: Vec<(String, PathBuf)> = Vec::new();
     for name in listing.lines() {
         let plain = !name.is_empty()
@@ -189,18 +214,33 @@ pub fn generated(listing: &str, directory: &Path) -> Result<Vec<(String, PathBuf
                 "diff: {GENERATOR} --list names {name} twice"
             )));
         }
-        let path = directory.join(format!("{name}.jsonl"));
         if name == "parity" {
             return Err(deps::error(format!(
                 "diff: {GENERATOR} --list names the parity corpus, which convert_parity.py writes"
             )));
         }
-        if !path.is_file() {
-            return Err(deps::error(format!(
-                "diff: {GENERATOR} generates {name}, but {} is missing",
-                path.display()
-            )));
-        }
+        let paths: Vec<PathBuf> = directories
+            .iter()
+            .map(|directory| directory.join(format!("{name}.jsonl")))
+            .collect();
+        let found: Vec<&PathBuf> = paths.iter().filter(|path| path.is_file()).collect();
+        let path = match found.as_slice() {
+            [path] => (*path).clone(),
+            [] => {
+                return Err(deps::error(format!(
+                    "diff: {GENERATOR} generates {name}, but {} is missing",
+                    paths
+                        .first()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default()
+                )));
+            }
+            _ => {
+                return Err(deps::error(format!(
+                    "diff: {GENERATOR} generates {name}, with a file in more than one directory"
+                )));
+            }
+        };
         corpora.push((name.to_owned(), path));
     }
     if corpora.is_empty() {

@@ -324,6 +324,7 @@ fn outcome<'a>(row: &Row, capture: &'a Capture) -> Outcome<'a> {
         stdout: &capture.stdout,
         stderr: &capture.stderr,
         connects: &capture.connects,
+        files: &capture.files,
         requests: normalize::requests(
             &capture.requests,
             row.inputs(),

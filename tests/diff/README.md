@@ -49,7 +49,10 @@ intercept proxy; every run goes through it (`HTTPS_PROXY`, the proxy's CA as
 a cleared environment: fake keys, empty config and credentials files,
 `us-west-2`, no instance metadata, no pager (`AWS_PAGER=""`, without which
 the native route declines), a scratch HOME and working directory at the same
-paths for every run, and stdin empty. Runs time out after 60 s.
+paths for every run, and stdin empty. Runs time out after 60 s. What a
+run leaves in its working directory (an outfile command's file) is
+captured and compared, `file:<path>:missing|extra|kind`, then the content
+as stdout's; past 4 MiB it is `harness:<side>:files_limit`.
 
 A second, plain-HTTP `localstub` server on the loopback is the metadata
 endpoint, which the CLI reaches directly, not through the proxy. It answers
@@ -100,7 +103,21 @@ each input member of each case dropped and altered, which it must see
 wherever botocore's request changes. `standin.jsonl`, outside the corpus,
 holds the self-test's rows for `standin.py`, a stand-in CLI that drives the
 capture's other paths: a timeout, a request the stub cannot parse, the
-environment, the reply sequence, the request limit and a chunked body.
+environment, the reply sequence, the request limit, a chunked body and the
+files a run writes.
+
+`corpus-nightly/services.jsonl` (`gen_corpus.py services`) samples every
+command the verdicts admit an operation of: up to three operations each,
+an outfile command first (its file given before the options), then those
+that send a signed request and get a filled reply, every member of the
+output as the protocol writes it, kept only when botocore reads it back.
+The default run leaves `corpus-nightly/` out, for time; the nightly run
+reads it (`--corpus tests/diff/corpus-nightly/services.jsonl`), and
+`corpus/services-sample.jsonl` (`gen_corpus.py services-sample`), each
+command's first-ranked row, is in every run. `--check-corpus` checks a
+listed corpus in whichever of the two directories holds it, and fails on
+one in both. `refusals.tsv` lists the nightly rows too; a whole run of the
+default corpus counts those entries as naming rows.
 
 ## What is normalized, and fingerprints
 
@@ -132,7 +149,7 @@ difference never hides another and a differing byte always shows.
 A run the capture could not see whole is named `harness:<side>:<kind>`: a
 request the stub could not parse (`protocol_error`), a connection the proxy
 refused, requests its recorder dropped, a warning the stub logged, output a
-stray process held open. Each request also records the hosts the CLI
+stray process held open, files past the limit. Each request also records the hosts the CLI
 asked the proxy to CONNECT to (`connects:`) and a chunked body's chunk
 sizes and trailers (`body:framing`).
 

@@ -4,7 +4,7 @@ use crate::diff::corpus;
 const CAPTURE: &str = concat!(
     r#"{"id": "r", "side": "a", "exit": 0, "timed_out": false, "stdout": "\u00ff{}", "#,
     r#""stderr": "", "requests": [{"method": "GET", "target": "/", "version": "1.1", "#,
-    r#""headers": [["Host", "h\u00e9"]], "body": "\u0000", "complete": true}]}"#
+    r#""headers": [["Host", "h\u00e9"]], "body": "\u0000", "complete": true}], "files": []}"#
 );
 
 fn capture(id: &str, side: &str) -> Result<Capture, TaskError> {
@@ -112,10 +112,43 @@ fn corpus_directory(files: &[&str]) -> Result<PathBuf, TaskError> {
     Ok(directory)
 }
 
+/// A corpus is found in the nightly directory as in the default one, but
+/// one with a file in both, or in neither, fails.
+#[test]
+fn a_nightly_corpus_is_checked_in_its_own_directory() -> Result<(), TaskError> {
+    let default = corpus_directory(&["ec2.jsonl", "services-sample.jsonl"])?;
+    let nightly = corpus_directory(&["services.jsonl"])?;
+    let corpora = generated("services\nservices-sample\n", &[&default, &nightly])?;
+    assert_eq!(
+        corpora,
+        vec![
+            ("services".to_owned(), nightly.join("services.jsonl")),
+            (
+                "services-sample".to_owned(),
+                default.join("services-sample.jsonl")
+            ),
+        ]
+    );
+    fs::write(default.join("services.jsonl"), "")?;
+    for (listing, expected) in [
+        ("services\n", "more than one directory"),
+        ("structured\n", "missing"),
+    ] {
+        let error = generated(listing, &[&default, &nightly])
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(error.contains(expected), "{listing:?}: {error:?}");
+    }
+    fs::remove_dir_all(default)?;
+    fs::remove_dir_all(nightly)?;
+    Ok(())
+}
+
 #[test]
 fn each_listed_corpus_is_checked_against_its_file() -> Result<(), TaskError> {
     let directory = corpus_directory(&["ec2.jsonl", "command-adders.jsonl", "fakes.jsonl"])?;
-    let corpora = generated("command-adders\nec2\n", &directory)?;
+    let corpora = generated("command-adders\nec2\n", &[&directory])?;
     assert_eq!(
         corpora,
         vec![
@@ -155,7 +188,7 @@ fn a_listing_that_would_leave_a_corpus_unchecked_is_refused() -> Result<(), Task
         ("parity\n", "parity corpus"),
     ];
     for (listing, expected) in evasions {
-        let error = generated(listing, &directory)
+        let error = generated(listing, &[&directory])
             .err()
             .map(|error| error.to_string())
             .unwrap_or_default();
@@ -163,4 +196,27 @@ fn a_listing_that_would_leave_a_corpus_unchecked_is_refused() -> Result<(), Task
     }
     fs::remove_dir_all(directory)?;
     Ok(())
+}
+
+#[test]
+fn a_capture_that_names_no_files_is_refused() {
+    let silent = CAPTURE.replace(r#", "files": []"#, "");
+    assert_ne!(silent, CAPTURE);
+    let error = parse(&silent)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("missing field `files`"), "{error}");
+    let written = CAPTURE.replace(
+        r#""files": []"#,
+        r#""files": [{"path": "o", "kind": "file", "content": "ÿ"}]"#,
+    );
+    let files = parse(&written).map(|mut c| c.pop().map(|c| c.files));
+    assert_eq!(
+        files
+            .ok()
+            .flatten()
+            .and_then(|f| f.first().map(|e| e.content.clone())),
+        Some(vec![0xff])
+    );
 }

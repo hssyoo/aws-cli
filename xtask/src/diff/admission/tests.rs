@@ -10,7 +10,7 @@ const DECLINED: &str = "aws: AWS_CLI_NATIVE_ROUTER=native: native implementation
 
 fn run_of(fields: Value) -> Result<Capture, crate::TaskError> {
     let mut value = json!({"id": "r", "side": "a", "exit": 0, "timed_out": false,
-                           "stdout": "", "stderr": "", "requests": []});
+                           "stdout": "", "stderr": "", "requests": [], "files": []});
     if let (Some(value), Some(fields)) = (value.as_object_mut(), fields.as_object()) {
         value.extend(fields.clone());
     }
@@ -63,7 +63,7 @@ fn classified_row(
     let listed = refusal
         .map(|reason| format!("r\t{reason}\n"))
         .unwrap_or_default();
-    corpus::apply_refusals(&mut rows, &listed, true)?;
+    corpus::apply_refusals(&mut rows, &listed, true, &std::collections::BTreeSet::new())?;
     let row = rows.first().ok_or_else(|| crate::deps::error("no row"))?;
     let mut refusals = Refusals::new();
     let found = diffs(run, row, (a, b), &mut refusals);

@@ -10,3 +10,5 @@
 {"id":"standin-imds","source":"tests/diff/standin.py","argv":["imds"],"responses":[],"requests":0,"credentials":"imds"}
 {"id":"standin-container","source":"tests/diff/standin.py","argv":["container"],"responses":[],"requests":0,"credentials":"container"}
 {"id":"standin-container-env","source":"tests/diff/standin.py","argv":["env"],"responses":[],"requests":0,"credentials":"container"}
+{"id":"standin-files","source":"tests/diff/standin.py","argv":["write"],"responses":[],"requests":0}
+{"id":"standin-files-limit","source":"tests/diff/standin.py","argv":["write-big","4194305"],"responses":[],"requests":0}
