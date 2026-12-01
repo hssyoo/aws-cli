@@ -34,7 +34,7 @@ fn a_bound_operation_needs_its_service_s_client() -> crate::testing::Result<()> 
     Ok(())
 }
 
-fn debug_only(
+fn prompter_under_debug(
     inputs: &::credentials::CommandInputs<'_, cli_core::SnapshotEnv, ClientSettings>,
 ) -> ::credentials::Services {
     let mut services = ::credentials::Services::offline();
@@ -84,9 +84,8 @@ fn prompts(services: Option<crate::invoke::ServicesFactory>) -> crate::testing::
 /// binary gives the source; a source given none builds the offline bundle.
 #[test]
 fn an_invocation_walks_with_its_source_s_services() -> crate::testing::Result<()> {
-    assert!(prompts(Some(crate::invoke::ServicesFactory::new(
-        debug_only
-    )))?);
+    let debug_only = crate::invoke::ServicesFactory::new(prompter_under_debug);
+    assert!(prompts(Some(debug_only))?);
     assert!(!prompts(None)?);
     Ok(())
 }
