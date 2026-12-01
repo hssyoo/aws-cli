@@ -803,3 +803,88 @@ fn the_chain_walks_with_the_services_the_context_injects() -> Result<(), Command
     assert_eq!(WALKS.with(|walks| walks.take()), [true]);
     Ok(())
 }
+
+/// A rule set that answers every bucket with endpoint headers, which no
+/// client sends.
+const HEADERS_RULES: &str = concat!(
+    r#"{"version":"1.0","#,
+    r#""parameters":{"Region":{"type":"String","builtIn":"AWS::Region"}},"#,
+    r#""rules":[{"conditions":[],"type":"endpoint","#,
+    r#""endpoint":{"url":"https://h.example","headers":{"x-amz-a":["b"]}}}]}"#,
+);
+
+/// One endpoint outcome, one verdict: for a rule set and parameters the
+/// client leaves to Python, the s3 commands' admission refuses with the
+/// reason a model command names for the model client's resolution of the
+/// same parameters (`client::endpoint::resolve`; `endpoint_data` and
+/// `endpoint_headers` in `service_command::admit::reason`). The shipped
+/// rule set reads an endpoint with userinfo with `parseURL`, which the
+/// engine leaves to Python; a data-path rule set gives headers.
+#[test]
+#[cfg_attr(miri, ignore = "reads the payload and a directory")]
+fn s3_and_the_model_client_leave_the_same_endpoints_to_python()
+-> Result<(), Box<dyn std::error::Error>> {
+    use client::admission::Unsupported;
+    let bytes = payload()?;
+    let view = pyload::View::new(&bytes)?;
+    let dir = std::env::temp_dir().join(format!("s3-verdicts-{}", std::process::id()));
+    let version = dir.join("s3").join("2006-03-01");
+    std::fs::create_dir_all(&version)?;
+    std::fs::write(version.join("endpoint-rule-set-1.json"), HEADERS_RULES)?;
+    let cases = [
+        (
+            None,
+            Some("http://user@localhost:4566"),
+            Unsupported::EndpointData,
+            PythonReason::EndpointData,
+        ),
+        (
+            Some(dir.as_os_str()),
+            None,
+            Unsupported::EndpointHeaders,
+            PythonReason::EndpointHeaders,
+        ),
+    ];
+    let outcome = cases
+        .into_iter()
+        .try_for_each(|(data_path, endpoint, refusal, reason)| {
+            let source =
+                model::search::SearchSource::for_cli(view, data_path, &|path| Some(path.to_vec()))?;
+            let rules = crate::endpoint_rules::Rules::load(&source, "s3")?;
+            let files = awscli_config::ParsedFiles::parse(Default::default());
+            let globals = cli_core::command::Globals {
+                region: Some("us-west-2".into()),
+                endpoint_url: endpoint.map(str::to_owned),
+                ..Default::default()
+            };
+            let s3 = EndpointInputs {
+                env: &std::collections::BTreeMap::<String, String>::new(),
+                shared_files: &files,
+                globals: &globals,
+                client: &ClientConfig::new(Command::Ls),
+                rules: &rules,
+            }
+            .admit(&[Some("bucket")]);
+            let model = model::shapes::Model::load(&source, "s3")?;
+            let data =
+                client::endpoint::EndpointData::load(&source, "s3", model.schema().service())?;
+            let mut params = client::endpoint::EndpointParams::default();
+            let options = crate::endpoint::Options {
+                endpoint,
+                ..Default::default()
+            };
+            for (name, value) in crate::endpoint::parameters("us-west-2", Some("bucket"), options) {
+                params.set(name, value);
+            }
+            let model_client = match client::endpoint::resolve(&data, &params) {
+                Err(client::error::CallError::Unsupported(unsupported)) => Some(unsupported),
+                _ => None,
+            };
+            assert_eq!(model_client.as_ref(), Some(&refusal), "{endpoint:?}");
+            assert_eq!(s3, Err(reason), "{endpoint:?}");
+            assert_eq!(s3.err(), model_client.as_ref().map(python_reason));
+            Ok::<_, Box<dyn std::error::Error>>(())
+        });
+    std::fs::remove_dir_all(&dir)?;
+    outcome
+}

@@ -829,7 +829,7 @@ pub fn resolve_rules<'a>(
 /// # Errors
 /// botocore's provider error, or an evaluation the engine leaves to
 /// Python ([`EvalError::is_unsupported`]).
-pub fn evaluate_rules<'a>(
+pub(crate) fn evaluate_rules<'a>(
     program: &Program,
     partitions: &Partitions,
     params: impl IntoIterator<Item = (&'a str, &'a ParamValue)>,

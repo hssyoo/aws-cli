@@ -251,7 +251,7 @@ impl<E: EnvMap> EndpointInputs<'_, E> {
     /// ([`crate::endpoint::Unsupported`]) is Python's. A configuration that
     /// fails to resolve is left to the command, which reports it.
     pub fn admit(&self, buckets: &[Option<&str>]) -> Result<(), PythonReason> {
-        use crate::endpoint::{EndpointError, Unsupported};
+        use crate::endpoint::EndpointError;
         let globals = self.globals;
         let Ok(region) = region::resolve_region(
             self.env,
@@ -263,17 +263,29 @@ impl<E: EnvMap> EndpointInputs<'_, E> {
         };
         let proxies = cli_core::proxy::Environment::from_map(self.env);
         for bucket in buckets {
-            match self.resolve(proxies, region, *bucket, &mut Vec::new()) {
-                Err(EndpointError::Unsupported(Unsupported::AuthScheme(_))) => {
-                    return Err(PythonReason::UnsupportedAuth);
-                }
-                Err(EndpointError::Unsupported(Unsupported::EndpointHeaders)) => {
-                    return Err(PythonReason::EndpointHeaders);
-                }
-                _ => {}
+            if let Err(EndpointError::Unsupported(unsupported)) =
+                self.resolve(proxies, region, *bucket, &mut Vec::new())
+            {
+                return Err(python_reason(&unsupported));
             }
         }
         Ok(())
+    }
+}
+
+/// The reason the Python route runs an s3 command whose endpoint the client
+/// leaves to it, as the model commands name the same refusal
+/// (`service_command::admit::reason`): the endpoint resolution gives
+/// endpoint headers or an evaluation the engine leaves to Python
+/// (`client::endpoint::resolve_rules`), and the s3 signer an auth scheme
+/// ([`crate::endpoint::signing_region`]). No other refusal comes from an
+/// endpoint.
+pub(crate) fn python_reason(unsupported: &crate::endpoint::Unsupported) -> PythonReason {
+    use crate::endpoint::Unsupported;
+    match unsupported {
+        Unsupported::Auth(_) => PythonReason::UnsupportedAuth,
+        Unsupported::EndpointHeaders => PythonReason::EndpointHeaders,
+        _ => PythonReason::EndpointData,
     }
 }
 
