@@ -150,9 +150,13 @@ fn standin_runs(env: &str, limit: &str) -> Result<Vec<Capture>, TaskError> {
     Ok(runs)
 }
 
+/// One working-directory entry as the capture writes it.
+fn entry(path: &str, kind: &str, content: &str) -> Value {
+    json!({"path": path, "kind": kind, "content": content})
+}
+
 /// The entries `standin-files` leaves, `fresh` its fresh digits.
 fn written(fresh: &str) -> Value {
-    let entry = |path: &str, kind: &str, content: &str| json!({"path": path, "kind": kind, "content": content});
     json!([
         entry("d", "dir", ""),
         entry("d/nested.json", "file", r#"{"a": 1}"#),
@@ -178,6 +182,30 @@ fn file_pairs() -> Result<Vec<(Capture, Capture)>, TaskError> {
     ])
 }
 
+/// `runs` with `edit` applied to the `standin-files` entries of `side`.
+fn edited(runs: &[Capture], side: &str, edit: &dyn Fn(&mut Vec<capture::File>)) -> Vec<Capture> {
+    let mut runs = runs.to_vec();
+    for run in runs
+        .iter_mut()
+        .filter(|run| run.id == "standin-files" && run.side == side)
+    {
+        edit(&mut run.files);
+    }
+    runs
+}
+
+/// `runs` with the `standin-files` entry at `path` on `side` changed.
+fn entry_edited(
+    runs: &[Capture],
+    side: &str,
+    path: &str,
+    edit: &dyn Fn(&mut capture::File),
+) -> Vec<Capture> {
+    edited(runs, side, &|files| {
+        files.iter_mut().filter(|f| f.path == path).for_each(edit)
+    })
+}
+
 /// Each way the written files could reach the capture wrong fails the
 /// stand-in check: a stale directory, an entry lost, a kind or content
 /// changed, a row run on one side only.
@@ -188,66 +216,38 @@ fn the_written_files_must_reach_the_capture_as_documented() -> Result<(), TaskEr
     let report = standin_report()?;
     let runs = standin_runs(&env, &limit)?;
     assert!(check_standin(&report, &runs).is_ok());
-    let edited = |side: &str, edit: &dyn Fn(&mut Vec<capture::File>)| -> Vec<Capture> {
-        let mut runs = runs.clone();
-        for run in runs
-            .iter_mut()
-            .filter(|run| run.id == "standin-files" && run.side == side)
-        {
-            edit(&mut run.files);
-        }
-        runs
+    let leaked = |files: &mut Vec<capture::File>| {
+        files.push(capture::File {
+            path: "leaked".to_owned(),
+            kind: "file".to_owned(),
+            content: Vec::new(),
+        });
     };
+    let one_side = runs
+        .iter()
+        .filter(|r| r.id != "standin-files" || r.side == "a")
+        .cloned()
+        .collect();
     let evasions: Vec<(&str, Vec<Capture>)> = vec![
-        (
-            "a stale directory",
-            edited("b", &|files| {
-                files.push(capture::File {
-                    path: "leaked".to_owned(),
-                    kind: "file".to_owned(),
-                    content: Vec::new(),
-                });
-            }),
-        ),
+        ("a stale directory", edited(&runs, "b", &leaked)),
         (
             "no empty directory",
-            edited("a", &|files| files.retain(|f| f.path != "empty")),
+            edited(&runs, "a", &|files| files.retain(|f| f.path != "empty")),
         ),
-        ("nothing", edited("a", &Vec::clear)),
+        ("nothing", edited(&runs, "a", &Vec::clear)),
         (
             "a symlink as a file",
-            edited("a", &|files| {
-                files
-                    .iter_mut()
-                    .filter(|f| f.path == "link")
-                    .for_each(|f| f.kind = "file".to_owned());
-            }),
+            entry_edited(&runs, "a", "link", &|f| f.kind = "file".to_owned()),
         ),
         (
             "binary content",
-            edited("b", &|files| {
-                files
-                    .iter_mut()
-                    .filter(|f| f.path == "out.bin")
-                    .for_each(|f| f.content = b"bin".to_vec());
-            }),
+            entry_edited(&runs, "b", "out.bin", &|f| f.content = b"bin".to_vec()),
         ),
         (
             "not fresh digits",
-            edited("a", &|files| {
-                files
-                    .iter_mut()
-                    .filter(|f| f.path == "fresh.txt")
-                    .for_each(|f| f.content.clear());
-            }),
+            entry_edited(&runs, "a", "fresh.txt", &|f| f.content.clear()),
         ),
-        (
-            "one side",
-            runs.iter()
-                .filter(|r| r.id != "standin-files" || r.side == "a")
-                .cloned()
-                .collect(),
-        ),
+        ("one side", one_side),
     ];
     for (name, runs) in evasions {
         assert!(check_standin(&report, &runs).is_err(), "{name}");
