@@ -23,11 +23,11 @@
 //! resolver.
 use crate::admission::Unsupported;
 use crate::credentials::SigningCredentials;
-use crate::endpoint::ResolvedEndpoint;
+use crate::endpoint::{ResolvedEndpoint, SignerDefaults};
 use crate::error::CallError;
 use crate::http::{Headers, HttpRequest};
 use crate::identity::{Identity, ResolveIdentity};
-use crate::runtime_components::RuntimeComponents;
+use crate::runtime_components::{EndpointResolver, RuntimeComponents};
 use model::schema::OperationSchema;
 use model::shapes::Model;
 use timestamp::Timestamp;
@@ -101,7 +101,10 @@ pub struct AuthSchemeOptionResolverParams<'a> {
     pub endpoint: &'a ResolvedEndpoint,
     /// False for an unsigned client (`--no-sign-request`).
     pub signing_enabled: bool,
-    pub client_region: Option<&'a str>,
+    /// The client's endpoint data and settings, for the region and name
+    /// its signer signs with where the endpoint gives none
+    /// ([`crate::endpoint::EndpointConfig::signer_defaults`]).
+    pub endpoint_resolver: &'a EndpointResolver,
     /// The `s3` block's `payload_signing_enabled`, when configured.
     pub payload_signing: Option<bool>,
 }
@@ -127,7 +130,10 @@ impl AuthSchemeOptionResolver {
             p.operation,
             p.endpoint,
             p.signing_enabled,
-            p.client_region,
+            || {
+                let resolver = p.endpoint_resolver;
+                resolver.config.signer_defaults(&resolver.data)
+            },
         )?;
         if option.scheme_id == AuthSchemeId::S3_SIGV4 {
             option.signing.payload_signing = p.payload_signing;
@@ -341,21 +347,24 @@ fn streams_to_s3(signer: Signer, operation: OperationSchema<'_>) -> Result<Signe
 /// an unsigned client then signs with none. That auth type, if any, picks
 /// the signer as `set_operation_specific_signer` does (SigV4 is S3's for an
 /// S3 signing name); else the client's signature version does. The region
-/// is the endpoint's, else the client's; the name the endpoint's, else the
-/// model's `signingName`, else its `endpointPrefix`, else the service.
+/// is the endpoint's, else the client signer's; the name the endpoint's,
+/// else the client signer's, else the model's `signingName`, else its
+/// `endpointPrefix`, else the service (`RequestSigner._choose_signer`).
+/// `signer` gives the client signer's ([`crate::endpoint::EndpointConfig::signer_defaults`]),
+/// asked only for a call that signs and whose endpoint leaves either out.
 ///
 /// # Errors
 /// [`CallError::Unsupported`] for an auth type other than SigV4, S3's
 /// SigV4 and none, or a payload the operation leaves unsigned;
 /// `UnknownSignatureVersionError` for an endpoint with no scheme botocore
-/// signs with.
+/// signs with; `signer`'s.
 pub fn select(
     model: &Model,
     service: &str,
     operation: OperationSchema<'_>,
     endpoint: &ResolvedEndpoint,
     signing: bool,
-    client_region: Option<&str>,
+    signer: impl FnOnce() -> Result<SignerDefaults, CallError>,
 ) -> Result<AuthSchemeOption, CallError> {
     let mut auth_type = operation_auth_type(operation).map_err(CallError::Unsupported)?;
     let mut context = None;
@@ -367,9 +376,18 @@ pub fn select(
             auth_type = Some("none".to_owned());
         }
     }
+    let signs = signing && auth_type.as_deref() != Some("none");
+    let partial = context
+        .as_ref()
+        .is_none_or(|context| context.name.is_none() || context.region.is_none());
+    let defaults = match signs && partial {
+        true => signer()?,
+        false => SignerDefaults::default(),
+    };
     let name = context
         .as_ref()
         .and_then(|context| context.name.clone())
+        .or(defaults.name)
         .unwrap_or_else(|| model_signing_name(model, service));
     let unsigned = operation.unsigned_payload();
     let signer = match auth_type {
@@ -392,7 +410,7 @@ pub fn select(
         Signer::S3SigV4 => AuthSchemeId::S3_SIGV4,
     };
     let region = context.as_ref().and_then(|context| context.region.clone());
-    let Some(region) = region.or_else(|| client_region.map(str::to_owned)) else {
+    let Some(region) = region.or(defaults.region) else {
         return Err(CallError::NoRegion);
     };
     Ok(AuthSchemeOption {

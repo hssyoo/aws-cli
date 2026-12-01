@@ -1,94 +1,60 @@
-//! Template strings, split at decode time exactly as the CRT engine's
-//! resolver walks them (`aws_byte_buf_init_from_resolved_templated_string`):
-//! `{name}` and `{name#path}` are references, `{{` is `{` and, before a
-//! reference, `}}` is `}` and a lone `}` an error. Text after the last
-//! `{` is kept as written, `}}` included, as the CRT engine keeps it.
-//!
-//! In JSON mode (an endpoint's `properties` text) only text inside JSON
-//! strings is a template; outside them braces are the document's own.
-//! Like the CRT engine, the mode counts quotes not preceded by `\` in each
-//! piece it appends.
+//! Template strings as botocore resolves them (`RuleSetStandardLibary`):
+//! a string is a template only where `TEMPLATE_STRING_RE`
+//! (`\{[a-zA-Z#]+\}`) finds a match, and a template splits as
+//! `string.Formatter.parse` splits it: `{{` is `{`, `}}` is `}`, and
+//! `{field}` a reference. A lone `}`, an unclosed `{`, and a field that is
+//! empty or has a conversion, a format spec, an attribute or an index are
+//! refused: botocore raises on each, or looks up a name no rule binds.
 use crate::error::DecodeError;
 use crate::ir::TemplatePart;
 
-struct Out {
-    parts: Vec<TemplatePart>,
-    text: String,
-    quotes: usize,
-    json: bool,
-}
-
-impl Out {
-    fn push(&mut self, piece: &str) {
-        if self.json {
-            let bytes = piece.as_bytes();
-            self.quotes += (0..bytes.len())
-                .filter(|&i| bytes[i] == b'"' && !(i > 0 && bytes[i - 1] == b'\\'))
-                .count();
-        }
-        self.text.push_str(piece);
-    }
-    fn in_string(&self) -> bool {
-        self.quotes % 2 == 1
-    }
-    fn reference(&mut self, part: TemplatePart) {
-        if !self.text.is_empty() {
-            let text = std::mem::take(&mut self.text);
-            self.parts.push(TemplatePart::Lit(text.into()));
-        }
-        self.parts.push(part);
-    }
+/// `is_template`: whether some `{`, letters or `#`, `}` appears.
+pub(crate) fn is_template(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().any(|(at, &byte)| {
+        let name = |b: &u8| b.is_ascii_alphabetic() || *b == b'#';
+        let run = bytes[at + 1..].iter().take_while(|b| name(b)).count();
+        byte == b'{' && run > 0 && bytes.get(at + 1 + run) == Some(&b'}')
+    })
 }
 
 /// Splits `text` into literal pieces and the references `resolve` makes of
-/// each `{…}`.
+/// each field.
 pub(crate) fn split(
     text: &str,
-    json: bool,
     mut resolve: impl FnMut(&str) -> Result<TemplatePart, DecodeError>,
 ) -> Result<Box<[TemplatePart]>, DecodeError> {
-    let mut out = Out {
-        parts: Vec::new(),
-        text: String::new(),
-        quotes: usize::from(!json),
-        json,
-    };
+    let fail = |what: &str| Err(DecodeError::rule_set(format!("{what} in {text:?}")));
+    let mut parts = Vec::new();
+    let mut literal = String::new();
     let mut rest = text;
-    while let Some(open) = rest.find('{') {
-        prefix(&mut out, &rest[..open])?;
-        let tail = &rest[open..];
-        if !out.in_string() || tail.starts_with("{{") {
-            out.text.push('{');
-            rest = &tail[if out.in_string() { 2 } else { 1 }..];
+    while let Some(at) = rest.find(['{', '}']) {
+        literal.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        if tail.starts_with("{{") || tail.starts_with("}}") {
+            literal.push_str(&tail[..1]);
+            rest = &tail[2..];
             continue;
         }
-        let inner = &tail[1..];
-        let close = inner
-            .find('}')
-            .ok_or_else(|| DecodeError::rule_set(format!("unclosed template in {text:?}")))?;
-        out.reference(resolve(&inner[..close])?);
-        rest = &inner[close + 1..];
-    }
-    out.push(rest);
-    if !out.text.is_empty() {
-        out.parts.push(TemplatePart::Lit(out.text.into()));
-    }
-    Ok(out.parts.into())
-}
-
-/// The text before a `{`: inside a string `}}` is `}` and a lone `}` an
-/// error.
-fn prefix(out: &mut Out, mut text: &str) -> Result<(), DecodeError> {
-    while let Some(close) = text.find('}') {
-        out.push(&text[..close]);
-        let tail = &text[close + 1..];
-        out.text.push('}');
-        text = match tail.strip_prefix('}') {
-            _ if !out.in_string() => tail,
-            Some(after) => after,
-            None => return Err(DecodeError::rule_set(format!("unmatched `}}` in {text:?}"))),
+        if tail.starts_with('}') {
+            return fail("a lone `}`");
+        }
+        let Some(close) = tail.find('}') else {
+            return fail("an unclosed `{`");
         };
+        let field = &tail[1..close];
+        if field.is_empty() || field.contains(['{', '!', ':', '.', '[']) {
+            return fail("a field botocore cannot look up");
+        }
+        if !literal.is_empty() {
+            parts.push(TemplatePart::Lit(std::mem::take(&mut literal).into()));
+        }
+        parts.push(resolve(field)?);
+        rest = &tail[close + 1..];
     }
-    out.push(text);
-    Ok(())
+    literal.push_str(rest);
+    if !literal.is_empty() {
+        parts.push(TemplatePart::Lit(literal.into()));
+    }
+    Ok(parts.into())
 }

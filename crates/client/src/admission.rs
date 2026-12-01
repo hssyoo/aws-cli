@@ -45,7 +45,9 @@ pub enum Unsupported {
     /// A partition `regionRegex` the native variant check cannot read.
     RegionPattern,
     /// An `endpoints.json` that is not the JSON its kind is, found when a
-    /// call first needs it.
+    /// call first needs it; a rule set or partitions the endpoint engine
+    /// cannot read; or an evaluation botocore's provider raises an
+    /// exception other than `EndpointResolutionError` on.
     EndpointData,
     /// A validation only the Python route can decide.
     Validation(Undecided),
@@ -75,7 +77,7 @@ impl std::fmt::Display for Unsupported {
             Self::UnsignedPayload => f.write_str("an unsigned payload"),
             Self::EndpointHeaders => f.write_str("endpoint headers"),
             Self::RegionPattern => f.write_str("a partition region pattern"),
-            Self::EndpointData => f.write_str("an unreadable endpoints.json"),
+            Self::EndpointData => f.write_str("endpoint data the native engine does not read"),
             Self::Validation(undecided) => write!(f, "a validation of {undecided:?}"),
             Self::Hook(reason) => write!(f, "a customization: {reason}"),
             Self::StartingToken(why) => write!(f, "a starting token with {why}"),

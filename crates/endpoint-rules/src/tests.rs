@@ -46,68 +46,87 @@ fn render(template: &str) -> Result<String, Error> {
     url(evaluate(&program, &[("Region", EvalValue::str("r"))]))
 }
 
-/// `{{` is `{`; before a reference `}}` is `}`; after the last `{` the
-/// text stays as written, as the CRT engine leaves it.
+/// A string is a template only where `{letters}` appears; one splits as
+/// `string.Formatter.parse` splits it, `{{` and `}}` each one brace, and a
+/// value renders as `str` makes it.
 #[test]
-fn templates_unescape_as_the_crt_engine_does() -> Result<(), Error> {
-    assert_eq!(render("a{{b}}{Region}c}}")?, "a{b}rc}}");
-    assert_eq!(render("{{x}}")?, "{x}}");
+fn templates_split_as_botocore_s_formatter_does() -> Result<(), Error> {
+    assert_eq!(render("a{{b}}{Region}c}}")?, "a{b}rc}");
+    assert_eq!(
+        render("{{0}}")?,
+        "{{0}}",
+        "no `{{letters}}`: not a template"
+    );
     assert_eq!(render("{Region}{Region}")?, "rr");
     assert_eq!(render("plain}text")?, "plain}text");
-    for bad in ["a}{Region}", "{Region", "{Other}", "{#x}"] {
+    assert_eq!(render("{Region")?, "{Region", "not a template either");
+    for bad in [
+        "a}{Region}",
+        "{Region}{R",
+        "{Other}",
+        "{Region}{Region!r}",
+        "{Region#}",
+    ] {
         let decoded = program(region(), json!([endpoint_rule(json!([]), json!(bad))]));
         assert!(decoded.is_err(), "{bad}");
     }
     Ok(())
 }
 
-/// Properties are the JSON text with the references in its strings
-/// resolved; braces outside strings are the document's.
+/// Properties resolve as `resolve_properties` walks them: each template
+/// string, at any depth, keys and other values as written.
 #[test]
-fn properties_resolve_inside_their_strings() -> Result<(), Error> {
+fn properties_resolve_their_template_strings() -> Result<(), Error> {
     let rule = json!({"type": "endpoint", "conditions": [], "endpoint": {
         "url": "https://x",
         "properties": {"authSchemes": [{"name": "sigv4", "signingRegion": "{Region}",
-                                        "literal": "{{a}}", "flag": true}]},
+                                        "literal": "{{a}}", "flag": true, "n": 1.5}],
+                       "{Region}": "key"},
         "headers": {"b": ["{Region}", "two"], "a": ["one"]}}});
     let program = program(region(), json!([rule]))?;
-    let Outcome::Endpoint(endpoint) = evaluate(&program, &[("Region", EvalValue::str("r"))])?
+    let Outcome::Endpoint(endpoint) = evaluate(&program, &[("Region", EvalValue::str("a\"b"))])?
     else {
         return Err("no endpoint".into());
     };
-    // No `{` follows `{{a}}`, so its `}}` stays as written.
-    let expected = json!({"authSchemes": [{"name": "sigv4", "signingRegion": "r",
-                                           "literal": "{a}}", "flag": true}]});
+    let expected = json!({"authSchemes": [{"name": "sigv4", "signingRegion": "a\"b",
+                                           "literal": "{a}", "flag": true, "n": 1.5}],
+                          "{Region}": "key"});
     assert_eq!(endpoint.properties, expected);
-    let headers = [("b", vec!["r", "two"]), ("a", vec!["one"])];
+    let headers = [("b", vec!["a\"b", "two"]), ("a", vec!["one"])];
     let headers = headers.map(|(n, v)| (n.to_owned(), v.into_iter().map(String::from).collect()));
     assert_eq!(endpoint.headers, headers);
-    // A quote in a value would break the CRT engine's JSON: it fails.
-    let quoted = evaluate(&program, &[("Region", EvalValue::str("a\"b"))]);
-    assert!(quoted.is_err());
+    // An unset name in a template is a `KeyError`, left to Python.
+    let unset = evaluate(&program, &[]);
+    assert!(unset.is_err_and(|e| e.is_unsupported()));
     Ok(())
 }
 
-/// A tree whose conditions hold is final: when none of its rules matches,
-/// evaluation fails instead of trying the next rule.
+/// A tree whose rules all fail falls through to its siblings, its
+/// assignments undone; with no rule left, the error lists what was given.
 #[test]
-fn a_matched_tree_is_final() -> Result<(), Error> {
+fn a_tree_falls_through_to_its_siblings() -> Result<(), Error> {
     let never = json!([{"fn": "booleanEquals", "argv": [true, false]}]);
+    let assign = json!([{"fn": "parseURL", "argv": ["https://h"], "assign": "u"}]);
+    let leaked = json!([{"fn": "isSet", "argv": [{"ref": "u"}]}]);
     let rules = json!([
-        {"type": "tree", "conditions": [],
+        {"type": "tree", "conditions": assign,
          "rules": [endpoint_rule(never.clone(), json!("https://a"))]},
-        endpoint_rule(json!([]), json!("https://b")),
-    ]);
-    let error = evaluate(&program(region(), rules)?, &[])
-        .err()
-        .ok_or("matched")?;
-    assert_eq!(error.to_string(), "endpoint resolution failed");
-    let rules = json!([
-        {"type": "tree", "conditions": never,
-         "rules": [endpoint_rule(json!([]), json!("https://a"))]},
+        endpoint_rule(leaked, json!("https://leaked")),
         endpoint_rule(json!([]), json!("https://b")),
     ]);
     assert_eq!(url(evaluate(&program(region(), rules)?, &[]))?, "https://b");
+    let rules = json!([{"type": "tree", "conditions": [],
+                        "rules": [endpoint_rule(never, json!("https://a"))]}]);
+    let error = evaluate(
+        &program(region(), rules)?,
+        &[("Region", EvalValue::str("r"))],
+    )
+    .err()
+    .ok_or("matched")?;
+    assert_eq!(
+        error.to_string(),
+        "No endpoint found for parameters:\nRegion: r"
+    );
     Ok(())
 }
 
@@ -136,10 +155,10 @@ fn assignments_scope_to_their_rule() -> Result<(), Error> {
     Ok(())
 }
 
-/// Only a required parameter takes its default, and a required parameter
-/// with neither value nor default fails.
+/// Every unset parameter takes its default; a required one with neither
+/// is botocore's `TypeError`; a value is checked against its type.
 #[test]
-fn defaults_apply_to_required_parameters() -> Result<(), Error> {
+fn defaults_apply_to_every_parameter() -> Result<(), Error> {
     let params = json!({"Fips": {"type": "Boolean", "required": true, "default": true},
                         "Region": {"type": "string", "required": true}});
     let fips = json!([{"fn": "booleanEquals", "argv": [{"ref": "Fips"}, true]}]);
@@ -151,16 +170,19 @@ fn defaults_apply_to_required_parameters() -> Result<(), Error> {
         url(evaluate(&fips_rules, &[("Region", EvalValue::str("r"))]))?,
         "https://r"
     );
-    assert!(evaluate(&fips_rules, &[]).is_err());
+    assert!(evaluate(&fips_rules, &[]).is_err_and(|e| e.is_unsupported()));
     let unrequired = json!({"Region": {"type": "string", "default": "d"}});
     let set = json!([{"fn": "isSet", "argv": [{"ref": "Region"}]}]);
     let rules = json!([
-        endpoint_rule(set, json!("https://set")),
+        endpoint_rule(set, json!("https://set.{Region}")),
         endpoint_rule(json!([]), json!("https://unset"))
     ]);
+    let unrequired = program(unrequired, rules)?;
+    assert_eq!(url(evaluate(&unrequired, &[]))?, "https://set.d");
+    let wrong = evaluate(&unrequired, &[("Region", EvalValue::Bool(true))]).err();
     assert_eq!(
-        url(evaluate(&program(unrequired, rules)?, &[]))?,
-        "https://unset"
+        wrong.map(|e| e.to_string()).as_deref(),
+        Some("Value (Region) is the wrong type. Must be <class 'str'>.")
     );
     Ok(())
 }
@@ -172,23 +194,27 @@ fn holds(call: serde_json::Value, args: &[(&str, EvalValue)]) -> Result<bool, Ev
         endpoint_rule(json!([call]), json!("https://yes")),
         endpoint_rule(json!([]), json!("https://no"))
     ]);
-    let program = program(params, rules).map_err(|e| EvalError::new(e.detail()))?;
+    let program = program(params, rules).map_err(|e| EvalError::unsupported(e.detail()))?;
     match evaluate(&program, args)? {
         Outcome::Endpoint(endpoint) => Ok(endpoint.url == "https://yes"),
-        Outcome::Error(_) => Err(EvalError::new("rule error")),
+        Outcome::Error(message) => Err(EvalError::resolution(message)),
     }
 }
 
-/// An unset or mistyped argument fails evaluation; `isSet` alone takes
-/// an unset value.
+/// Functions take `None` for an unset argument; the comparisons raise
+/// botocore's texts on another type, and `not` reads Python's truthiness.
 #[test]
-fn functions_take_their_exact_types() -> Result<(), Error> {
+fn functions_take_python_s_values() -> Result<(), Error> {
     let r = || json!({"ref": "Region"});
+    let text = |e: EvalError| e.to_string();
     assert!(!holds(json!({"fn": "isSet", "argv": [r()]}), &[])?);
-    assert!(holds(json!({"fn": "stringEquals", "argv": [r(), "x"]}), &[]).is_err());
-    assert!(holds(json!({"fn": "not", "argv": [r()]}), &[]).is_err());
-    let flag = [("Region", EvalValue::Bool(true))];
-    assert!(holds(json!({"fn": "stringEquals", "argv": [r(), "x"]}), &flag).is_err());
+    assert_eq!(
+        holds(json!({"fn": "stringEquals", "argv": [r(), "x"]}), &[]).map_err(text),
+        Err("Both values must be strings, not <class 'NoneType'> and <class 'str'>.".into())
+    );
+    assert!(holds(json!({"fn": "not", "argv": [r()]}), &[])?);
+    let empty = [("Region", EvalValue::str(""))];
+    assert!(holds(json!({"fn": "not", "argv": [r()]}), &empty)?);
     assert!(holds(
         json!({"fn": "not", "argv": [{"fn": "isSet", "argv": [r()]}]}),
         &[]
@@ -196,10 +222,10 @@ fn functions_take_their_exact_types() -> Result<(), Error> {
     Ok(())
 }
 
-/// `getAttr`: a missing name fails, an index past the end (or into a value
-/// that is not an array) is unset, a negative index counts from the end.
+/// `getAttr`: keys index dicts (a missing one is a `KeyError`); the first
+/// `name[index]` segment ends the walk, unset past the end.
 #[test]
-fn get_attr_walks_as_the_crt_engine_does() -> Result<(), Error> {
+fn get_attr_walks_as_botocore_does() -> Result<(), Error> {
     let list = [(
         "List",
         EvalValue::Array([EvalValue::str("a"), EvalValue::str("b")].into()),
@@ -209,10 +235,16 @@ fn get_attr_walks_as_the_crt_engine_does() -> Result<(), Error> {
         holds(json!({"fn": "stringEquals", "argv": [attr, want]}), &list)
     };
     assert!(at("[1]", "b")?);
-    assert!(at("[-1]", "b")?);
-    assert!(at("[2]", "b").is_err(), "unset into stringEquals");
-    assert!(at("[-3]", "b").is_err());
-    assert!(at("x", "b").is_err());
+    assert!(at("[1].ignored", "b")?);
+    assert!(
+        at("[2]", "b").is_err_and(|e| !e.is_unsupported()),
+        "None into stringEquals"
+    );
+    assert!(
+        at("[-1]", "b").is_err_and(|e| e.is_unsupported()),
+        "list[str]"
+    );
+    assert!(at("x", "b").is_err_and(|e| e.is_unsupported()));
     let url = [("Region", EvalValue::str("https://h"))];
     let parsed = json!({"fn": "parseURL", "argv": [{"ref": "Region"}]});
     let attr = |path: &str| json!({"fn": "getAttr", "argv": [parsed.clone(), path]});
@@ -220,18 +252,18 @@ fn get_attr_walks_as_the_crt_engine_does() -> Result<(), Error> {
         json!({"fn": "isSet", "argv": [attr("scheme")]}),
         &url
     )?);
-    assert!(!holds(
-        json!({"fn": "isSet", "argv": [attr("scheme[0]")]}),
-        &url
-    )?);
+    assert!(
+        holds(json!({"fn": "isSet", "argv": [attr("scheme[0]")]}), &url)?,
+        "a string's character"
+    );
     assert!(holds(json!({"fn": "isSet", "argv": [attr("nope")]}), &url).is_err());
     let string = json!({"fn": "getAttr", "argv": [{"ref": "Region"}, "x"]});
     assert!(holds(json!({"fn": "isSet", "argv": [string]}), &url).is_err());
     Ok(())
 }
 
-/// What the decoder refuses, each with the CRT engine's text for an
-/// invalid rule set.
+/// What the decoder refuses: what botocore refuses when it builds the
+/// provider, and what it raises on only when an evaluation reaches it.
 #[test]
 fn the_decoder_refuses_what_cannot_evaluate() {
     let call = |call: serde_json::Value| {
@@ -241,18 +273,25 @@ fn the_decoder_refuses_what_cannot_evaluate() {
         )
     };
     let cases = [
-        call(json!({"fn": "isSet", "argv": [{"ref": "Nope"}]})),
+        call(json!({"fn": "isSet", "argv": ["{Nope}"]})),
         call(json!({"fn": "isSet", "argv": [{"ref": "Region"}], "assign": "Region"})),
         call(json!({"fn": "aws.nothing", "argv": []})),
         call(json!({"fn": "isSet", "argv": []})),
         call(json!({"fn": "getAttr", "argv": [{"ref": "Region"}, {"ref": "Region"}]})),
-        call(json!({"fn": "getAttr", "argv": [{"ref": "Region"}, "a[0].b"]})),
-        call(json!({"fn": "getAttr", "argv": [{"ref": "Region"}, "a..b"]})),
-        call(json!({"fn": "getAttr", "argv": [{"ref": "Region"}, "[+1]"]})),
+        call(json!({"fn": "getAttr", "argv": [{"ref": "Region"}, "{Region}"]})),
+        call(json!({"fn": "getAttr", "argv": [{"ref": "Region"}, "é"]})),
+        program(
+            region(),
+            json!([{"type": "Endpoint", "conditions": [], "endpoint": {"url": "x"}}]),
+        ),
         call(json!({"fn": "substring", "argv": [{"ref": "Region"}, 0.5, 2, false]})),
         program(json!({"R": {"type": "Number"}}), json!([])),
         program(json!({"R": {"type": "String", "default": true}}), json!([])),
         program(region(), json!([{"type": "other", "conditions": []}])),
+        program(
+            region(),
+            json!([{"type": "error", "conditions": [], "error": "e", "x": 1}]),
+        ),
         Program::decode(b"not json"),
     ];
     for (index, case) in cases.into_iter().enumerate() {
@@ -268,36 +307,38 @@ fn the_decoder_refuses_what_cannot_evaluate() {
 #[test]
 fn host_labels() {
     use stdlib::is_valid_host_label as label;
-    assert!(label("a", false) && label("a-1", false) && label(&"a".repeat(63), false));
-    assert!(!label("", false) && !label("-a", false) && !label("a-", false));
-    assert!(!label(&"a".repeat(64), false) && !label("a.b", false) && !label("a_b", false));
+    let (no, yes) = (Some(false), Some(true));
+    assert!(label("a", no) && label("a-1", no) && label(&"a".repeat(63), no));
+    assert!(!label("", no) && !label("-a", no) && !label("a-", no));
+    assert!(!label(&"a".repeat(64), no) && !label("a.b", no) && !label("a_b", no));
+    assert!(label("a.b-c.d", yes) && !label("a..b", yes) && !label(".a", yes) && !label("a.", yes));
+    assert!(!label("a-.b", yes) && !label("a.-b", yes));
     assert!(
-        label("a.b-c.d", true) && !label("a..b", true) && !label(".a", true) && !label("a.", true)
+        label("ab\n", no) && !label("a.b", None),
+        "`$` before a final newline"
     );
-    assert!(!label("a-.b", true) && !label("a.-b", true));
 }
 
-/// `parseURL`'s fields for URLs the CRT parser splits its own way.
+/// `parseURL`'s fields, from `urlparse` and botocore's path normalizing.
 #[test]
-fn parse_url_splits_as_the_crt_parser_does() -> Result<(), Error> {
-    let fields = |url: &str| -> Option<Vec<String>> {
-        let EvalValue::Record(fields) = stdlib::call(
+fn parse_url_splits_as_urlparse_does() -> Result<(), Error> {
+    let fields = |url: &str| -> Result<Option<Vec<String>>, EvalError> {
+        let parsed = stdlib::call(
             ir::FnId::ParseUrl,
             &[Some(EvalValue::str(url))],
             &Partitions::empty(),
-        )
-        .ok()??
-        else {
-            return None;
+        )?;
+        let Some(EvalValue::Record(fields)) = parsed else {
+            return Ok(None);
         };
-        Some(
+        Ok(Some(
             fields
                 .iter()
                 .map(|(_, value)| format!("{value:?}"))
                 .collect(),
-        )
+        ))
     };
-    let joined = |url: &str| fields(url).map(|f| f.join(" "));
+    let joined = |url: &str| fields(url).ok().flatten().map(|f| f.join(" "));
     assert_eq!(
         joined("https://h:8443/a/b").as_deref(),
         Some(r#"Str("https") Str("h:8443") Str("/a/b") Str("/a/b/") Bool(false)"#)
@@ -307,67 +348,82 @@ fn parse_url_splits_as_the_crt_parser_does() -> Result<(), Error> {
         Some(r#"Str("http") Str("1.2.3.4") Str("") Str("/") Bool(true)"#)
     );
     assert_eq!(
-        joined("https://[fe80::1%25en0]:443/").as_deref(),
-        Some(r#"Str("https") Str("[fe80::1%25en0]:443") Str("/") Str("/") Bool(true)"#)
+        joined("https://[fe80::1]:443/").as_deref(),
+        Some(r#"Str("https") Str("[fe80::1]:443") Str("/") Str("/") Bool(true)"#)
     );
     assert_eq!(
-        joined("https://h?/p").as_deref(),
-        Some(r#"Str("https") Str("h?") Str("/p") Str("/p/") Bool(false)"#)
+        joined("HTTPS://H/a/./b/../c//d").as_deref(),
+        Some(r#"Str("https") Str("H") Str("/a/./b/../c//d") Str("/a/c/d/") Bool(false)"#)
     );
-    assert!(
-        fields("https://h/p?").is_some(),
-        "an empty query is no query"
+    assert_eq!(
+        joined("http://h/a:b#f").as_deref(),
+        Some(r#"Str("http") Str("h") Str("/a:b") Str("/a%3Ab/") Bool(false)"#)
     );
+    Ok(())
+}
+
+/// `parseURL` is unset for what botocore rejects, and raises (left to
+/// Python) where `urlparse` or `isIp` raises or reads the URL its own way.
+#[test]
+fn parse_url_refuses_as_botocore_does() -> Result<(), Error> {
+    let fields = |url: &str| {
+        let args = [Some(EvalValue::str(url))];
+        stdlib::call(ir::FnId::ParseUrl, &args, &Partitions::empty()).map(|v| v.is_some())
+    };
+    assert!(fields("https://h/p?")?, "an empty query is no query");
+    assert!(fields("https://h:0065535")?);
     for none in [
+        "https://h?/p",
         "https://h/p?q=1",
         "ftp://h",
         "h:80/p",
+        "https://h:x",
+        "https://h:65536",
+    ] {
+        assert!(!fields(none)?, "{none}");
+    }
+    for raises in [
         "https://",
         "https:///p",
-        "https://h:x",
-        "https://h:4294967296",
-        "https://[::1",
         "http:/h",
+        "https://[::1",
+        "https://u@h",
+        "https://h/%41",
     ] {
-        assert!(fields(none).is_none(), "{none}");
+        assert!(
+            fields(raises).is_err_and(|e| e.is_unsupported()),
+            "{raises}"
+        );
     }
-    // The CRT parser drops an IPv6 literal's last byte, whatever it is.
-    assert_eq!(
-        fields("https://[::1]é").map(|f| f[4].clone()).as_deref(),
-        Some("Bool(false)")
-    );
     Ok(())
 }
 
 #[test]
 fn ip_addresses() {
-    use stdlib::{is_ipv4, is_ipv6};
-    for yes in [
+    use stdlib::is_ipv6;
+    let bucket = |text: &str| {
+        let args = [Some(EvalValue::str(text)), Some(EvalValue::Bool(false))];
+        stdlib::call(
+            ir::FnId::AwsIsVirtualHostableS3Bucket,
+            &args,
+            &Partitions::empty(),
+        )
+    };
+    for ipv4 in [
         "1.2.3.4",
         "255.255.255.255",
         "001.2.3.4",
-        " 1.2.3.4",
-        "+1.2.3.4",
-        "-0.1.2.3",
-        "1.2.3.4 ",
+        "999.1.1.1",
+        "1.2.3.4\n",
     ] {
-        assert!(is_ipv4(yes.as_bytes()), "{yes}");
+        assert_eq!(
+            bucket(ipv4).ok(),
+            Some(Some(EvalValue::Bool(false))),
+            "{ipv4}"
+        );
     }
-    for no in [
-        "256.1.1.1",
-        "1.2.3",
-        "1.2.3.4.5",
-        "1.2.3.4x",
-        "1234.1.1.1",
-        "-1.2.3.4",
-        "a.b.c.d",
-        "",
-    ] {
-        assert!(!is_ipv4(no.as_bytes()), "{no}");
-    }
-    assert!(is_ipv4(b"1.2.3.4\0x"), "sscanf stops at the NUL");
-    for yes in ["::1", "fe80::1%25en0", "1:2:3:4:5:6:7:8", "1::"] {
-        assert!(is_ipv6(yes.as_bytes()), "{yes}");
+    for yes in ["::1", "1:2:3:4:5:6:7:8", "1::", "::"] {
+        assert!(is_ipv6(yes), "{yes}");
     }
     for no in [
         "",
@@ -375,11 +431,11 @@ fn ip_addresses() {
         "1:2:3:4:5:6:7",
         "1::2::3",
         "12345::",
-        "fe80::1%en0",
-        "fe80::1%25",
+        "fe80::1%25en0",
         "g::1",
+        "1:::2",
     ] {
-        assert!(!is_ipv6(no.as_bytes()), "{no}");
+        assert!(!is_ipv6(no), "{no}");
     }
 }
 
@@ -396,9 +452,15 @@ fn substring_and_uri_encode() -> Result<(), Error> {
     };
     assert_eq!(sub("abcdef", 1, 3, false)?, Some(EvalValue::str("bc")));
     assert_eq!(sub("abcdef", 1, 3, true)?, Some(EvalValue::str("de")));
-    for (start, stop) in [(3, 3), (0, 7), (-1, 2)] {
+    for (start, stop) in [(3, 3), (0, 7)] {
         assert_eq!(sub("abcdef", start, stop, false)?, None);
     }
+    assert_eq!(
+        sub("abcdef", -1, 2, false)?,
+        Some(EvalValue::str("")),
+        "Python's slice"
+    );
+    assert_eq!(sub("abcdef", -3, -1, false)?, Some(EvalValue::str("de")));
     assert_eq!(sub("abcdé", 0, 1, false)?, None);
     let encoded = stdlib::call(
         ir::FnId::UriEncode,
@@ -409,18 +471,17 @@ fn substring_and_uri_encode() -> Result<(), Error> {
     Ok(())
 }
 
-/// Engine failures display the CRT engine's texts.
+/// Engine failures display botocore's texts; a decode error names its
+/// document.
 #[test]
-fn errors_display_the_crt_texts() {
+fn errors_display_botocore_s_texts() {
     assert_eq!(
         DecodeError::rule_set("x").to_string(),
         "invalid endpoint ruleset"
     );
-    assert_eq!(
-        EvalError::new("x").to_string(),
-        "endpoint resolution failed"
-    );
-    assert_eq!(EvalError::new("x").detail(), "x");
+    assert_eq!(EvalError::resolution("x").to_string(), "x");
+    assert!(!EvalError::resolution("x").is_unsupported());
+    assert_eq!(EvalError::unsupported("x").detail(), "x");
 }
 
 fn aws(
@@ -433,7 +494,7 @@ fn aws(
 }
 
 #[test]
-fn arns_parse_as_the_crt_engine_does() -> Result<(), Error> {
+fn arns_parse_as_botocore_does() -> Result<(), Error> {
     let parse = |arn: &str| {
         aws(
             ir::FnId::AwsParseArn,
@@ -480,42 +541,42 @@ fn virtual_hostable_buckets() -> Result<(), Error> {
     let no = Some(EvalValue::Bool(false));
     assert_eq!(hostable("abc", false)?, yes);
     assert_eq!(hostable(&"a".repeat(63), false)?, yes);
+    assert_eq!(hostable("abc.def", true)?, yes);
     assert_eq!(
-        hostable("a.b.c", true)?,
+        hostable(&format!("abc.{}", "b".repeat(62)), true)?,
         yes,
-        "labels may be short; the whole is 3 or more"
+        "each label 3 to 63, the whole unbounded"
     );
     for (bucket, subdomains) in [
         ("ab", false),
         (&"a".repeat(64)[..], false),
         ("aBc", false),
         ("a.bc", false),
+        ("a.b.c", true),
         ("1.2.3.4", true),
         ("a..b", true),
-        (&format!("a.{}", "b".repeat(62))[..], true),
     ] {
         assert_eq!(hostable(bucket, subdomains)?, no, "{bucket}");
     }
     Ok(())
 }
 
-/// A partitions document with a region override, a description and two
-/// regexes.
+/// A partitions document with a region override, which botocore does not
+/// read, and two regexes.
 fn partitions() -> Result<Partitions, DecodeError> {
     let doc = json!({"version": "1.1", "partitions": [
         {"id": "aws", "regionRegex": "^(us|eu)\\-\\w+\\-\\d+$",
-         "outputs": {"name": "aws", "dnsSuffix": "amazonaws.com", "supportsFIPS": true},
+         "outputs": {"dnsSuffix": "amazonaws.com", "name": "x", "supportsFIPS": true},
          "regions": {"us-east-1": {"description": "N. Virginia"},
-                     "aws-global": {"description": "global", "dnsSuffix": "global.example",
-                                    "extra": "x"}}},
+                     "o-global": {"description": "global", "dnsSuffix": "global.example"}}},
         {"id": "other", "regionRegex": "^o\\-\\w+\\-\\d+$",
-         "outputs": {"name": "other", "dnsSuffix": "o.example"}},
+         "outputs": {"dnsSuffix": "o.example"}, "regions": {}},
     ]});
     Partitions::decode(doc.to_string().as_bytes())
 }
 
 #[test]
-fn partitions_match_regions_as_the_crt_engine_does() -> Result<(), Error> {
+fn partitions_match_regions_as_botocore_does() -> Result<(), Error> {
     let partitions = partitions()?;
     let suffix = |region: &str| -> Result<Option<EvalValue>, EvalError> {
         let found = aws(
@@ -527,76 +588,62 @@ fn partitions_match_regions_as_the_crt_engine_does() -> Result<(), Error> {
     };
     let s = EvalValue::str;
     assert_eq!(
-        suffix("aws-global")?,
-        Some(s("global.example")),
-        "a region's override"
-    );
-    assert_eq!(
-        suffix("us-east-1")?,
+        suffix("o-global")?,
         Some(s("amazonaws.com")),
-        "a description is not an output"
+        "listed in the first partition; no override"
     );
     assert_eq!(suffix("o-west-2")?, Some(s("o.example")));
     assert_eq!(
+        suffix("o-west-2\n")?,
+        Some(s("o.example")),
+        "`$` before a final newline"
+    );
+    assert_eq!(
         suffix("o-west-2x")?,
-        Some(s("o.example")),
-        "a match need not reach the end"
-    );
-    assert_eq!(
-        suffix("o-we5t-2")?,
         Some(s("amazonaws.com")),
-        "\\w is a letter: falls back to aws"
+        "`$` ends the match"
     );
     assert_eq!(
-        suffix(&format!("o-{}-1", "w".repeat(46)))?,
+        suffix("o-we5t_2-2")?,
         Some(s("o.example")),
-        "50 bytes"
-    );
-    assert_eq!(
-        suffix(&format!("o-{}-1", "w".repeat(47)))?,
-        Some(s("amazonaws.com")),
-        "51 bytes"
+        "\\w is a word character"
     );
     assert_eq!(suffix("")?, Some(s("amazonaws.com")));
-    let global = aws(ir::FnId::AwsPartition, &[s("aws-global")], &partitions)?.ok_or("none")?;
-    let EvalValue::Record(fields) = global else {
+    let unset = stdlib::call(ir::FnId::AwsPartition, &[None], &partitions)?.ok_or("none")?;
+    let EvalValue::Record(fields) = unset else {
         return Err("not a record".into());
     };
-    let keys: Vec<&str> = fields.iter().map(|(k, _)| &**k).collect();
-    assert_eq!(
-        keys,
-        ["name", "supportsFIPS", "dnsSuffix", "extra"],
-        "an override moves to the end"
-    );
+    let keys: Vec<(&str, &EvalValue)> = fields.iter().map(|(k, v)| (&**k, v)).collect();
+    assert_eq!(keys[1], ("name", &s("aws")), "`name` is the id, in place");
     let none = aws(
         ir::FnId::AwsPartition,
         &[s("us-east-1")],
         &Partitions::empty(),
     );
-    assert!(none.is_err(), "no aws partition to fall back to");
+    assert!(
+        none.is_err_and(|e| e.is_unsupported()),
+        "partitions[0] raises"
+    );
     Ok(())
 }
 
 fn one_partition(regex: &str) -> serde_json::Value {
-    json!({"version": "1.1", "partitions": [{"id": "aws", "regionRegex": regex, "outputs": {}}]})
+    json!({"partitions": [{"id": "aws", "regionRegex": regex, "outputs": {}, "regions": {}}]})
 }
 
-/// Regexes outside the CRT engine's subset are refused, with its text.
+/// Regexes outside the subset of `re` the engine reads are refused.
 #[test]
 fn partitions_refuse_unsupported_regexes() {
     for regex in [
-        "us-east",
         "^us$x",
-        "^us\\-\\w+\\-\\d+",
-        "^(us|use)\\-\\d+$",
-        "^(us||eu)$",
-        "^()$",
+        "^(us|u.e)\\-\\d+$",
         "^+a$",
-        "^a*b$",
-        "^(a-b)$",
+        "^(a)+$",
+        "^(a|b)?$",
+        "^a**$",
         "^[a]$",
-        "^a\\$",
-        &format!("^{}$", "a".repeat(59)),
+        "^a{2}$",
+        "^\\D$",
     ] {
         let error = Partitions::decode(one_partition(regex).to_string().as_bytes()).err();
         assert_eq!(
@@ -605,21 +652,18 @@ fn partitions_refuse_unsupported_regexes() {
             "{regex}"
         );
     }
-    for regex in [
-        "^a*$",
-        "^a.+\\-b$",
-        "^(a|b)+\\-c$",
-        &format!("^{}$", "a".repeat(58)),
-    ] {
+    for regex in ["^a*$", "us-east", "^a.+\\-b$", "^(a|b-c)x?$", "^a\\$"] {
         assert!(
             Partitions::decode(one_partition(regex).to_string().as_bytes()).is_ok(),
             "{regex}"
         );
     }
     for bad in [
-        json!({"partitions": []}),
-        json!({"version": "1", "partitions": [{"outputs": {}}]}),
-        json!({"version": "1", "partitions": [{"id": "a", "outputs": {"x": null}}]}),
+        json!({"partitions": {}}),
+        json!({"partitions": [{"outputs": {}}]}),
+        json!({"partitions": [
+            {"id": "a", "regionRegex": "^a$", "outputs": {"x": null}, "regions": {}}
+        ]}),
     ] {
         assert!(
             Partitions::decode(bad.to_string().as_bytes()).is_err(),
@@ -650,6 +694,8 @@ fn the_shipped_partitions_decode() -> Result<(), Error> {
         ("eusc-de-east-9", "aws-eusc"),
         ("us-isob-east-9", "aws-iso-b"),
         ("mars-east-1", "aws"),
+        ("cn-north-1x", "aws"),
+        ("cn-north1-1", "aws-cn"),
     ] {
         assert_eq!(name(region)?, Some(EvalValue::str(partition)), "{region}");
     }

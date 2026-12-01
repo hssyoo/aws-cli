@@ -5,7 +5,9 @@
 //! `EndpointVariantError` when no variant matches (regions.py
 //! `_endpoint_for_partition`, `_resolve`). Nothing else of its result is
 //! used, except by the s3 commands, which read the hostname a region's
-//! endpoint overrides ([`Legacy::hostname`]).
+//! endpoint overrides ([`Legacy::hostname`]), and the client's signer,
+//! which signs with the resolution's `credentialScope` where the endpoint's
+//! `authSchemes` give no region or name ([`Legacy::signing`]).
 use model::value::Value;
 
 /// `_UNSUPPORTED_DUALSTACK_PARTITIONS`, which a dual-stack lookup skips.
@@ -20,18 +22,53 @@ struct Partition {
     /// `regionRegex` as the prefixes it allows before `\-\w+\-\d+$`;
     /// `None` for a pattern of another shape.
     prefixes: Option<Vec<String>>,
-    defaults: Vec<Vec<String>>,
+    defaults: Entry,
     service: Service,
+}
+
+/// A `credentialScope`: the region and the service a resolution signs
+/// with, each when it names one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CredentialScope {
+    pub region: Option<String>,
+    pub service: Option<String>,
+}
+
+/// An endpoint's, a service's or a partition's defaults as the resolver
+/// reads them: each variant's tag set, sorted so equal sets compare equal,
+/// with its `credentialScope`, and the entry's own `credentialScope`.
+#[derive(Clone, Debug, Default)]
+struct Entry {
+    variants: Vec<(Vec<String>, Option<CredentialScope>)>,
+    scope: Option<CredentialScope>,
+}
+
+impl Entry {
+    /// `_retrieve_variant_data`: the first variant whose tags are `tags`.
+    fn variant(&self, tags: &[String]) -> Option<&Option<CredentialScope>> {
+        self.variants
+            .iter()
+            .find(|(set, _)| set == tags)
+            .map(|(_, scope)| scope)
+    }
+}
+
+/// What `construct_endpoint` resolves a region to, for the client's
+/// signer: the endpoint's name and its `credentialScope`, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolution {
+    pub endpoint_name: String,
+    pub scope: Option<CredentialScope>,
 }
 
 /// A service's entry in a partition; `DEFAULT_SERVICE_DATA` when absent.
 #[derive(Clone, Debug, Default)]
 struct Service {
-    endpoints: Vec<(String, Vec<Vec<String>>)>,
+    endpoints: Vec<(String, Entry)>,
     /// The endpoints that name their own `hostname`, with their own
     /// `dnsSuffix` if they name one.
     hostnames: Vec<(String, String, Option<String>)>,
-    defaults: Vec<Vec<String>>,
+    defaults: Entry,
     partition_endpoint: Option<String>,
     regionalized: bool,
 }
@@ -57,9 +94,30 @@ fn owned_text(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).map(str::to_owned)
 }
 
-/// A `variants` list's tag sets, each sorted, so equal sets compare equal.
-fn variants(data: Option<&Value>) -> Vec<Vec<String>> {
-    let Some(Value::List(variants)) = data.and_then(|data| data.get("variants")) else {
+/// A `credentialScope`'s region and service; `None` for data without one.
+fn credential_scope(data: &Value) -> Option<CredentialScope> {
+    let scope = data.get("credentialScope")?;
+    Some(CredentialScope {
+        region: owned_text(scope.get("region")),
+        service: owned_text(scope.get("service")),
+    })
+}
+
+/// An endpoint's or defaults' [`Entry`].
+fn entry(data: Option<&Value>) -> Entry {
+    let Some(data) = data else {
+        return Entry::default();
+    };
+    Entry {
+        variants: variants(data),
+        scope: credential_scope(data),
+    }
+}
+
+/// A `variants` list's tag sets, each sorted, so equal sets compare equal,
+/// with each variant's `credentialScope`.
+fn variants(data: &Value) -> Vec<(Vec<String>, Option<CredentialScope>)> {
+    let Some(Value::List(variants)) = data.get("variants") else {
         return Vec::new();
     };
     let tags = |variant: &Value| match variant.get("tags") {
@@ -75,7 +133,7 @@ fn variants(data: Option<&Value>) -> Vec<Vec<String>> {
             let mut tags: Vec<String> = tags(variant);
             tags.sort();
             tags.dedup();
-            tags
+            (tags, credential_scope(variant))
         })
         .collect()
 }
@@ -152,14 +210,10 @@ impl Legacy {
         sorted.sort();
         let variant =
             |partition: &Partition, name: &str| {
-                let endpoint = partition.service.endpoints.iter().find(|(n, _)| n == name);
-                let found = endpoint
-                    .map(|(_, v)| v.as_slice())
-                    .unwrap_or_default()
+                let found = partition
+                    .entries(name)
                     .iter()
-                    .chain(&partition.service.defaults)
-                    .chain(&partition.defaults)
-                    .any(|set| *set == sorted);
+                    .any(|entry| entry.variant(&sorted).is_some());
                 let list: Vec<String> = tags.iter().map(|tag| format!("'{tag}'")).collect();
                 found.then_some(()).ok_or_else(|| Refusal::Variant(format!(
                 "Unable to construct a modeled endpoint with the following variant(s) [{}]: ",
@@ -173,7 +227,63 @@ impl Legacy {
     }
 }
 
+impl Legacy {
+    /// What `construct_endpoint` resolves `region` to, for the client's
+    /// signer: the partition and endpoint name [`Self::check`] finds, and
+    /// the first `credentialScope` `_resolve` merges, from the variant asked
+    /// for of the endpoint, the service's defaults and the partition's
+    /// defaults, then from the endpoint, the service's defaults and the
+    /// partition's defaults themselves. `None` when no partition takes
+    /// `region`, where botocore assumes an endpoint (`_assume_endpoint`).
+    ///
+    /// # Errors
+    /// [`Refusal::Pattern`] for a partition pattern the matcher cannot read.
+    pub fn signing(
+        &self,
+        region: &str,
+        dual_stack: bool,
+        fips: bool,
+    ) -> Result<Option<Resolution>, Refusal> {
+        let Some((partition, name)) = self.resolution(region, dual_stack)? else {
+            return Ok(None);
+        };
+        let mut tags: Vec<String> = Vec::new();
+        tags.extend(dual_stack.then(|| "dualstack".to_owned()));
+        tags.extend(fips.then(|| "fips".to_owned()));
+        let entries = partition.entries(&name);
+        let variants = entries
+            .iter()
+            .filter(|_| !tags.is_empty())
+            .filter_map(|entry| entry.variant(&tags));
+        let scope = variants
+            .chain(entries.iter().map(|entry| &entry.scope))
+            .find_map(Option::as_ref)
+            .cloned();
+        Ok(Some(Resolution {
+            endpoint_name: name,
+            scope,
+        }))
+    }
+}
+
 impl Partition {
+    /// The data `_resolve` merges for the endpoint `name`, in its order:
+    /// the endpoint's own (empty when the service lists none of that
+    /// name), the service's defaults, the partition's defaults.
+    fn entries(&self, name: &str) -> [&Entry; 3] {
+        static EMPTY: Entry = Entry {
+            variants: Vec::new(),
+            scope: None,
+        };
+        let endpoint = self
+            .service
+            .endpoints
+            .iter()
+            .find(|(endpoint, _)| endpoint == name)
+            .map_or(&EMPTY, |(_, entry)| entry);
+        [endpoint, &self.service.defaults, &self.defaults]
+    }
+
     /// `_endpoint_for_partition`: the endpoint name a resolution uses in
     /// this partition, `None` when the partition does not take the region.
     fn endpoint_name(&self, region: &str, force: bool) -> Result<Option<String>, Refusal> {
@@ -218,7 +328,7 @@ fn partition(value: &Value, prefix: &str) -> Partition {
         Some(Value::Map(map)) => map
             .iter()
             // Bundled data, which `Value::from_json` reads into `Str` keys.
-            .map(|(name, data)| (name.text().into_owned(), variants(Some(data))))
+            .map(|(name, data)| (name.text().into_owned(), entry(Some(data))))
             .collect(),
         _ => Vec::new(),
     };
@@ -245,11 +355,11 @@ fn partition(value: &Value, prefix: &str) -> Partition {
         dns_suffix: owned_text(value.get("dnsSuffix")).unwrap_or_default(),
         regions,
         prefixes: owned_text(value.get("regionRegex")).and_then(|regex| prefixes(&regex)),
-        defaults: variants(value.get("defaults")),
+        defaults: entry(value.get("defaults")),
         service: Service {
             endpoints,
             hostnames,
-            defaults: variants(service.and_then(|service| service.get("defaults"))),
+            defaults: entry(service.and_then(|service| service.get("defaults"))),
             partition_endpoint: owned_text(
                 service.and_then(|service| service.get("partitionEndpoint")),
             ),
@@ -293,4 +403,192 @@ fn prefixes(regex: &str) -> Option<Vec<String>> {
         rest = tail;
     }
     Some(out)
+}
+
+/// `endpoints.json` cut to what the resolver reads for the service at
+/// `prefix`: every member as written, except that each partition's
+/// `services` keeps only `prefix`'s entry. Parsing the cut is about a sixth
+/// of parsing the document, which every signed call would otherwise pay
+/// ([`Legacy::signing`]). `None` for a document this scan does not follow:
+/// one that is not an object of `partitions` objects, a key it would have to
+/// unescape, or content after the document; the caller then parses all of
+/// it. Values it skips are not validated.
+pub fn service_document(bytes: &[u8], prefix: &str) -> Option<Vec<u8>> {
+    let mut scan = Scan { bytes, at: 0 };
+    let mut out = Vec::with_capacity(16 * 1024);
+    let copy = |scan: &mut Scan<'_>, key: &[u8], out: &mut Vec<u8>| {
+        let value = scan.value()?;
+        member(out, key);
+        out.extend_from_slice(value);
+        Some(())
+    };
+    scan.members(&mut out, |scan, key, out| match key {
+        b"partitions" => {
+            member(out, key);
+            scan.elements(out, |scan, out| {
+                scan.members(out, |scan, key, out| match key {
+                    b"services" => {
+                        member(out, key);
+                        scan.members(out, |scan, key, out| match key == prefix.as_bytes() {
+                            true => copy(scan, key, out),
+                            false => scan.value().map(drop),
+                        })
+                    }
+                    _ => copy(scan, key, out),
+                })
+            })
+        }
+        _ => copy(scan, key, out),
+    })?;
+    scan.space();
+    (scan.at == bytes.len()).then_some(out)
+}
+
+/// Writes `"key":`, after a comma unless it opens its object.
+fn member(out: &mut Vec<u8>, key: &[u8]) {
+    if out.last() != Some(&b'{') {
+        out.push(b',');
+    }
+    out.push(b'"');
+    out.extend_from_slice(key);
+    out.extend_from_slice(b"\":");
+}
+
+/// A cursor over JSON text.
+struct Scan<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Scan<'a> {
+    fn space(&mut self) {
+        while self
+            .bytes
+            .get(self.at)
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            self.at += 1;
+        }
+    }
+
+    /// Consumes `byte`, after any whitespace.
+    fn eat(&mut self, byte: u8) -> Option<()> {
+        self.space();
+        (self.bytes.get(self.at) == Some(&byte)).then(|| self.at += 1)
+    }
+
+    /// The text of the string at the cursor, escapes and all, without its
+    /// quotes.
+    fn string(&mut self) -> Option<&'a [u8]> {
+        self.eat(b'"')?;
+        let start = self.at;
+        loop {
+            let rest = self.bytes.get(self.at..)?;
+            self.at += rest.iter().position(|b| matches!(b, b'"' | b'\\'))?;
+            match self.bytes.get(self.at)? {
+                b'"' => break,
+                _ => self.at += 2,
+            }
+        }
+        self.at += 1;
+        self.bytes.get(start..self.at - 1)
+    }
+
+    /// The text of the value at the cursor: a string, an object or array to
+    /// its matching close, or a scalar up to its delimiter.
+    fn value(&mut self) -> Option<&'a [u8]> {
+        self.space();
+        let start = self.at;
+        match self.bytes.get(start)? {
+            b'"' => {
+                self.string()?;
+            }
+            b'{' | b'[' => {
+                let mut depth = 0usize;
+                loop {
+                    let rest = self.bytes.get(self.at..)?;
+                    self.at += rest
+                        .iter()
+                        .position(|b| matches!(b, b'"' | b'{' | b'[' | b'}' | b']'))?;
+                    match self.bytes.get(self.at)? {
+                        b'"' => {
+                            self.string()?;
+                            continue;
+                        }
+                        b'{' | b'[' => depth += 1,
+                        b'}' | b']' => depth -= 1,
+                        _ => {}
+                    }
+                    self.at += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            _ => {
+                while self.bytes.get(self.at).is_some_and(|b| {
+                    !matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r')
+                }) {
+                    self.at += 1;
+                }
+                if self.at == start {
+                    return None;
+                }
+            }
+        }
+        self.bytes.get(start..self.at)
+    }
+
+    /// An object's members, each key handed to `each` with the cursor at
+    /// its value, which `each` consumes and writes, if at all, with its
+    /// key; the object is written to `out` as `{...}`.
+    fn members(
+        &mut self,
+        out: &mut Vec<u8>,
+        mut each: impl FnMut(&mut Self, &'a [u8], &mut Vec<u8>) -> Option<()>,
+    ) -> Option<()> {
+        self.eat(b'{')?;
+        out.push(b'{');
+        self.space();
+        if self.eat(b'}').is_none() {
+            loop {
+                let key = self.string()?;
+                if key.contains(&b'\\') {
+                    return None;
+                }
+                self.eat(b':')?;
+                each(self, key, out)?;
+                if self.eat(b',').is_none() {
+                    self.eat(b'}')?;
+                    break;
+                }
+            }
+        }
+        out.push(b'}');
+        Some(())
+    }
+
+    /// An array's elements, each handed to `each` with the cursor at it;
+    /// written to `out` as `[...]`.
+    fn elements(
+        &mut self,
+        out: &mut Vec<u8>,
+        mut each: impl FnMut(&mut Self, &mut Vec<u8>) -> Option<()>,
+    ) -> Option<()> {
+        self.eat(b'[')?;
+        out.push(b'[');
+        self.space();
+        if self.eat(b']').is_none() {
+            loop {
+                each(self, out)?;
+                if self.eat(b',').is_none() {
+                    self.eat(b']')?;
+                    break;
+                }
+                out.push(b',');
+            }
+        }
+        out.push(b']');
+        Some(())
+    }
 }
