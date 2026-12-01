@@ -127,8 +127,8 @@ pub trait ClientProtocol: Sync + std::fmt::Debug {
         model: &Model,
     ) -> Result<Serialized, SerializeError>;
     /// The serialized request joined to the endpoint with the call's
-    /// `User-Agent` (`prepare_request_dict`, the SRA's
-    /// `updateServiceEndpoint`).
+    /// `User-Agent` (`prepare_request_dict`, the Smithy Reference
+    /// Architecture's `updateServiceEndpoint`).
     ///
     /// # Errors
     /// An endpoint that is not a URL.

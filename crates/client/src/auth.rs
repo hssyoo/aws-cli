@@ -5,7 +5,7 @@
 //! (`S3SigV4Auth`) and none are implemented; every other auth type is an
 //! admission refusal.
 //!
-//! The SRA's auth components, as the orchestrator runs them: the client's
+//! smithy-rs's auth components, as the orchestrator runs them: the client's
 //! [`AuthSchemeOptionResolver`] gives the call's options in `prepare` (it
 //! may refuse), the first option an [`AuthScheme`] of the client serves is
 //! chosen, and on every attempt that scheme's identity resolver and
@@ -174,7 +174,7 @@ pub struct SelectedAuth {
     pub scheme: &'static dyn AuthScheme,
 }
 
-/// The first of `options` one of `schemes` serves, as the SRA chooses.
+/// The first of `options` one of `schemes` serves, as smithy-rs chooses.
 ///
 /// # Errors
 /// [`Unsupported::Auth`] when none is served, so the call is refused

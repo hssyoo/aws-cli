@@ -1,16 +1,20 @@
 //! Interceptors: the modify positions botocore has client
-//! events for, two extensions for botocore positions the SRA has no hook
-//! for, and one read-only [`Intercept::observe`] seam in place of the
-//! SRA's read hooks. Each modify hook takes the value it may change as a
-//! typed argument, as today's stages do; the argument is the typestate.
+//! events for, two extensions for botocore positions smithy-rs has no hook
+//! for, and one read-only [`Intercept::observe`] seam in place of
+//! smithy-rs's read hooks. A hook exists only where botocore, whose
+//! behaviour the CLI reproduces, fires an event, so each hook has an event
+//! to be checked against; a new position comes with the event it stands
+//! for. Each modify hook takes the value it may change as a typed
+//! argument, as today's stages do; the argument is the typestate.
 //!
-//! The SRA names stay reserved positions (`interceptors.rs` of the Rust
-//! runtime API): a name is a position, and a public position never moves.
+//! smithy-rs's names stay reserved positions (its runtime API's
+//! `interceptors.rs`): a name is a position, and a public position never
+//! moves.
 //!
 //! "Hook" is the [`Intercept`] method of that name; "observe" is the
 //! [`HookPoint`] of that name; "core" is a hook only the core implements.
 //!
-//! | SRA position | Here | botocore event |
+//! | smithy-rs position | Here | botocore event |
 //! |---|---|---|
 //! | `read_before_execution` | observe | — |
 //! | `modify_before_serialization` | hook | `provide-client-params`, `before-parameter-build` |
@@ -148,7 +152,7 @@ pub enum HookPoint<'a> {
 }
 
 impl HookPoint<'_> {
-    /// The point's stable name: its SRA position.
+    /// The point's stable name: its smithy-rs position.
     pub const fn name(&self) -> &'static str {
         match self {
             Self::BeforeExecution { .. } => "read_before_execution",
