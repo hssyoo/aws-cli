@@ -78,7 +78,10 @@ pub struct CommandInputs<'a, E, C> {
 /// service client needs (the model source, the transport factory), and
 /// fill the STS, SSO and SSO-OIDC slots with clients of them, without a
 /// change to this type or its callers.
-pub struct Factory<E, C>(Rc<dyn Fn(&CommandInputs<'_, E, C>) -> Services>);
+pub struct Factory<E, C>(Rc<Build<E, C>>);
+
+/// The closure a [`Factory`] holds.
+type Build<E, C> = dyn Fn(&CommandInputs<'_, E, C>) -> Services;
 
 impl<E, C> Factory<E, C> {
     pub fn new(build: impl Fn(&CommandInputs<'_, E, C>) -> Services + 'static) -> Self {
