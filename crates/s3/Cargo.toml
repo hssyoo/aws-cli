@@ -25,7 +25,6 @@ pytext = { path = "../pytext" }
 timestamp = { path = "../timestamp" }
 model = { path = "../model" }
 botocore-runtime = { path = "../botocore-runtime" }
-serde_json.workspace = true
 cli-core = { path = "../cli-core" }
 awscli-config = { path = "../awscli-config" }
 awscli-argparse = { path = "../awscli-argparse" }
@@ -37,6 +36,8 @@ http-wire = { path = "../http-wire" }
 arbitrary.workspace = true
 pyload = { path = "../pyload", features = ["testing"] }
 sigv4 = { path = "../sigv4" }
+# The auth-scheme tests' endpoint properties.
+serde_json.workspace = true
 
 [lints]
 workspace = true
