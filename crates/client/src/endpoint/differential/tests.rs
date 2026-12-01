@@ -308,6 +308,56 @@ fn function_jobs() -> Vec<Job> {
         .collect()
 }
 
+/// A tree whose rules all fail, nested, its assignment `p` then read by
+/// a sibling.
+fn trees() -> Value {
+    let v = json!({"ref": "V"});
+    rules(
+        json!({"V": {"type": "String"}, "W": {"type": "Boolean"}}),
+        json!([
+            {"type": "tree", "conditions": [call("aws.partition", json!([v]), "p")], "rules": [
+                endpoint(
+                    json!([{"fn": "stringEquals", "argv": [v, "us-east-1"]}]),
+                    "https://east.{p#dnsSuffix}"
+                ),
+                {"type": "tree", "conditions": [{"fn": "isSet", "argv": [{"ref": "W"}]}], "rules": [
+                    {"type": "error",
+                     "conditions": [{"fn": "booleanEquals", "argv": [{"ref": "W"}, false]}],
+                     "error": "W is false in {p#name}"}
+                ]}
+            ]},
+            endpoint(json!([{"fn": "isSet", "argv": [{"ref": "p"}]}]), "https://leaked"),
+            endpoint(json!([{"fn": "isSet", "argv": [v]}]), "https://sibling.{V}")
+        ]),
+    )
+}
+
+/// Templates in a url, properties and headers, `{{` and a name with `_`.
+fn templates() -> Value {
+    let v = json!({"ref": "V"});
+    rules(
+        json!({
+            "V": {"type": "String"},
+            "W": {"type": "Boolean"},
+            "V_1": {"type": "String", "default": "u"}
+        }),
+        json!([
+            {"type": "endpoint", "conditions": [{"fn": "isSet", "argv": [v]}], "endpoint": {
+                "url": "https://{V}.{{brace}}.{W}",
+                "properties": {
+                    "a": "{V}",
+                    "{V}": "key",
+                    "b": ["{V}", 1, 1.5, null, true, {"c": "x{V_1}{V}"}],
+                    "plain": "{{0}}",
+                    "under": "{V_1}"
+                },
+                "headers": {"h": ["{V}", v]}
+            }},
+            endpoint(json!([]), "https://{V_1}/{{0}}")
+        ]),
+    )
+}
+
 /// The rule sets the review of the CRT semantics named: optional
 /// parameters' defaults, a tree that falls through to its siblings, and
 /// botocore's error texts; then templates and properties.
@@ -331,51 +381,12 @@ fn semantic_jobs() -> Vec<Job> {
         json!({"V": {"type": "String", "required": true}, "W": {"type": "Boolean"}}),
         json!([endpoint(json!([]), "https://{V}")]),
     );
-    let trees = rules(
-        json!({"V": {"type": "String"}, "W": {"type": "Boolean"}}),
-        json!([
-            {"type": "tree", "conditions": [call("aws.partition", json!([v]), "p")], "rules": [
-                endpoint(
-                    json!([{"fn": "stringEquals", "argv": [v, "us-east-1"]}]),
-                    "https://east.{p#dnsSuffix}"
-                ),
-                {"type": "tree", "conditions": [{"fn": "isSet", "argv": [{"ref": "W"}]}], "rules": [
-                    {"type": "error",
-                     "conditions": [{"fn": "booleanEquals", "argv": [{"ref": "W"}, false]}],
-                     "error": "W is false in {p#name}"}
-                ]}
-            ]},
-            endpoint(json!([{"fn": "isSet", "argv": [{"ref": "p"}]}]), "https://leaked"),
-            endpoint(json!([{"fn": "isSet", "argv": [v]}]), "https://sibling.{V}")
-        ]),
-    );
     let unmatched = rules(
         json!({"V": {"type": "String"}, "W": {"type": "Boolean"}, "L": {"type": "StringArray"}}),
         json!([endpoint(
             json!([{"fn": "isSet", "argv": [v]}, {"fn": "stringEquals", "argv": [v, "never"]}]),
             "https://never"
         )]),
-    );
-    let templates = rules(
-        json!({
-            "V": {"type": "String"},
-            "W": {"type": "Boolean"},
-            "V_1": {"type": "String", "default": "u"}
-        }),
-        json!([
-            {"type": "endpoint", "conditions": [{"fn": "isSet", "argv": [v]}], "endpoint": {
-                "url": "https://{V}.{{brace}}.{W}",
-                "properties": {
-                    "a": "{V}",
-                    "{V}": "key",
-                    "b": ["{V}", 1, 1.5, null, true, {"c": "x{V_1}{V}"}],
-                    "plain": "{{0}}",
-                    "under": "{V_1}"
-                },
-                "headers": {"h": ["{V}", v]}
-            }},
-            endpoint(json!([]), "https://{V_1}/{{0}}")
-        ]),
     );
     let mut unmatched_cases = crossed();
     unmatched_cases.push(vec![(
@@ -401,9 +412,9 @@ fn semantic_jobs() -> Vec<Job> {
     vec![
         job("defaults", defaults, crossed()),
         job("required", required, crossed()),
-        job("trees", trees, crossed()),
+        job("trees", trees(), crossed()),
         job("unmatched", unmatched, unmatched_cases),
-        job("templates", templates, crossed()),
+        job("templates", templates(), crossed()),
     ]
 }
 
@@ -464,7 +475,11 @@ fn every_kind_of_difference_is_a_difference() {
         (
             "a header",
             base.clone(),
-            json!({"url": "https://a.example/", "properties": {"n": 1, "l": ["x", "y"]}, "headers": {"h": ["v"]}}),
+            json!({
+                "url": "https://a.example/",
+                "properties": {"n": 1, "l": ["x", "y"]},
+                "headers": {"h": ["v"]}
+            }),
         ),
         ("an error's text", ere("t"), ere("u")),
         ("an error for an endpoint", base.clone(), ere("t")),
@@ -522,6 +537,10 @@ fn a_seeded_change_is_caught() -> Result<(), Error> {
         })
         .count();
     assert_eq!(unchanged, 0);
-    assert!(caught * 2 > job.cases.len(), "{caught} of {} cases caught", job.cases.len());
+    assert!(
+        caught * 2 > job.cases.len(),
+        "{caught} of {} cases caught",
+        job.cases.len()
+    );
     Ok(())
 }

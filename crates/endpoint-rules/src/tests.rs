@@ -359,11 +359,19 @@ fn parse_url_splits_as_urlparse_does() -> Result<(), Error> {
         joined("http://h/a:b#f").as_deref(),
         Some(r#"Str("http") Str("h") Str("/a:b") Str("/a%3Ab/") Bool(false)"#)
     );
-    assert!(
-        joined("https://h/p?").is_some(),
-        "an empty query is no query"
-    );
-    assert!(joined("https://h:0065535").is_some());
+    Ok(())
+}
+
+/// `parseURL` is unset for what botocore rejects, and raises (left to
+/// Python) where `urlparse` or `isIp` raises or reads the URL its own way.
+#[test]
+fn parse_url_refuses_as_botocore_does() -> Result<(), Error> {
+    let fields = |url: &str| {
+        let args = [Some(EvalValue::str(url))];
+        stdlib::call(ir::FnId::ParseUrl, &args, &Partitions::empty()).map(|v| v.is_some())
+    };
+    assert!(fields("https://h/p?")?, "an empty query is no query");
+    assert!(fields("https://h:0065535")?);
     for none in [
         "https://h?/p",
         "https://h/p?q=1",
@@ -372,7 +380,7 @@ fn parse_url_splits_as_urlparse_does() -> Result<(), Error> {
         "https://h:x",
         "https://h:65536",
     ] {
-        assert_eq!(fields(none)?, None, "{none}");
+        assert!(!fields(none)?, "{none}");
     }
     for raises in [
         "https://",

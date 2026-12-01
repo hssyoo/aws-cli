@@ -150,38 +150,8 @@ impl Regex {
         let body = body.as_bytes();
         let mut items = Vec::new();
         let mut at = 0;
-        while let Some(&byte) = body.get(at) {
-            at += 1;
-            let atom = match byte {
-                b'.' => Atom::Any,
-                b'\\' => {
-                    at += 1;
-                    match *body.get(at - 1)? {
-                        b'd' => Atom::Digit,
-                        b'w' => Atom::Word,
-                        other if other.is_ascii_punctuation() => Atom::Char(other),
-                        _ => return None,
-                    }
-                }
-                b'(' => {
-                    let len = body[at..].iter().position(|&b| b == b')')?;
-                    let group = &body[at..at + len];
-                    at += len + 1;
-                    let literal =
-                        |v: &[u8]| v.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-');
-                    let variants: Vec<Box<[u8]>> =
-                        group.split(|&b| b == b'|').map(Into::into).collect();
-                    if !variants.iter().all(|v| literal(v)) {
-                        return None;
-                    }
-                    Atom::Group(variants)
-                }
-                b'^' | b'$' | b'*' | b'+' | b'?' | b'{' | b'}' | b'[' | b']' | b'|' | b')' => {
-                    return None;
-                }
-                other if other.is_ascii_graphic() => Atom::Char(other),
-                _ => return None,
-            };
+        while at < body.len() {
+            let atom = atom(body, &mut at)?;
             let repeat = match body.get(at) {
                 Some(b'?') => Repeat::Optional,
                 Some(b'*') => Repeat::Star,
@@ -225,6 +195,38 @@ impl Regex {
             .rev()
             .any(|n| self.at(item + 1, &text[n..]))
     }
+}
+
+/// The atom at `*at` of a pattern's body, `*at` moved past it.
+fn atom(body: &[u8], at: &mut usize) -> Option<Atom> {
+    let byte = *body.get(*at)?;
+    *at += 1;
+    Some(match byte {
+        b'.' => Atom::Any,
+        b'\\' => {
+            *at += 1;
+            match *body.get(*at - 1)? {
+                b'd' => Atom::Digit,
+                b'w' => Atom::Word,
+                other if other.is_ascii_punctuation() => Atom::Char(other),
+                _ => return None,
+            }
+        }
+        b'(' => {
+            let len = body[*at..].iter().position(|&b| b == b')')?;
+            let group = &body[*at..*at + len];
+            *at += len + 1;
+            let literal = |v: &[u8]| v.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-');
+            let variants: Vec<Box<[u8]>> = group.split(|&b| b == b'|').map(Into::into).collect();
+            if !variants.iter().all(|v| literal(v)) {
+                return None;
+            }
+            Atom::Group(variants)
+        }
+        b'^' | b'$' | b'*' | b'+' | b'?' | b'{' | b'}' | b'[' | b']' | b'|' | b')' => return None,
+        other if other.is_ascii_graphic() => Atom::Char(other),
+        _ => return None,
+    })
 }
 
 fn one(atom: &Atom, byte: u8) -> bool {
