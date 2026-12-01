@@ -1297,15 +1297,22 @@ fn a_body_goes_to_the_sink_that_takes_it() -> TestResult {
             response.headers.first(),
             Some(&("x-amzn-RequestId".to_owned(), "s-1".to_owned()))
         );
-        match (take, stop) {
-            (true, false) => {
-                assert!(response.body.is_empty());
-                assert!(sink.body == body, "the body arrived whole and in order");
-                assert!(sink.parts.len() >= body.len() / crt_sys::native::HTTP_WINDOW);
-            }
-            (false, _) => assert!(response.body == body && sink.parts.is_empty()),
-            (true, true) => assert!(response.body.is_empty() && sink.parts.is_empty()),
-        }
+        assert_body_went(&sink, &response, &body);
     }
     Ok(())
+}
+
+/// Where `body` went: to `sink`, in a part per read window at least, when
+/// it took the body; left in `response` when it declined; nowhere when it
+/// stopped.
+fn assert_body_went(sink: &Kept, response: &Response, body: &[u8]) {
+    match (sink.take, sink.stop) {
+        (true, false) => {
+            assert!(response.body.is_empty());
+            assert!(sink.body == body, "the body arrived whole and in order");
+            assert!(sink.parts.len() >= body.len() / crt_sys::native::HTTP_WINDOW);
+        }
+        (false, _) => assert!(response.body == body && sink.parts.is_empty()),
+        (true, true) => assert!(response.body.is_empty() && sink.parts.is_empty()),
+    }
 }
