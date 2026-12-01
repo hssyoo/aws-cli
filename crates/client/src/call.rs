@@ -205,7 +205,22 @@ impl Client {
     /// # Errors
     /// See [`CallError`].
     pub fn send(&self, prepared: Prepared) -> Result<Output, CallError> {
-        crate::orchestrator::send(self, prepared)
+        crate::orchestrator::send(self, prepared, None)
+    }
+    /// Sends `prepared` as [`Self::send`] does, each successful response's
+    /// body going to `sink` as it arrives when the sink takes it, as the
+    /// CLI's `save_file` reads a streamed output; the output's payload is
+    /// then empty. A body that ends early is not retried.
+    ///
+    /// # Errors
+    /// See [`CallError`]; [`CallError::BodyRead`] for a body taken that
+    /// ended early.
+    pub fn send_into(
+        &self,
+        prepared: Prepared,
+        sink: &mut dyn crate::transport::BodySink,
+    ) -> Result<Output, CallError> {
+        crate::orchestrator::send(self, prepared, Some(sink))
     }
     /// A parsed response no retry was decided for: the quota's refund
     /// (`release_retry_quota`), then the `modify_before_completion` hooks

@@ -1,5 +1,6 @@
 //! The send phases: the deferred account id, then the attempts, retried
 //! as standard mode does (`Endpoint._send_request`).
+use super::body::Streamed;
 use super::prepare::{Assembled, Parts, assemble, resolve_endpoint};
 use super::{after_prepare, find};
 use crate::auth::{AuthSchemeId, SelectedAuth};
@@ -11,7 +12,7 @@ use crate::http::{HttpRequest, HttpResponse, Method};
 use crate::identity::Identity;
 use crate::interceptors::InterceptorContext;
 use crate::retry::{self, Attempt, ErrorKind, RetryDecision};
-use crate::transport::TransportError;
+use crate::transport::{BodySink, TransportError};
 use model::value::Value;
 use std::time::Duration;
 
@@ -76,7 +77,11 @@ impl Received {
 /// credentials are loaded (`create_client` loads them for a client that
 /// may sign, before an unsigned operation too): the chain's error ends the
 /// call before it sends. `--no-sign-request` loads none.
-pub(crate) fn send(client: &Client, mut prepared: Prepared) -> Result<Output, CallError> {
+pub(crate) fn send(
+    client: &Client,
+    mut prepared: Prepared,
+    sink: Option<&mut dyn BodySink>,
+) -> Result<Output, CallError> {
     if client.config.signing {
         (client.components.credentials.load()).map_err(|error| CallError::Credentials(error.0))?;
     }
@@ -85,6 +90,8 @@ pub(crate) fn send(client: &Client, mut prepared: Prepared) -> Result<Output, Ca
     let service_id = client.service_id.as_deref();
     let mut ctx = InterceptorContext::resume(&client.service, service_id, operation, slots);
     refresh_for_identity(client, &mut ctx, &mut prepared)?;
+    let whole = !ctx.state::<CallChecksums>().response.is_empty();
+    let mut streamed = sink.map(|sink| Streamed::new(sink, whole));
     let invocation = client.components.runtime.uuid4();
     let mut ttl: Option<String> = None;
     let mut last_cost = None;
@@ -92,7 +99,10 @@ pub(crate) fn send(client: &Client, mut prepared: Prepared) -> Result<Output, Ca
     loop {
         ctx.attempt = attempt;
         let sent = attempt_request(client, &mut ctx, &prepared, &invocation, ttl.as_deref())?;
-        let result = transmit(client, &mut ctx, &sent)?;
+        let result = transmit(client, &mut ctx, &sent, streamed.as_mut())?;
+        if let Some(failure) = streamed.as_mut().and_then(|body| body.end(&result)) {
+            return Err(failure);
+        }
         match evaluate(client, &mut ctx, attempt, &sent, result, last_cost) {
             Step::Done(outcome) => return outcome,
             Step::Retry { delay, cost, date } => {
@@ -285,11 +295,20 @@ fn transmit(
     client: &Client,
     ctx: &mut InterceptorContext<'_>,
     request: &HttpRequest,
+    streamed: Option<&mut Streamed<'_>>,
 ) -> Result<Result<HttpResponse, TransportError>, CallError> {
+    let transport = &client.components.http_client;
+    let Some(streamed) = streamed else {
+        if let Some(response) = short_circuit_transmit(client, ctx, request)? {
+            return Ok(Ok(response));
+        }
+        return Ok(transport.send(request, client.timeouts));
+    };
+    streamed.attempt();
     if let Some(response) = short_circuit_transmit(client, ctx, request)? {
-        return Ok(Ok(response));
+        return Ok(Ok(http_wire::give_over(response, streamed)));
     }
-    Ok(client.components.http_client.send(request, client.timeouts))
+    Ok(transport.send_into(request, client.timeouts, streamed))
 }
 
 /// `_update_retries_context`'s `ttl` (`Endpoint._calculate_ttl`): now,

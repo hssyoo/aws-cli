@@ -341,6 +341,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Default)]
 pub struct InMemoryTransport {
     script: Mutex<VecDeque<Result<HttpResponse, TransportError>>>,
+    /// The error each scripted response at the same position breaks off
+    /// with, once a sink took its body.
+    broken: Mutex<VecDeque<Option<TransportError>>>,
     sent: Mutex<Vec<(HttpRequest, Timeouts)>>,
 }
 
@@ -351,10 +354,18 @@ impl InMemoryTransport {
     /// Answers a later request with `response`.
     pub fn respond(&self, response: HttpResponse) {
         lock(&self.script).push_back(Ok(response));
+        lock(&self.broken).push_back(None);
     }
     /// Fails a later request with `error`.
     pub fn fail(&self, error: TransportError) {
         lock(&self.script).push_back(Err(error));
+        lock(&self.broken).push_back(None);
+    }
+    /// Answers a later request with `response`, whose body a sink that
+    /// takes it gets before the request fails with `error`.
+    pub fn break_off(&self, response: HttpResponse, error: TransportError) {
+        lock(&self.script).push_back(Ok(response));
+        lock(&self.broken).push_back(Some(error));
     }
     /// Every request sent so far, with its timeouts.
     pub fn sent(&self) -> Vec<(HttpRequest, Timeouts)> {
@@ -369,6 +380,27 @@ impl Transport for InMemoryTransport {
         timeouts: Timeouts,
     ) -> Result<HttpResponse, TransportError> {
         lock(&self.sent).push((request.clone(), timeouts));
+        lock(&self.broken).pop_front();
+        self.next()
+    }
+    fn send_into(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+        sink: &mut dyn http_wire::BodySink,
+    ) -> Result<HttpResponse, TransportError> {
+        lock(&self.sent).push((request.clone(), timeouts));
+        let broken = lock(&self.broken).pop_front().flatten();
+        let response = http_wire::give_over(self.next()?, sink);
+        match broken {
+            Some(error) => Err(error),
+            None => Ok(response),
+        }
+    }
+}
+
+impl InMemoryTransport {
+    fn next(&self) -> Result<HttpResponse, TransportError> {
         lock(&self.script).pop_front().unwrap_or_else(|| {
             Err(TransportError::Client {
                 reason: "the in-memory transport has no response left".to_owned(),
