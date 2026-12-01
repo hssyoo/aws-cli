@@ -9,9 +9,10 @@
 //! the bundle, through one [`Factory`] it hands both command stacks, so
 //! the `s3` commands' walk has every slot the model commands' walk has.
 use crate::{Clock, Credentials, LoadError, Runner};
-use http_wire::{Connector, HttpRequest, HttpResponse, Timeouts, Transport, TransportError};
+use http_wire::{Connector, HttpRequest, HttpResponse, Timeouts, Transport, TransportError, Trust};
 use serde_json::Value;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// One AWS API a provider calls: STS for assume-role and web identity, the
@@ -56,14 +57,58 @@ pub trait CredentialCache: Send + Sync + fmt::Debug {
     fn put(&self, key: &str, value: &Value);
 }
 
-/// What builds a command's [`Services`] from what only the command knows
-/// once its settings are resolved: the trust its client has, its
-/// environment `E` (the metadata sessions' proxies), and `--debug`.
+/// What a command knows once its settings are resolved, which its
+/// [`Services`] are built from: the trust its client has, its environment
+/// `E` (the metadata sessions' proxies), `--debug`, and its client's
+/// settings `C`, which a client of STS, SSO or SSO-OIDC inherits as
+/// botocore's `client_creator` clients inherit the session's.
+#[derive(Debug)]
+pub struct CommandInputs<'a, E, C> {
+    pub trust: Trust,
+    pub env: &'a E,
+    pub debug: bool,
+    pub settings: &'a C,
+}
+
+/// What builds a command's [`Services`] from its [`CommandInputs`].
 ///
-/// It is a function, not a finished bundle, because those inputs are the
+/// It is a builder, not a finished bundle, because the inputs are the
 /// command's: each stack calls the one the binary injects when its walk
-/// starts.
-pub type Factory<Trust, E> = fn(Trust, &E, bool) -> Services;
+/// starts. It is a closure so the binary can build it over what a
+/// service client needs (the model source, the transport factory), and
+/// fill the STS, SSO and SSO-OIDC slots with clients of them, without a
+/// change to this type or its callers.
+pub struct Factory<E, C>(Rc<Build<E, C>>);
+
+/// The closure a [`Factory`] holds.
+type Build<E, C> = dyn Fn(&CommandInputs<'_, E, C>) -> Services;
+
+impl<E, C> Factory<E, C> {
+    pub fn new(build: impl Fn(&CommandInputs<'_, E, C>) -> Services + 'static) -> Self {
+        Self(Rc::new(build))
+    }
+    /// A factory whose services reach no metadata service
+    /// ([`Services::offline`]).
+    pub fn offline() -> Self {
+        Self::new(|_| Services::offline())
+    }
+    /// The services of the command whose inputs are `inputs`.
+    pub fn services(&self, inputs: &CommandInputs<'_, E, C>) -> Services {
+        (self.0)(inputs)
+    }
+}
+
+impl<E, C> Clone for Factory<E, C> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<E, C> fmt::Debug for Factory<E, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Factory").finish_non_exhaustive()
+    }
+}
 
 /// The capabilities a walk of the chain has.
 ///

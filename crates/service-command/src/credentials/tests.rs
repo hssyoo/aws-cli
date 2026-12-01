@@ -14,11 +14,8 @@ fn files(config: &str) -> ParsedFiles {
     })
 }
 
-fn ambient() -> Selected {
-    Selected {
-        name: "default".into(),
-        explicit: false,
-    }
+fn ambient() -> Profile<'static> {
+    Profile::Ambient("default")
 }
 
 /// A connector whose sessions answer every request with `body` and note

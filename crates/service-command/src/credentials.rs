@@ -6,7 +6,8 @@
 //! so a provider with side effects, a `credential_process` above all, runs
 //! once, as on the Python route.
 //!
-//! The walk is the `credentials` crate's, the one the s3 commands make: the
+//! The walk is the `credentials` crate's [`Walk`], the one the s3 commands
+//! make: the
 //! container's endpoint and the instance metadata service are asked
 //! through the sessions [`::credentials::Services::metadata`] opens, on the
 //! CRT (`crt::transport::metadata`), which exist before the walk.
@@ -15,35 +16,13 @@ use cli_core::SnapshotEnv;
 use client::credentials::{
     ChainCredentials, CredentialError, CredentialSource, SigningCredentials,
 };
-use credentials::{Profile, Services};
+use credentials::{Profile, Services, Walk};
 use std::sync::OnceLock;
-
-/// The selected profile's name, and whether `--profile` selected it
-/// ([`cli_core::aws_profile::is_explicit`]), which skips the environment's
-/// keys; a profile `AWS_PROFILE` names does not.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Selected {
-    pub name: String,
-    pub explicit: bool,
-}
-
-impl Selected {
-    fn profile(&self) -> Profile<'_> {
-        if self.explicit {
-            Profile::Explicit(&self.name)
-        } else {
-            Profile::Ambient(&self.name)
-        }
-    }
-}
 
 /// botocore's chain, walked on the first request for credentials.
 #[derive(Debug)]
 pub struct LazyChain {
-    env: SnapshotEnv,
-    files: ParsedFiles,
-    profile: Selected,
-    services: Services,
+    walk: Walk,
     walked: OnceLock<Result<ChainCredentials, CredentialError>>,
 }
 
@@ -53,33 +32,24 @@ impl LazyChain {
     pub fn new(
         env: &SnapshotEnv,
         files: &ParsedFiles,
-        profile: Selected,
+        profile: Profile<'_>,
         services: Services,
     ) -> Self {
         Self {
-            env: ::credentials::environment(env),
-            files: files.clone(),
-            profile,
-            services,
+            walk: Walk::new(env, files, profile, services),
             walked: OnceLock::new(),
         }
     }
 
     fn walked(&self) -> &Result<ChainCredentials, CredentialError> {
         self.walked.get_or_init(|| {
-            ::credentials::default_resolver(
-                &self.env,
-                &self.files,
-                self.profile.profile(),
-                &self.services,
-            )
-            .and_then(|resolver| resolver.load_credentials())
-            .map(ChainCredentials::new)
-            .map_err(|error| CredentialError(error.to_string()))
+            self.walk
+                .walk()
+                .map(ChainCredentials::new)
+                .map_err(|error| CredentialError(error.to_string()))
         })
     }
 }
-
 impl CredentialSource for LazyChain {
     fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError> {
         self.walked().as_ref().map_err(Clone::clone)?.credentials()

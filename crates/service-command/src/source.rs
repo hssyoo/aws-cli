@@ -27,7 +27,7 @@ pub struct ServiceSource<'a> {
 }
 
 impl<'a> ServiceSource<'a> {
-    pub const fn new(
+    pub fn new(
         models: ModelSource<'a>,
         customizations: &'static [&'static Customization],
         embedded_trust: Option<&'static [u8]>,
@@ -38,7 +38,7 @@ impl<'a> ServiceSource<'a> {
             customizations,
             embedded_trust,
             versions,
-            services: offline,
+            services: crate::invoke::ServicesFactory::offline(),
             transport: crate::invoke::offline_transport,
             waiters: command::models::Cache::new(),
         }
@@ -172,21 +172,12 @@ impl ServiceSource<'_> {
             needs.service.clone().into_owned(),
             self.embedded_trust,
             self.versions,
-            self.services,
+            self.services.clone(),
         )
         .with_transport(self.transport)
         .with_query(query);
         Ok((invocation, needs))
     }
-}
-
-/// The services of a source the binary gave none: no metadata service.
-fn offline(
-    _: client::transport::Trust,
-    _: &cli_core::SnapshotEnv,
-    _: bool,
-) -> ::credentials::Services {
-    ::credentials::Services::offline()
 }
 
 /// Whether a client with `endpoints` reads the `s3` block's settings: its

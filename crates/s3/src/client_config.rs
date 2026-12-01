@@ -349,7 +349,7 @@ pub fn resolve_with_probe<E: EnvMap>(
 ) -> Result<ClientConfig, PythonReason> {
     let settings = inputs.settings();
     let mut config = ClientConfig::new(inputs.command);
-    config.settings = cli_core::client_config::start(&settings);
+    config.settings = cli_core::client_config::ClientSettings::new(settings.command);
     resolve_globals(&mut config.settings, inputs.globals)?;
     resolve_endpoint(&settings, &mut config)?;
     resolve_client_arguments(&settings, &mut config.settings)?;

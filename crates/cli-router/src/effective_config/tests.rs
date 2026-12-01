@@ -727,9 +727,10 @@ fn the_settings_check_fails_closed() {
 }
 
 /// Why the credential rows of `settings` are not the chain's table
-/// `providers`, if they are not: each key or variable a native provider
-/// reads must have a credentials row, each one only a provider the chain
-/// lacks reads must send the invocation to Python, no credential row may
+/// `providers`, if they are not: each key or variable a provider reads
+/// natively must have a credentials row, each one a provider refuses (a
+/// provider the chain lacks, or a native one's `refused`) must send the
+/// invocation to Python, no key may be both, no credential row may
 /// name anything no provider reads, a chain row's variable and key must be
 /// one provider's, and every credential row reaches every command with any
 /// value. The boto config provider's variable has no row:
@@ -743,18 +744,22 @@ fn credential_rows_mismatch(
     let names = |native: bool| -> BTreeSet<String> {
         providers
             .iter()
-            .filter(|info| info.native == native)
             .flat_map(|info| {
-                let keys = info.profile_keys.iter().map(|key| Source::Profile(key));
-                keys.chain(info.variables.iter().map(|name| Source::Env(name)))
+                let keys = info
+                    .profile_keys
+                    .iter()
+                    .map(|key| (Source::Profile(key), *key));
+                let variables = info.variables.iter().map(|name| (Source::Env(name), *name));
+                let read = move |(_, name): &(Source, &str)| info.reads_natively(name) == native;
+                keys.chain(variables).filter(read)
             })
-            .filter(|source| *source != Source::Env("BOTO_CONFIG"))
-            .map(|source| format!("{source:?}"))
+            .filter(|(source, _)| *source != Source::Env("BOTO_CONFIG"))
+            .map(|(source, _)| format!("{source:?}"))
             .collect()
     };
     let (native, python) = (names(true), names(false));
     if let Some(both) = native.intersection(&python).next() {
-        return Some(format!("{both} is read by a native and a missing provider"));
+        return Some(format!("{both} is read natively and refused"));
     }
     let credential = |support: Support| {
         support == CREDENTIALS_ROW || support == Support::Unsupported(PythonReason::CredentialForm)
@@ -805,38 +810,44 @@ fn the_credential_rows_are_the_chains_providers() {
     assert_eq!(mismatch, None);
 }
 
+/// A credential row reaching every command with any value.
+const fn row(source: Source, support: Support) -> Setting {
+    Setting {
+        source,
+        support,
+        matching: Match::Present,
+        scope: Scope::All,
+    }
+}
+
+/// The settings table without the rows for `sources`.
+fn without(sources: &[Source]) -> Vec<Setting> {
+    SETTINGS
+        .iter()
+        .copied()
+        .filter(|setting| !sources.contains(&setting.source))
+        .collect()
+}
+
 /// The check above attacked: each change below to the table or the rows
 /// must be caught.
 #[test]
 fn a_credential_row_out_of_step_with_the_chain_is_caught() {
     use credentials::chain::{PROVIDERS, ProviderInfo};
-    let row = |source, support| Setting {
-        source,
-        support,
-        matching: Match::Present,
-        scope: Scope::All,
-    };
-    let without = |source: Source| -> Vec<Setting> {
-        SETTINGS
-            .iter()
-            .copied()
-            .filter(|setting| setting.source != source)
-            .collect()
-    };
     let refused = Support::Unsupported(PythonReason::CredentialForm);
     let mut evasions: Vec<(&str, Vec<ProviderInfo>, Vec<Setting>)> = Vec::new();
     // 1. A native provider's key whose row is dropped.
     evasions.push((
         "dropped",
         PROVIDERS.to_vec(),
-        without(Source::Env("AWS_ACCOUNT_ID")),
+        without(&[Source::Env("AWS_ACCOUNT_ID")]),
     ));
     // 2. A native provider's key refused instead of honored.
-    let mut flipped = without(Source::Profile("credential_process"));
+    let mut flipped = without(&[Source::Profile("credential_process")]);
     flipped.push(row(Source::Profile("credential_process"), refused));
     evasions.push(("refused native key", PROVIDERS.to_vec(), flipped));
     // 3. A missing provider's key honored.
-    let mut honored = without(Source::Profile("role_arn"));
+    let mut honored = without(&[Source::Profile("role_arn")]);
     honored.push(row(Source::Profile("role_arn"), CREDENTIALS_ROW));
     evasions.push(("honored missing key", PROVIDERS.to_vec(), honored));
     // 4. A credential row for a key no provider reads.
@@ -852,14 +863,14 @@ fn a_credential_row_out_of_step_with_the_chain_is_caught() {
     }
     evasions.push(("ported, rows unchanged", ported, SETTINGS.to_vec()));
     // 6. A refusal narrowed to the s3 commands, so model commands run it.
-    let mut narrowed = without(Source::Profile("sso_session"));
+    let mut narrowed = without(&[Source::Profile("sso_session")]);
     narrowed.push(Setting {
         scope: Scope::S3,
         ..row(Source::Profile("sso_session"), refused)
     });
     evasions.push(("narrowed scope", PROVIDERS.to_vec(), narrowed));
     // 7. A refusal that only some values engage.
-    let mut partial = without(Source::Profile("mfa_serial"));
+    let mut partial = without(&[Source::Profile("mfa_serial")]);
     partial.push(Setting {
         matching: Match::Nonempty,
         ..row(Source::Profile("mfa_serial"), refused)
@@ -886,6 +897,63 @@ fn a_credential_row_out_of_step_with_the_chain_is_caught() {
             "{name} was not caught"
         );
     }
+}
+
+/// The per-key half of the check attacked: a provider's `refused` keys
+/// out of step with their rows must be caught, and the same tables with
+/// their rows brought into step must pass.
+#[test]
+fn a_refused_key_out_of_step_with_its_row_is_caught() {
+    use credentials::chain::{PROVIDERS, ProviderInfo};
+    let refused = Support::Unsupported(PythonReason::CredentialForm);
+    let mut evasions: Vec<(&str, Vec<ProviderInfo>, Vec<Setting>)> = Vec::new();
+    // 10. A key a native provider refuses, its row left honoring it.
+    let mut process_refused = PROVIDERS.to_vec();
+    for info in &mut process_refused {
+        if info.method == "custom-process" {
+            info.refused = &["credential_process"];
+        }
+    }
+    evasions.push((
+        "refused key honored",
+        process_refused.clone(),
+        SETTINGS.to_vec(),
+    ));
+    // 11. A partly native provider whose supported keys are left refusing.
+    // The keys it shares with web identity stay refused, so only the
+    // per-key check, not the intersection, can catch this.
+    let shared_and_mfa: &[&str] = &["role_arn", "role_session_name", "mfa_serial"];
+    let mut assume_role = PROVIDERS.to_vec();
+    for info in &mut assume_role {
+        if info.method == "assume-role" {
+            info.native = true;
+            info.refused = shared_and_mfa;
+        }
+    }
+    evasions.push((
+        "supported key refused",
+        assume_role.clone(),
+        SETTINGS.to_vec(),
+    ));
+    for (name, providers, settings) in evasions {
+        assert!(
+            credential_rows_mismatch(&providers, &settings).is_some(),
+            "{name} was not caught"
+        );
+    }
+    // Positive controls.
+    let mut flipped = without(&[Source::Profile("credential_process")]);
+    flipped.push(row(Source::Profile("credential_process"), refused));
+    assert_eq!(credential_rows_mismatch(&process_refused, &flipped), None);
+    let supported = [
+        "source_profile",
+        "credential_source",
+        "external_id",
+        "duration_seconds",
+    ];
+    let mut ported = without(&supported.map(Source::Profile));
+    ported.extend(supported.map(|key| row(Source::Profile(key), CREDENTIALS_ROW)));
+    assert_eq!(credential_rows_mismatch(&assume_role, &ported), None);
 }
 
 /// The validations botocore runs as it creates any client, an s3 command's

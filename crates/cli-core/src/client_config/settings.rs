@@ -48,10 +48,6 @@ pub struct ClientSettings {
     /// Whether any setting selects an endpoint URL for the service.
     pub endpoint_override: bool,
     pub agentic_callers: botocore_runtime::user_agent::Features,
-    /// The provider the credential chain is predicted to answer from
-    /// ([`CredentialSource::select`]). No native command's request reads it:
-    /// each names the provider its walk found.
-    pub credential_source: CredentialSource,
 }
 impl ClientSettings {
     /// The settings before any configuration is read, for `command`.
@@ -74,7 +70,6 @@ impl ClientSettings {
             execution_env: None,
             endpoint_override: false,
             agentic_callers: botocore_runtime::user_agent::Features::default(),
-            credential_source: CredentialSource::DefaultChain,
         }
     }
     /// The feature ids every client's requests register that the settings
@@ -160,7 +155,7 @@ impl<'a, E: EnvMap> SettingsInputs<'a, E> {
 pub fn resolve_settings<E: EnvMap>(
     inputs: &SettingsInputs<'_, E>,
 ) -> Result<ClientSettings, PythonReason> {
-    let mut settings = start(inputs);
+    let mut settings = ClientSettings::new(inputs.command);
     resolve_globals(&mut settings, inputs.globals)?;
     resolve_client_arguments(inputs, &mut settings)?;
     s3_addressing_style(inputs)?;
@@ -174,14 +169,6 @@ pub fn resolve_settings<E: EnvMap>(
         return Err(trust_reason(settings.trust.source));
     }
     Ok(settings)
-}
-/// The settings before any is read, with the provider the credential chain
-/// would answer from.
-pub fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings {
-    let mut settings = ClientSettings::new(inputs.command);
-    let profile = crate::aws_profile::chain_profile(inputs.env, inputs.globals.profile.as_deref());
-    settings.credential_source = CredentialSource::select(inputs.env, inputs.files, profile);
-    settings
 }
 /// The reads `ClientArgsCreator.compute_client_args` and the endpoint
 /// bridge make for every client, in [`Field::ALL`] order: the retry
