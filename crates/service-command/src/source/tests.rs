@@ -1,4 +1,5 @@
 use super::*;
+use cli_core::client_config::ClientSettings;
 
 /// A client reads the `s3` block's settings when its rule set takes S3's
 /// built-ins, as s3's and s3control's do and sts's does not.
@@ -34,12 +35,10 @@ fn a_bound_operation_needs_its_service_s_client() -> crate::testing::Result<()> 
 }
 
 fn debug_only(
-    _: client::transport::Trust,
-    _: &cli_core::SnapshotEnv,
-    debug: bool,
+    inputs: &::credentials::CommandInputs<'_, cli_core::SnapshotEnv, ClientSettings>,
 ) -> ::credentials::Services {
     let mut services = ::credentials::Services::offline();
-    services.prompter = debug.then(|| std::sync::Arc::new(Silent) as _);
+    services.prompter = inputs.debug.then(|| std::sync::Arc::new(Silent) as _);
     services
 }
 
@@ -71,7 +70,12 @@ fn prompts(services: Option<crate::invoke::ServicesFactory>) -> crate::testing::
             .invocation(*admitted, None)
             .map_err(|_| "not admitted")?;
         let env = cli_core::SnapshotEnv::default();
-        let services = (invocation.services)(client::transport::Trust::Platform, &env, true);
+        let services = invocation.services.services(&::credentials::CommandInputs {
+            trust: client::transport::Trust::Platform,
+            env: &env,
+            debug: true,
+            settings: &ClientSettings::new("zjson.ping"),
+        });
         Ok::<_, Box<dyn std::error::Error>>(services.prompter.is_some())
     })?
 }
@@ -80,7 +84,9 @@ fn prompts(services: Option<crate::invoke::ServicesFactory>) -> crate::testing::
 /// binary gives the source; a source given none builds the offline bundle.
 #[test]
 fn an_invocation_walks_with_its_source_s_services() -> crate::testing::Result<()> {
-    assert!(prompts(Some(debug_only))?);
+    assert!(prompts(Some(crate::invoke::ServicesFactory::new(
+        debug_only
+    )))?);
     assert!(!prompts(None)?);
     Ok(())
 }

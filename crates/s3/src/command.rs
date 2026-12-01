@@ -26,7 +26,7 @@ pub struct CommandContext<'a, E: EnvMap> {
     pub endpoint_rules: Option<&'a crate::endpoint_rules::Rules>,
     /// What builds the services the command's credential chain walks with,
     /// which the binary injects into both command stacks.
-    pub services: ::credentials::Factory<crt::runtime::Trust, E>,
+    pub services: crate::credentials::Factory<E>,
 }
 
 /// Captures runtime options before starting any CRT worker threads.
@@ -138,7 +138,12 @@ fn signing_credentials(
     let selected = context.globals.profile.as_deref();
     let name = aws_profile::chain_name(context.env, selected);
     let profile = ::credentials::Profile::selected(name, aws_profile::is_explicit(selected));
-    let services = (context.services)(command_trust(context), context.env, context.globals.debug);
+    let services = context.services.services(&::credentials::CommandInputs {
+        trust: command_trust(context),
+        env: context.env,
+        debug: context.globals.debug,
+        settings: &context.client.settings,
+    });
     let chain = Chain::walk(context.env, context.shared_files, profile, &services)
         .map_err(|error| failure(error.to_string()))?;
     logger.record(CREDENTIALS_LOGGER, &walked_line(chain.method(), name));

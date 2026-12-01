@@ -46,7 +46,9 @@ pub use profile::{ConfigProvider, SharedCredentialsProvider};
 #[doc(inline)]
 pub use refresh::{Clock, RefreshError, Refreshable};
 #[doc(inline)]
-pub use services::{CredentialCache, Factory, Prompter, RegionalClients, ServiceCall, Services};
+pub use services::{
+    CommandInputs, CredentialCache, Factory, Prompter, RegionalClients, ServiceCall, Services,
+};
 #[doc(inline)]
 pub use walk::Walk;
 

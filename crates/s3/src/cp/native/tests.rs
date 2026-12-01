@@ -91,7 +91,7 @@ fn a_recursive_download_prepares_its_raw_destination_before_normalizing() -> io:
     let files = awscli_config::ParsedFiles::parse(Default::default());
     let globals = Globals::default();
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -120,7 +120,7 @@ fn every_direction_rejects_empty_region_before_runtime_or_payload_access() {
         ..Default::default()
     };
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -162,7 +162,7 @@ fn malformed_endpoint_is_reported_before_any_transfer() -> io::Result<()> {
     };
     let payload = payload()?;
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -244,7 +244,7 @@ fn a_download_of_a_key_that_is_not_utf8_is_the_fatal_error() -> io::Result<()> {
     };
     let payload = payload()?;
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -324,7 +324,7 @@ fn recursive_boundaries_preserve_settings_normalization_and_sizing() {
     let mut client = crate::client_config::ClientConfig::new(crate::client_config::Command::Cp);
     client.target_gbps.value = 25.0;
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -424,7 +424,7 @@ fn unusable_recursive_roots_fail_before_creating_crt_runtime() -> io::Result<()>
     };
     let payload = payload()?;
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -535,7 +535,7 @@ fn recursive_connections_keep_the_floor_unless_the_cap_is_explicit() {
     ] {
         client.max_connections = Some(cap);
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -569,7 +569,7 @@ fn sized_recursive_request(
     let arguments = args("s3://bucket/prefix", "destination", true);
     let plan = cp_args::copy_plan(&arguments).expect("admitted");
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env,
         shared_files: &files,
         globals: &globals,
@@ -758,7 +758,7 @@ fn single_upload_requests_carry_the_key_destination_and_settings() {
     let globals = Globals::default();
     let client = crate::client_config::ClientConfig::new(crate::client_config::Command::Cp);
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -845,7 +845,7 @@ fn a_directory_single_upload_keeps_its_trailing_separator() -> io::Result<()> {
         std::env::temp_dir().join(format!("cp-directory-source-{}", std::process::id()));
     std::fs::create_dir_all(&directory)?;
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -1060,7 +1060,7 @@ fn single_download_requests_carry_the_settings_and_the_resolved_destination() ->
     let root = std::env::temp_dir().join(format!("cp-single-request-{}", std::process::id()));
     std::fs::create_dir_all(root.join("dir"))?;
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -1171,7 +1171,7 @@ fn ignored_settings_warn_once_before_request_rules_even_in_quiet_mode() -> io::R
         ..Default::default()
     };
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,
@@ -1245,7 +1245,7 @@ fn an_endpoint_rule_error_fails_the_single_download_after_the_warning() -> io::R
         ..Default::default()
     };
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals: &globals,

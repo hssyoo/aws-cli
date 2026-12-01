@@ -54,11 +54,16 @@
 //! sessions, on the refresh thread; the CRT's threads, which deliver the
 //! answers, never wait for one. Each wait ends at the service's configured
 //! timeout: see [`crt::http`].
+/// The credential chain's services bundle, and what a command builds them
+/// from, named here so the binary, which builds them for both command
+/// stacks, needs no `credentials` dependency.
+pub use ::credentials::{CommandInputs, Services};
 use ::credentials::{Credentials, LoadError, Loaded, Profile, RefreshError, Resolver};
-/// The credential chain's services bundle and what builds it, named here
-/// so the binary, which builds them for both command stacks, needs no
-/// `credentials` dependency.
-pub use ::credentials::{Factory, Services};
+
+/// What builds a command's credential services from its inputs, its
+/// client's settings among them: the binary's, shared with the model
+/// commands.
+pub type Factory<E> = ::credentials::Factory<E, cli_core::client_config::ClientSettings>;
 use awscli_config::ParsedFiles;
 use cli_core::EnvMap;
 use crt::credentials::{Delegate, Query, Source, View};
@@ -312,7 +317,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests;
 /// The services this crate's command tests walk with.
 #[cfg(test)]
-pub(crate) use tests::services as test_services;
+pub(crate) use tests::factory as test_services;
 /// The test walks other modules' tests make.
 #[cfg(test)]
 pub(crate) use tests::walk;

@@ -101,7 +101,7 @@ fn proxy_inputs_reach_options_for_the_selected_endpoint_scheme()
             ..Default::default()
         };
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -151,7 +151,7 @@ fn listing_endpoint_rule_errors_reach_the_general_handler_without_a_request()
             ..Default::default()
         };
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -180,7 +180,7 @@ fn refused_copy(
         ..Default::default()
     };
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env,
         shared_files: &files,
         globals: &globals,
@@ -283,7 +283,7 @@ fn bypass_resolution_distinguishes_configured_regions_from_the_sdk_default()
                 env.insert("NO_PROXY".to_owned(), "s3.amazonaws.com".to_owned());
             }
             let context = CommandContext {
-                services: crate::credentials::test_services,
+                services: crate::credentials::test_services(),
                 env: &env,
                 shared_files: &files,
                 globals: &globals,
@@ -403,7 +403,7 @@ fn client_proxy_bypass_uses_the_configured_client_host_for_each_scheme()
             ..Default::default()
         };
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -434,7 +434,7 @@ fn proxy_no_verify_peer_variable_changes_no_runtime_option()
     let options = |pairs: &[(&str, &str)]| {
         let env = cli_core::SnapshotEnv::from_pairs(pairs.iter().copied());
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -547,7 +547,7 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
     ]);
     let prepare = |env, client| {
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env,
             shared_files: &files,
             globals: &globals,
@@ -628,7 +628,7 @@ fn the_credentials_debug_line_names_the_walked_provider_without_secrets()
         };
         let client = ClientConfig::default();
         let ctx = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -742,7 +742,7 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
             ..ClientConfig::new(Command::Ls)
         };
         let context = crate::command::CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -758,16 +758,21 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
 }
 
 thread_local! {
-    /// The `--debug` of each walk [`recording`] built the services of.
-    static WALKS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The `--debug` and the client's command label of each walk
+    /// [`recording`] built the services of.
+    static WALKS: std::cell::RefCell<Vec<(bool, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn recording(
-    _: crt::runtime::Trust,
-    _: &std::collections::BTreeMap<String, String>,
-    debug: bool,
+    inputs: &crate::credentials::CommandInputs<
+        '_,
+        std::collections::BTreeMap<String, String>,
+        cli_core::client_config::ClientSettings,
+    >,
 ) -> ::credentials::Services {
-    WALKS.with(|walks| walks.borrow_mut().push(debug));
+    let walk = (inputs.debug, inputs.settings.command.clone());
+    WALKS.with(|walks| walks.borrow_mut().push(walk));
     ::credentials::Services::offline()
 }
 
@@ -789,7 +794,7 @@ fn the_chain_walks_with_the_services_the_context_injects() -> Result<(), Command
     for signing in [true, false] {
         client.settings.signing.value = signing;
         let context = CommandContext {
-            services: recording,
+            services: crate::credentials::Factory::new(recording),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -800,6 +805,9 @@ fn the_chain_walks_with_the_services_the_context_injects() -> Result<(), Command
         };
         signing_credentials(&context)?;
     }
-    assert_eq!(WALKS.with(|walks| walks.take()), [true]);
+    assert_eq!(
+        WALKS.with(|walks| walks.take()),
+        [(true, "s3.ls".to_owned())]
+    );
     Ok(())
 }

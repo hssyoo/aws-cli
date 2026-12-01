@@ -66,7 +66,7 @@ pub struct Host {
     pub models: Option<Result<SearchSource<'static>, SearchError>>,
     /// What builds the services the credential chain walks with, which the
     /// binary injects into both command stacks.
-    pub services: ::credentials::Factory<crt::runtime::Trust, SnapshotEnv>,
+    pub services: crate::credentials::Factory<SnapshotEnv>,
     /// The host's platform facts, probed only once resolved settings need
     /// them.
     pub probe: Rc<dyn Fn() -> Platform>,
@@ -81,7 +81,7 @@ impl Host {
         Self {
             payload: &[],
             models: None,
-            services: offline,
+            services: crate::credentials::Factory::offline(),
             probe: Rc::new(Platform::default),
             acquire_process_lock: Rc::new(|| true),
         }
@@ -104,10 +104,6 @@ impl std::fmt::Debug for Host {
             .field("payload", &self.payload.len())
             .finish_non_exhaustive()
     }
-}
-
-fn offline(_: crt::runtime::Trust, _: &SnapshotEnv, _: bool) -> ::credentials::Services {
-    ::credentials::Services::offline()
 }
 
 /// The `s3` commands' entry.
@@ -435,7 +431,7 @@ impl Invocation for S3Invocation {
             payload: self.host.payload,
             client,
             endpoint_rules: self.rules.as_ref(),
-            services: self.host.services,
+            services: self.host.services.clone(),
         };
         let logger = crt::debug::Logger::new(cx.globals.debug);
         if cx.globals.debug {
