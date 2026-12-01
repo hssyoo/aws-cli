@@ -823,4 +823,6 @@ mod legacy;
 mod ocp;
 
 #[cfg(test)]
+mod differential;
+#[cfg(test)]
 mod tests;
