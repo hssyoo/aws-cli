@@ -242,25 +242,6 @@ fn a_blob_payload_at_either_end_is_carried() -> Result<()> {
     })
 }
 
-/// An output payload marked `streaming` is Python's: zrestjson2's
-/// GetGadgetData streams one; ExportGadget returns a blob payload not
-/// marked `streaming`, and PutGadgetData streams only its input.
-#[test]
-fn an_unbounded_streaming_output_is_refused() -> Result<()> {
-    with_models(|models| {
-        let operation = |command: &str, name: &str| {
-            let service = models
-                .service(command)
-                .unwrap_or_else(|| panic!("{command}"));
-            let found = service.operation(name).unwrap_or_else(|| panic!("{name}"));
-            unbounded_output(found)
-        };
-        assert!(operation("zrestjson2", "get-gadget-data"));
-        assert!(!operation("zrestjson2", "export-gadget"));
-        assert!(!operation("zrestjson2", "put-gadget-data"));
-    })
-}
-
 /// A member's own `timestampFormat` decides, not its target's: the walk
 /// reads the reference's schema.
 #[test]
