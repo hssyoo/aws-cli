@@ -1127,3 +1127,78 @@ fn the_service_cut_declines_what_it_does_not_follow() -> TestResult {
     );
     Ok(())
 }
+
+/// [`resolve_rules`], which both client stacks run: an endpoint with its
+/// auth schemes; a rule's error and the provider's own, as the rule set
+/// gives them; and what the client leaves to Python, an evaluation
+/// botocore raises another exception on and an endpoint with headers.
+#[test]
+fn one_resolution_gives_an_endpoint_an_error_or_a_refusal() -> TestResult {
+    let partitions = Partitions::decode(PARTITIONS.as_bytes())?;
+    let parsed = Program::decode(PARSED.as_bytes())?;
+    let outcome = |program: &Program, params: &EndpointParams| {
+        resolve_rules(program, &partitions, params.iter())
+    };
+    let Ok(Resolution::Endpoint(endpoint)) = outcome(&parsed, &region("us-west-2")) else {
+        return Err("no endpoint".into());
+    };
+    assert_eq!(endpoint.url, "https://zjson.us-west-2.example.com");
+    assert_eq!(
+        endpoint.auth_schemes[0].signing_name.as_deref(),
+        Some("zjson")
+    );
+    let mut wrong = region("us-west-2");
+    wrong.set("Endpoint", ParamValue::Boolean(true));
+    assert_eq!(
+        outcome(&parsed, &wrong),
+        Ok(Resolution::Error(
+            "Value (Endpoint) is the wrong type. Must be <class 'str'>.".into()
+        ))
+    );
+    let mut userinfo = region("us-west-2");
+    userinfo.set("Endpoint", ParamValue::String("http://u@localhost".into()));
+    assert_eq!(outcome(&parsed, &userinfo), Err(Unsupported::EndpointData));
+    let error = Program::decode(
+        br#"{"version": "1.0", "parameters": {}, "rules": [{"conditions": [],
+            "type": "error", "error": "Invalid region in ARN: `a$b` (invalid DNS name)"}]}"#,
+    )?;
+    assert_eq!(
+        outcome(&error, &region("us-west-2")),
+        Ok(Resolution::Error(
+            "Invalid region in ARN: `a$b` (invalid DNS name)".into()
+        ))
+    );
+    let headers = Program::decode(
+        br#"{"version": "1.0", "parameters": {}, "rules": [{"conditions": [],
+            "type": "endpoint", "endpoint": {"url": "https://h", "headers": {"a": ["b"]}}}]}"#,
+    )?;
+    assert_eq!(
+        outcome(&headers, &region("us-west-2")),
+        Err(Unsupported::EndpointHeaders)
+    );
+    Ok(())
+}
+
+/// `ruleset_error_to_botocore_exception`: an invalid ARN region for every
+/// service, then the service's own translations, an exact message before
+/// the prefix that would also match it.
+#[test]
+fn rule_errors_are_botocore_s_exceptions() {
+    const TABLE: [RuleTranslation; 2] = [
+        RuleTranslation::exact("Old: whole", "Exact: "),
+        RuleTranslation::prefix("Old:", "Prefixed: "),
+    ];
+    let arn = "Invalid region in ARN: `us-we$t-2` (invalid DNS name)";
+    let label = "Invalid host label to be bound to the hostname of the endpoint: \"us-we$t-2\".";
+    for table in [&TABLE[..], &[]] {
+        assert_eq!(rule_error_text(arn, table), label);
+        assert_eq!(rule_error_text("Other", table), "Other");
+        assert_eq!(rule_error_text("old: case", table), "old: case");
+    }
+    assert_eq!(rule_error_text("Old: whole", &TABLE), "Exact: Old: whole");
+    assert_eq!(
+        rule_error_text("Old: whole!", &TABLE),
+        "Prefixed: Old: whole!"
+    );
+    assert_eq!(rule_error_text("Old: whole", &[]), "Old: whole");
+}

@@ -212,7 +212,7 @@ impl EndpointData {
     }
     /// The decoded rule set and partitions, the rule set first, so a rule
     /// set that fails reports before its partitions.
-    fn decoded(&self) -> Result<(&Program, &Partitions), &DecodeError> {
+    pub(crate) fn decoded(&self) -> Result<(&Program, &Partitions), &DecodeError> {
         fn get<T>(
             cell: &Decoded<T>,
             decode: impl FnOnce() -> Result<T, DecodeError>,
@@ -764,53 +764,67 @@ impl ResolvedEndpoint {
 ///
 /// # Errors
 /// `EndpointResolutionError`, with botocore's message, for an error rule
-/// or a provider error; botocore's `InvalidHostLabelError` for one that
-/// names an invalid region in an ARN (`ruleset_error_to_botocore_exception`);
-/// [`Unsupported::EndpointData`] for a document the engine cannot decode
-/// or an evaluation it leaves to Python.
+/// or a provider error, as [`rule_error_text`] translates it for every
+/// service; [`Unsupported`] for a document the engine cannot decode, or as
+/// [`resolve_rules`] leaves a resolution to Python.
 pub fn resolve(
     data: &EndpointData,
     params: &EndpointParams,
 ) -> Result<ResolvedEndpoint, CallError> {
-    match evaluate(data, params.iter())? {
-        // The client sends no endpoint headers (only s3control's rule set
-        // returns any today), so a resolution with them is Python's.
-        Outcome::Endpoint(endpoint) if !endpoint.headers.is_empty() => {
-            Err(CallError::Unsupported(Unsupported::EndpointHeaders))
-        }
-        Outcome::Endpoint(endpoint) => Ok(ResolvedEndpoint {
-            auth_schemes: auth_schemes(&endpoint.properties),
-            url: endpoint.url,
-        }),
-        Outcome::Error(message) => Err(CallError::Endpoint(rule_error_text(&message))),
-    }
-}
-
-/// `EndpointProvider.resolve_endpoint(**params)`: `data`'s rule set
-/// evaluated for `params`, each bound by name; a name the rule set does
-/// not declare is dropped, and a name given twice takes its last value.
-///
-/// # Errors
-/// As [`resolve`]: botocore's provider error, or a document or evaluation
-/// left to Python.
-pub(crate) fn evaluate<'a>(
-    data: &EndpointData,
-    params: impl IntoIterator<Item = (&'a str, &'a ParamValue)>,
-) -> Result<Outcome, CallError> {
     let (program, partitions) = data
         .decoded()
         .map_err(|_| CallError::Unsupported(Unsupported::EndpointData))?;
-    evaluate_rules(program, partitions, params).map_err(|error| {
-        if error.is_unsupported() {
-            CallError::Unsupported(Unsupported::EndpointData)
-        } else {
-            CallError::Endpoint(rule_error_text(error.detail()))
-        }
-    })
+    match resolve_rules(program, partitions, params.iter()).map_err(CallError::Unsupported)? {
+        Resolution::Endpoint(endpoint) => Ok(endpoint),
+        Resolution::Error(message) => Err(CallError::Endpoint(rule_error_text(&message, &[]))),
+    }
 }
 
-/// [`evaluate`] over a rule set and partitions already decoded, which the
-/// s3 commands hold for a command's every request.
+/// What a rule set gives a call's parameters that the client can send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// The endpoint, whose auth schemes give its signing context
+    /// ([`ResolvedEndpoint::signing_context`]).
+    Endpoint(ResolvedEndpoint),
+    /// The message of the error rule the parameters reach, or of the
+    /// provider's own `EndpointResolutionError`, as the rule set gives it:
+    /// botocore raises it as [`rule_error_text`] translates it.
+    Error(String),
+}
+
+/// `EndpointProvider.resolve_endpoint(**params)` over a rule set and
+/// partitions already decoded: the one resolution both client stacks run,
+/// the model client's [`resolve`] and the s3 commands, which hold the
+/// decoded documents for a command's every request. Each parameter is
+/// bound by name; a name the rule set does not declare is dropped, and a
+/// name given twice takes its last value.
+///
+/// # Errors
+/// What the client leaves to Python: [`Unsupported::EndpointData`] for an
+/// evaluation botocore's provider raises another exception on
+/// ([`EvalError::is_unsupported`]), and [`Unsupported::EndpointHeaders`]
+/// for an endpoint with headers, which the client does not send (only
+/// s3control's rule set returns any today).
+pub fn resolve_rules<'a>(
+    program: &Program,
+    partitions: &Partitions,
+    params: impl IntoIterator<Item = (&'a str, &'a ParamValue)>,
+) -> Result<Resolution, Unsupported> {
+    match evaluate_rules(program, partitions, params) {
+        Ok(Outcome::Endpoint(endpoint)) if !endpoint.headers.is_empty() => {
+            Err(Unsupported::EndpointHeaders)
+        }
+        Ok(Outcome::Endpoint(endpoint)) => Ok(Resolution::Endpoint(ResolvedEndpoint {
+            auth_schemes: auth_schemes(&endpoint.properties),
+            url: endpoint.url,
+        })),
+        Ok(Outcome::Error(message)) => Ok(Resolution::Error(message)),
+        Err(error) if error.is_unsupported() => Err(Unsupported::EndpointData),
+        Err(error) => Ok(Resolution::Error(error.detail().to_owned())),
+    }
+}
+
+/// The engine's evaluation of a decoded rule set for `params`.
 ///
 /// # Errors
 /// botocore's provider error, or an evaluation the engine leaves to
@@ -839,16 +853,63 @@ fn eval_value(value: &ParamValue) -> EvalValue {
     }
 }
 
-/// `ruleset_error_to_botocore_exception` for every service: an invalid
-/// region in an ARN is `InvalidHostLabelError`; any other message is
-/// `EndpointResolutionError`'s, as given.
-fn rule_error_text(message: &str) -> String {
-    match message.strip_prefix("Invalid region in ARN: ") {
-        Some(rest) => {
-            let label = rest.split('`').nth(1).unwrap_or(message);
-            format!("Invalid host label to be bound to the hostname of the endpoint: \"{label}\".")
+/// `ruleset_error_to_botocore_exception`: the `str()` of the exception
+/// botocore raises for the rule error `message`. An invalid region in an
+/// ARN is `InvalidHostLabelError` for every service; then the first of the
+/// service's own `translations` that matches gives its exception's format;
+/// any other message is `EndpointResolutionError`'s, as given.
+///
+/// The model client gives no service translations yet: its S3 and
+/// s3control rule errors keep `EndpointResolutionError`'s text.
+pub fn rule_error_text(message: &str, translations: &[RuleTranslation]) -> String {
+    if let Some(rest) = message.strip_prefix("Invalid region in ARN: ") {
+        let label = rest.split('`').nth(1).unwrap_or(message);
+        return format!(
+            "Invalid host label to be bound to the hostname of the endpoint: \"{label}\"."
+        );
+    }
+    let prefix = translations
+        .iter()
+        .find(|translation| translation.matches(message))
+        .map_or("", |translation| translation.format_prefix);
+    format!("{prefix}{message}")
+}
+
+/// One of a service's rule messages botocore translates into an older
+/// exception (`ruleset_error_to_botocore_exception`): the message, or a
+/// prefix of it, and the `str()` of the exception's `fmt` before the
+/// message. An exact entry precedes the prefix entry that would also
+/// match it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuleTranslation {
+    whole: bool,
+    text: &'static str,
+    format_prefix: &'static str,
+}
+
+impl RuleTranslation {
+    /// The message `text`, as `msg == text` tests it.
+    pub const fn exact(text: &'static str, format_prefix: &'static str) -> Self {
+        Self {
+            whole: true,
+            text,
+            format_prefix,
         }
-        None => message.to_owned(),
+    }
+    /// A message starting with `text`, as `msg.startswith(text)` tests it.
+    pub const fn prefix(text: &'static str, format_prefix: &'static str) -> Self {
+        Self {
+            whole: false,
+            text,
+            format_prefix,
+        }
+    }
+    fn matches(&self, message: &str) -> bool {
+        if self.whole {
+            message == self.text
+        } else {
+            message.starts_with(self.text)
+        }
     }
 }
 
