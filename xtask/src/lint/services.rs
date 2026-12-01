@@ -14,10 +14,8 @@ use super::{Diagnostic, Report, Rule, TaskError, lexical_tokens, read_source, to
 use std::path::Path;
 
 /// The generic code, relative to the repository root: whole crates, and
-/// of `cli-router` the generic model-command path and the settings both
-/// paths share. `cli-router/src/lib.rs` is outside: it holds the s3
-/// commands' own path (`S3_SERVICE`), which stays until s3 joins the
-/// generic one.
+/// of `cli-router` the router itself, its global options, the generic
+/// model-command path and the settings both paths share.
 const SCOPE: &[&str] = &[
     "crates/model/src",
     "crates/client/src",
@@ -27,6 +25,8 @@ const SCOPE: &[&str] = &[
     "crates/service-errors/src",
     "crates/cli-core/src",
     "crates/process/src",
+    "crates/cli-router/src/lib.rs",
+    "crates/cli-router/src/globals.rs",
     "crates/cli-router/src/generic.rs",
     "crates/cli-router/src/effective_config.rs",
     "crates/cli-router/src/effective_config",
