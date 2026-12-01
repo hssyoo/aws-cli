@@ -65,7 +65,7 @@ fn request(target: &str, headers: &[(&str, &str)], body: &str) -> Value {
 /// and prints and sends nothing.
 fn run_of(id: &str, fields: Value) -> Result<Capture, TaskError> {
     let mut value = json!({"id": id, "side": "a", "exit": 0, "timed_out": false,
-                           "stdout": "", "stderr": "", "requests": []});
+                           "stdout": "", "stderr": "", "requests": [], "files": []});
     if let (Some(value), Some(fields)) = (value.as_object_mut(), fields.as_object()) {
         value.extend(fields.clone());
     }

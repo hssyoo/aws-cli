@@ -420,16 +420,17 @@ fn an_os_error_reads_as_python_s() {
 }
 
 thread_local! {
-    /// The `--debug` of each walk [`recording`] built the services of.
-    static WALKS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The `--debug` and the client's command label of each walk
+    /// [`recording`] built the services of.
+    static WALKS: std::cell::RefCell<Vec<(bool, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn recording(
-    _: client::transport::Trust,
-    _: &cli_core::SnapshotEnv,
-    debug: bool,
+    inputs: &::credentials::CommandInputs<'_, cli_core::SnapshotEnv, ClientSettings>,
 ) -> ::credentials::Services {
-    WALKS.with(|walks| walks.borrow_mut().push(debug));
+    let walk = (inputs.debug, inputs.settings.command.clone());
+    WALKS.with(|walks| walks.borrow_mut().push(walk));
     ::credentials::Services::offline()
 }
 
@@ -458,8 +459,11 @@ fn the_chain_walks_with_the_injected_services() -> crate::testing::Result<()> {
             output: run.output.as_ref(),
             stdout_is_tty: false,
         };
-        credentials(&preflight, None, recording);
+        credentials(&preflight, None, &ServicesFactory::new(recording));
     }
-    assert_eq!(WALKS.with(|walks| walks.take()), [true]);
+    assert_eq!(
+        WALKS.with(|walks| walks.take()),
+        [(true, run.settings.command.clone())]
+    );
     Ok(())
 }

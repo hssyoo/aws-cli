@@ -101,7 +101,7 @@ fn proxy_inputs_reach_options_for_the_selected_endpoint_scheme()
             ..Default::default()
         };
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -151,7 +151,7 @@ fn listing_endpoint_rule_errors_reach_the_general_handler_without_a_request()
             ..Default::default()
         };
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -180,7 +180,7 @@ fn refused_copy(
         ..Default::default()
     };
     let context = CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env,
         shared_files: &files,
         globals: &globals,
@@ -283,7 +283,7 @@ fn bypass_resolution_distinguishes_configured_regions_from_the_sdk_default()
                 env.insert("NO_PROXY".to_owned(), "s3.amazonaws.com".to_owned());
             }
             let context = CommandContext {
-                services: crate::credentials::test_services,
+                services: crate::credentials::test_services(),
                 env: &env,
                 shared_files: &files,
                 globals: &globals,
@@ -403,7 +403,7 @@ fn client_proxy_bypass_uses_the_configured_client_host_for_each_scheme()
             ..Default::default()
         };
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -434,7 +434,7 @@ fn proxy_no_verify_peer_variable_changes_no_runtime_option()
     let options = |pairs: &[(&str, &str)]| {
         let env = cli_core::SnapshotEnv::from_pairs(pairs.iter().copied());
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -547,7 +547,7 @@ fn a_signing_client_walks_the_credential_chain_as_it_is_prepared()
     ]);
     let prepare = |env, client| {
         let context = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env,
             shared_files: &files,
             globals: &globals,
@@ -628,7 +628,7 @@ fn the_credentials_debug_line_names_the_walked_provider_without_secrets()
         };
         let client = ClientConfig::default();
         let ctx = CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -742,7 +742,7 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
             ..ClientConfig::new(Command::Ls)
         };
         let context = crate::command::CommandContext {
-            services: crate::credentials::test_services,
+            services: crate::credentials::test_services(),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -758,16 +758,21 @@ fn only_an_embedded_trust_takes_the_payload_bundle() {
 }
 
 thread_local! {
-    /// The `--debug` of each walk [`recording`] built the services of.
-    static WALKS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The `--debug` and the client's command label of each walk
+    /// [`recording`] built the services of.
+    static WALKS: std::cell::RefCell<Vec<(bool, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn recording(
-    _: crt::runtime::Trust,
-    _: &std::collections::BTreeMap<String, String>,
-    debug: bool,
+    inputs: &crate::credentials::CommandInputs<
+        '_,
+        std::collections::BTreeMap<String, String>,
+        cli_core::client_config::ClientSettings,
+    >,
 ) -> ::credentials::Services {
-    WALKS.with(|walks| walks.borrow_mut().push(debug));
+    let walk = (inputs.debug, inputs.settings.command.clone());
+    WALKS.with(|walks| walks.borrow_mut().push(walk));
     ::credentials::Services::offline()
 }
 
@@ -789,7 +794,7 @@ fn the_chain_walks_with_the_services_the_context_injects() -> Result<(), Command
     for signing in [true, false] {
         client.settings.signing.value = signing;
         let context = CommandContext {
-            services: recording,
+            services: crate::credentials::Factory::new(recording),
             env: &env,
             shared_files: &files,
             globals: &globals,
@@ -800,6 +805,94 @@ fn the_chain_walks_with_the_services_the_context_injects() -> Result<(), Command
         };
         signing_credentials(&context)?;
     }
-    assert_eq!(WALKS.with(|walks| walks.take()), [true]);
+    assert_eq!(
+        WALKS.with(|walks| walks.take()),
+        [(true, "s3.ls".to_owned())]
+    );
     Ok(())
+}
+
+/// A rule set that answers every bucket with endpoint headers, which no
+/// client sends.
+const HEADERS_RULES: &str = concat!(
+    r#"{"version":"1.0","#,
+    r#""parameters":{"Region":{"type":"String","builtIn":"AWS::Region"}},"#,
+    r#""rules":[{"conditions":[],"type":"endpoint","#,
+    r#""endpoint":{"url":"https://h.example","headers":{"x-amz-a":["b"]}}}]}"#,
+);
+
+/// One endpoint outcome, one verdict: for a rule set and parameters the
+/// client leaves to Python, the s3 commands' admission refuses with the
+/// reason a model command names for the model client's resolution of the
+/// same parameters (`client::endpoint::resolve`; `endpoint_data` and
+/// `endpoint_headers` in `service_command::admit::reason`). The shipped
+/// rule set reads an endpoint with userinfo with `parseURL`, which the
+/// engine leaves to Python; a data-path rule set gives headers.
+#[test]
+#[cfg_attr(miri, ignore = "reads the payload and a directory")]
+fn s3_and_the_model_client_leave_the_same_endpoints_to_python()
+-> Result<(), Box<dyn std::error::Error>> {
+    use client::admission::Unsupported;
+    let bytes = payload()?;
+    let view = pyload::View::new(&bytes)?;
+    let dir = std::env::temp_dir().join(format!("s3-verdicts-{}", std::process::id()));
+    let version = dir.join("s3").join("2006-03-01");
+    std::fs::create_dir_all(&version)?;
+    std::fs::write(version.join("endpoint-rule-set-1.json"), HEADERS_RULES)?;
+    let cases = [
+        (
+            None,
+            Some("http://user@localhost:4566"),
+            Unsupported::EndpointData,
+            PythonReason::EndpointData,
+        ),
+        (
+            Some(dir.as_os_str()),
+            None,
+            Unsupported::EndpointHeaders,
+            PythonReason::EndpointHeaders,
+        ),
+    ];
+    let outcome = cases
+        .into_iter()
+        .try_for_each(|(data_path, endpoint, refusal, reason)| {
+            let source =
+                model::search::SearchSource::for_cli(view, data_path, &|path| Some(path.to_vec()))?;
+            let rules = crate::endpoint_rules::Rules::load(&source, "s3")?;
+            let files = awscli_config::ParsedFiles::parse(Default::default());
+            let globals = cli_core::command::Globals {
+                region: Some("us-west-2".into()),
+                endpoint_url: endpoint.map(str::to_owned),
+                ..Default::default()
+            };
+            let s3 = EndpointInputs {
+                env: &std::collections::BTreeMap::<String, String>::new(),
+                shared_files: &files,
+                globals: &globals,
+                client: &ClientConfig::new(Command::Ls),
+                rules: &rules,
+            }
+            .admit(&[Some("bucket")]);
+            let model = model::shapes::Model::load(&source, "s3")?;
+            let data =
+                client::endpoint::EndpointData::load(&source, "s3", model.schema().service())?;
+            let mut params = client::endpoint::EndpointParams::default();
+            let options = crate::endpoint::Options {
+                endpoint,
+                ..Default::default()
+            };
+            for (name, value) in crate::endpoint::parameters("us-west-2", Some("bucket"), options) {
+                params.set(name, value);
+            }
+            let model_client = match client::endpoint::resolve(&data, &params) {
+                Err(client::error::CallError::Unsupported(unsupported)) => Some(unsupported),
+                _ => None,
+            };
+            assert_eq!(model_client.as_ref(), Some(&refusal), "{endpoint:?}");
+            assert_eq!(s3, Err(reason), "{endpoint:?}");
+            assert_eq!(s3.err(), model_client.as_ref().map(python_reason));
+            Ok::<_, Box<dyn std::error::Error>>(())
+        });
+    std::fs::remove_dir_all(&dir)?;
+    outcome
 }

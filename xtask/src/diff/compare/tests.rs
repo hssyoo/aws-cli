@@ -29,6 +29,7 @@ fn outcome<'a>(stdout: &'a str, requests: Vec<Normal>) -> Outcome<'a> {
         stdout: stdout.as_bytes(),
         stderr: b"",
         connects: &[],
+        files: &[],
         requests,
         metadata: Vec::new(),
     }
@@ -346,4 +347,75 @@ fn excerpts_are_cut() {
     assert_eq!(token_key("cfg/retry-mode#standard"), "cfg/retry-mode");
     assert_eq!(token_key("md/arch"), "md/arch");
     assert_eq!(token_key("Mozilla"), "Mozilla");
+}
+
+fn entry(path: &str, kind: &str, content: &[u8]) -> File {
+    File {
+        path: path.to_owned(),
+        kind: kind.to_owned(),
+        content: content.to_vec(),
+    }
+}
+
+fn with_files<'a>(files: &'a [File]) -> Outcome<'a> {
+    Outcome {
+        files,
+        ..outcome("", Vec::new())
+    }
+}
+
+/// Each way two runs' working directories can differ is named, and the
+/// same entries name nothing: the self-attack of the outfile capture.
+#[test]
+fn files_differ_by_entry_kind_and_content() {
+    let same = [entry("out.bin", "file", b"payload")];
+    assert!(named(&with_files(&same), &with_files(&same)).is_empty());
+    let cases: [(&[File], &[File], &str); 8] = [
+        // One byte of a file's content.
+        (
+            &[entry("out.bin", "file", b"payload")],
+            &[entry("out.bin", "file", b"paylaod")],
+            "file:out.bin:",
+        ),
+        // Bytes that are no text.
+        (
+            &[entry("out.bin", "file", b"\xff\x00")],
+            &[entry("out.bin", "file", b"\xff\x01")],
+            "file:out.bin:",
+        ),
+        // A JSON document's member.
+        (
+            &[entry("out.json", "file", br#"{"a":1}"#)],
+            &[entry("out.json", "file", br#"{"a":2}"#)],
+            "file:out.json:$.a",
+        ),
+        // A file one side never wrote, even an empty one.
+        (
+            &[entry("out.bin", "file", b"")],
+            &[],
+            "file:out.bin:missing",
+        ),
+        (&[], &[entry("out.bin", "file", b"")], "file:out.bin:extra"),
+        // A directory left empty.
+        (&[entry("dir", "dir", b"")], &[], "file:dir:missing"),
+        // The same bytes as a symlink's target and as a file.
+        (
+            &[entry("out.bin", "symlink", b"x")],
+            &[entry("out.bin", "file", b"x")],
+            "file:out.bin:kind",
+        ),
+        // A file in a subdirectory, by its full path.
+        (
+            &[entry("d/out.bin", "file", b"1")],
+            &[entry("d/out.bin", "file", b"2")],
+            "file:d/out.bin:",
+        ),
+    ];
+    for (a, b, expected) in cases {
+        let found = named(&with_files(a), &with_files(b));
+        assert!(
+            !found.is_empty() && found.iter().all(|name| name.starts_with(expected)),
+            "{expected}: {found:?}"
+        );
+    }
 }

@@ -137,8 +137,15 @@ pub fn load(root: &Path, files: &[PathBuf], filter: Option<&str>) -> Result<Vec<
 /// Sets each row's `refusal` from `text`, the refusal list: one
 /// `<id>\t<reason>` per line, `#` lines and blanks skipped, each id once,
 /// each reason plain. When `whole`, the rows are the whole corpus, and an
-/// entry naming no row fails, so the list cannot keep a row that left.
-pub fn apply_refusals(rows: &mut [Row], text: &str, whole: bool) -> Result<(), TaskError> {
+/// entry naming no row fails, so the list cannot keep a row that left;
+/// an entry naming a row of `elsewhere` (the nightly corpus's ids, when a
+/// run leaves it out) names a row, though not one of `rows`.
+pub fn apply_refusals(
+    rows: &mut [Row],
+    text: &str,
+    whole: bool,
+    elsewhere: &BTreeSet<String>,
+) -> Result<(), TaskError> {
     let mut refusals = BTreeMap::new();
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() || line.starts_with('#') {
@@ -160,7 +167,7 @@ pub fn apply_refusals(rows: &mut [Row], text: &str, whole: bool) -> Result<(), T
     for row in rows.iter_mut() {
         row.refusal = refusals.remove(row.id.as_str()).map(str::to_owned);
     }
-    if whole && let Some(id) = refusals.keys().next() {
+    if whole && let Some(id) = refusals.keys().find(|id| !elsewhere.contains(**id)) {
         return Err(deps::error(format!(
             "refusals.tsv names {id}, which no corpus row has; remove it"
         )));

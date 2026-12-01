@@ -58,7 +58,6 @@ dependencies = [
  "awscli-argparse",
  "awscli-config",
  "botocore-runtime",
- "credentials",
  "libc",
  "process",
  "pyload",
@@ -337,7 +336,6 @@ dependencies = [
  "numa",
  "pyload",
  "pytext",
- "serde_json",
  "timestamp",
 ]
 

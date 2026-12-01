@@ -3,12 +3,13 @@
 //!
 //! [`PROVIDERS`] is what the rest of the CLI asks about the chain instead
 //! of restating it. [`crate::default_resolver`] builds the native
-//! providers in this order, the router's credential rows are those of the
-//! keys each provider reads (Honored for a native provider, a Python
-//! refusal for one this crate lacks), and the predicted provider
-//! ([`crate::CredentialSource`]) names native providers only.
+//! providers in this order, and the router's credential rows are those of
+//! the keys each provider reads: Honored for a key a native provider reads
+//! natively, a Python refusal for one any provider refuses, whether its
+//! provider is missing or lists it as `refused`.
 //! Tests hold each of those to this table, so porting a provider starts
-//! by setting its `native` here. A native provider also declares the
+//! by setting its `native` here, with the keys it does not read yet in
+//! its `refused`. A native provider also declares the
 //! User-Agent feature ids it registers when it answers, which the client
 //! adds for the identity's method.
 
@@ -23,10 +24,15 @@ pub struct ProviderInfo {
     pub profile_keys: &'static [&'static str],
     /// The environment variables it reads.
     pub variables: &'static [&'static str],
-    /// Whether this crate has the provider, complete. The CLI hands an
-    /// invocation that sets any of a provider's keys or variables to
-    /// Python unless it is.
+    /// Whether this crate has the provider: [`crate::default_resolver`]
+    /// asks it. The CLI hands an invocation that sets any of a provider's
+    /// keys or variables to Python unless the provider
+    /// [reads it natively](Self::reads_natively).
     pub native: bool,
+    /// The keys and variables of a native provider that it does not read
+    /// yet, which refuse as a missing provider's do. Empty for a missing
+    /// provider, all of whose keys refuse.
+    pub refused: &'static [&'static str],
     /// Whether finding credentials can mean asking a service over the
     /// network: a metadata service, or an AWS API.
     pub remote: bool,
@@ -141,6 +147,7 @@ const fn native(
         profile_keys,
         variables,
         native: true,
+        refused: &[],
         remote,
         features,
     }
@@ -158,8 +165,17 @@ const fn python(
         profile_keys,
         variables,
         native: false,
+        refused: &[],
         remote,
         features: &[],
+    }
+}
+
+impl ProviderInfo {
+    /// Whether the provider reads `name`, one of its keys or variables,
+    /// natively: it is native and does not refuse the name.
+    pub fn reads_natively(&self, name: &str) -> bool {
+        self.native && !self.refused.contains(&name)
     }
 }
 

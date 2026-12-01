@@ -135,8 +135,6 @@ fn client(case: &Json) -> Result<(Client, Arc<InMemoryTransport>)> {
         .as_u64()
         .map(|attempts| Resolved::new(attempts, SettingSource::Profile("max_attempts")));
     client_settings.endpoint_override = endpoint_url.is_some();
-    // The oracle's keys are in the environment.
-    client_settings.credential_source = cli_core::command::CredentialSource::Environment;
     let client = facade::client_case(ClientCase {
         service: service.to_owned(),
         model,

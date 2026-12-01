@@ -1,12 +1,19 @@
 use super::*;
+use client::endpoint::ParamValue;
 mod native;
 /// The scheme botocore signs with is read as the client reads it: the
 /// first scheme it knows, whose region is the signing region; only SigV4
 /// for `s3` signs natively.
 #[test]
 fn signing_scheme_and_optional_region() -> Result<(), serde_json::Error> {
-    let parse =
-        |text: &str| serde_json::from_str(text).map(|value| signing_region("https://h", &value));
+    let parse = |text: &str| {
+        serde_json::from_str(text).map(|value| {
+            signing_region(&ResolvedEndpoint {
+                url: "https://h".into(),
+                auth_schemes: client::endpoint::auth_schemes(&value),
+            })
+        })
+    };
     assert_eq!(parse(r#"{}"#)?.ok(), Some(None));
     assert_eq!(parse(r#"{"authSchemes":[]}"#)?.ok(), Some(None));
     assert_eq!(parse(r#"{"authSchemes":4}"#)?.ok(), Some(None));
@@ -42,7 +49,7 @@ fn signing_scheme_and_optional_region() -> Result<(), serde_json::Error> {
         assert!(
             matches!(
                 parse(refused)?,
-                Err(EndpointError::Unsupported(Unsupported::AuthScheme(_)))
+                Err(EndpointError::Unsupported(Unsupported::Auth(_)))
             ),
             "{refused}"
         );
@@ -61,7 +68,7 @@ fn express_buckets_resolve_to_schemes_native_refuses() -> Result<(), Box<dyn std
         assert!(
             matches!(
                 resolved,
-                Err(EndpointError::Unsupported(Unsupported::AuthScheme(_)))
+                Err(EndpointError::Unsupported(Unsupported::Auth(_)))
             ),
             "{bucket}: {resolved:?}"
         );
@@ -85,24 +92,21 @@ fn rules_of(bytes: &[u8]) -> Result<crate::endpoint_rules::Rules, Box<dyn std::e
     )?)
 }
 /// The value `parameters` gives the rule parameter `name`, if any.
-fn parameter<'a>(
-    parameters: &[(&str, crate::endpoint_rules::ParamValue<'a>)],
-    name: &str,
-) -> Option<crate::endpoint_rules::ParamValue<'a>> {
+fn parameter<'a>(parameters: &'a [(&str, ParamValue)], name: &str) -> Option<&'a ParamValue> {
     parameters
         .iter()
         .find(|(given, _)| *given == name)
-        .map(|(_, value)| *value)
+        .map(|(_, value)| value)
 }
 #[test]
 fn explicit_endpoint_presence_alone_forces_path_style() {
-    use crate::endpoint_rules::ParamValue::{Boolean, String};
+    use client::endpoint::ParamValue::{Boolean, String};
     assert_eq!(
         parameter(
             &parameters("us-east-1", Some("b"), Options::default()),
             "ForcePathStyle"
         ),
-        Some(Boolean(false))
+        Some(&Boolean(false))
     );
     for endpoint in ["", "http://localhost:4566/base"] {
         let params = parameters(
@@ -113,8 +117,11 @@ fn explicit_endpoint_presence_alone_forces_path_style() {
                 ..Options::default()
             },
         );
-        assert_eq!(parameter(&params, "ForcePathStyle"), Some(Boolean(true)));
-        assert_eq!(parameter(&params, "Endpoint"), Some(String(endpoint)));
+        assert_eq!(parameter(&params, "ForcePathStyle"), Some(&Boolean(true)));
+        assert_eq!(
+            parameter(&params, "Endpoint"),
+            Some(&String(endpoint.into()))
+        );
     }
 }
 /// The S3 rule parameters, by name and in the order the engine is given
@@ -123,11 +130,11 @@ fn explicit_endpoint_presence_alone_forces_path_style() {
 /// the client leaves unset, such as `UseArnRegion`, are absent.
 #[test]
 fn the_s3_rule_parameters_are_a_named_list() {
-    use crate::endpoint_rules::ParamValue::{Boolean, String};
+    use client::endpoint::ParamValue::{Boolean, String};
     assert_eq!(
         parameters("us-east-1", None, Options::default()),
         [
-            ("Region", String("us-east-1")),
+            ("Region", String("us-east-1".into())),
             ("UseFIPS", Boolean(false)),
             ("UseDualStack", Boolean(false)),
             ("ForcePathStyle", Boolean(false)),
@@ -146,11 +153,11 @@ fn the_s3_rule_parameters_are_a_named_list() {
     assert_eq!(
         parameters("eu-west-1", Some("bucket"), options),
         [
-            ("Region", String("eu-west-1")),
-            ("Bucket", String("bucket")),
+            ("Region", String("eu-west-1".into())),
+            ("Bucket", String("bucket".into())),
             ("UseFIPS", Boolean(true)),
             ("UseDualStack", Boolean(true)),
-            ("Endpoint", String("http://localhost:4566")),
+            ("Endpoint", String("http://localhost:4566".into())),
             // Acceleration takes the bucket out of the path.
             ("ForcePathStyle", Boolean(false)),
             ("Accelerate", Boolean(true)),
@@ -396,5 +403,117 @@ fn rule_messages_preserve_botocore_translations_and_preempted_errors()
             (result, _) => return Err(format!("{rule}: unexpected {result:?}").into()),
         }
     }
+    Ok(())
+}
+/// A rule set whose bucket endpoint carries headers in `eu-west-1` alone.
+const REDIRECT_RULES: &str = concat!(
+    r#"{"version":"1.0","parameters":{"#,
+    r#""Region":{"type":"String","builtIn":"AWS::Region"},"#,
+    r#""Bucket":{"type":"String"}},"rules":["#,
+    r#"{"conditions":[{"fn":"stringEquals","argv":[{"ref":"Region"},"eu-west-1"]}],"#,
+    r#""type":"endpoint","endpoint":{"url":"https://h.example","headers":{"x-a":["b"]}}},"#,
+    r#"{"conditions":[],"type":"endpoint","#,
+    r#""endpoint":{"url":"https://{Bucket}.s3.{Region}.example"}}]}"#,
+);
+/// A redirect re-resolves the bucket after credentials, so an endpoint
+/// the client leaves to Python there fails the redirect, as an exception
+/// of botocore's re-resolution fails the request, and never hands the
+/// command to Python; admission refuses the same endpoint for the
+/// client's own region.
+#[test]
+#[cfg_attr(miri, ignore = "reads the payload and a directory")]
+fn a_redirect_fails_where_admission_would_refuse() -> Result<(), Box<dyn std::error::Error>> {
+    use crt::redirect::Resolver;
+    let bytes = payload()?;
+    let dir = std::env::temp_dir().join(format!("s3-redirect-{}", std::process::id()));
+    let version = dir.join("s3").join("2006-03-01");
+    std::fs::create_dir_all(&version)?;
+    std::fs::write(version.join("endpoint-rule-set-1.json"), REDIRECT_RULES)?;
+    let source = model::search::SearchSource::for_cli(
+        pyload::View::new(&bytes)?,
+        Some(dir.as_os_str()),
+        &|path| Some(path.to_vec()),
+    );
+    let rules = source.map_err(Into::into).and_then(|source| {
+        crate::endpoint_rules::Rules::load(&source, SERVICE)
+            .map_err(Box::<dyn std::error::Error>::from)
+    });
+    std::fs::remove_dir_all(&dir)?;
+    let rules = rules?;
+    let options = Options::default();
+    let recipe = expect_endpoint(resolve(&rules, "us-west-2", Some("bucket"), options)?)?
+        .recipe
+        .ok_or("no redirect recipe")?;
+    assert_eq!(
+        recipe.resolve("us-east-2").map(|endpoint| endpoint.url),
+        Ok("https://bucket.s3.us-east-2.example".to_owned())
+    );
+    assert_eq!(
+        recipe.resolve("eu-west-1"),
+        Err(ResolveError::InvalidEndpoint)
+    );
+    assert!(matches!(
+        resolve(&rules, "eu-west-1", Some("bucket"), options),
+        Err(EndpointError::Unsupported(Unsupported::EndpointHeaders))
+    ));
+    Ok(())
+}
+/// The shipped rule set gives a bucket the same kind of outcome in every
+/// region of a partition, so a redirect within the partition of a bucket
+/// admission resolved resolves too: for each setting the s3 commands
+/// pass, either every region's endpoint resolves or none does.
+#[test]
+#[cfg_attr(miri, ignore = "calls the CRT, which Miri cannot run")]
+fn shipped_redirects_resolve_wherever_admission_did() -> Result<(), Box<dyn std::error::Error>> {
+    use cli_core::endpoint_config::AddressingStyle;
+    let bytes = payload()?;
+    let source = model::payload::PayloadSource::botocore(pyload::View::new(&bytes)?);
+    let rules = crate::endpoint_rules::Rules::load(&source, SERVICE)?;
+    let partitions: serde_json::Value =
+        serde_json::from_slice(&model::source::load_data_bytes(&source, "partitions")?)?;
+    let partitions = partitions["partitions"].as_array().ok_or("no partitions")?;
+    let mut checked = 0;
+    for partition in partitions {
+        let regions = partition["regions"].as_object().ok_or("no regions")?;
+        let regions: Vec<&str> = regions
+            .keys()
+            .map(String::as_str)
+            .filter(|region| !region.ends_with("-global"))
+            .collect();
+        for bits in 0..48_u32 {
+            let style = [
+                AddressingStyle::Auto,
+                AddressingStyle::Path,
+                AddressingStyle::Virtual,
+            ][(bits / 16) as usize];
+            let options = Options {
+                use_fips: bits & 1 != 0,
+                use_dual_stack: bits & 2 != 0,
+                accelerate: bits & 4 != 0,
+                endpoint: (bits & 8 != 0).then_some("https://custom.example"),
+                addressing_style: style,
+                ..Options::default()
+            };
+            for bucket in ["plain-bucket", "bucket.with.dots"] {
+                let resolves: Vec<bool> = regions
+                    .iter()
+                    .map(|region| {
+                        matches!(
+                            resolve(&rules, region, Some(bucket), options),
+                            Ok(Resolved::Endpoint(_))
+                        )
+                    })
+                    .collect();
+                checked += resolves.len();
+                assert!(
+                    resolves.iter().all(|&ok| ok) || !resolves.iter().any(|&ok| ok),
+                    "{}: {bucket} {options:?}: {:?}",
+                    partition["id"],
+                    regions.iter().zip(&resolves).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+    assert!(checked > 1000, "{checked}");
     Ok(())
 }

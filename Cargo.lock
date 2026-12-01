@@ -78,7 +78,6 @@ dependencies = [
  "awscli-argparse",
  "awscli-config",
  "botocore-runtime",
- "credentials",
  "libc",
  "process",
  "pyload",

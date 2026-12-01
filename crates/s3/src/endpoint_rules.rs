@@ -2,24 +2,18 @@
 //! `Loader` loads them, over the CLI's model search path
 //! (`model::source`, so `AWS_DATA_PATH` and `~/.aws/models` apply), and
 //! evaluated by the client's endpoint module, which both client stacks
-//! share (`client::endpoint::evaluate_rules`).
-use client::endpoint::LegacyDocument;
-use endpoint_rules::{DecodeError, EvalError, Outcome, Partitions, Program};
+//! share (`client::endpoint::resolve_rules`).
+use client::admission::Unsupported;
+use client::endpoint::{LegacyDocument, ParamValue, Resolution};
+use endpoint_rules::{DecodeError, Partitions, Program};
 use model::source::{Kind, LoadError, Source, load_data_bytes, load_service_bytes};
 use std::sync::Arc;
-/// A rule parameter's value, of one of the kinds the S3 client gives
-/// (`String`, `Boolean`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParamValue<'a> {
-    String(&'a str),
-    Boolean(bool),
-}
 /// The parameters of one resolution, each by the name the rule set gives
 /// it, as botocore's `EndpointRulesetResolver` hands the provider its
 /// parameter dict. A parameter left out is unset, which a rule set's
 /// default then fills; a name given twice takes its last value; a name the
 /// rule set does not declare is dropped.
-pub type Parameters<'a> = &'a [(&'a str, ParamValue<'a>)];
+pub type Parameters<'a> = &'a [(&'a str, ParamValue)];
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum RulesError {
@@ -27,15 +21,12 @@ pub enum RulesError {
     Load(LoadError),
     /// The rule set or the partitions the engine refuses.
     Rules(DecodeError),
-    /// An evaluation that reaches neither an endpoint nor a rule's error.
-    Evaluate(EvalError),
 }
 impl std::fmt::Display for RulesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Load(error) => error.fmt(f),
             Self::Rules(error) => error.fmt(f),
-            Self::Evaluate(error) => error.fmt(f),
         }
     }
 }
@@ -85,24 +76,17 @@ impl Rules {
             legacy: Arc::new(LegacyDocument::new(endpoints, service)),
         })
     }
-    /// Evaluates the rule set for `parameters`.
-    pub fn resolve(&self, parameters: Parameters<'_>) -> Result<Outcome, RulesError> {
-        let owned: Vec<(&str, client::endpoint::ParamValue)> = parameters
-            .iter()
-            .map(|&(name, value)| {
-                let value = match value {
-                    ParamValue::String(text) => client::endpoint::ParamValue::String(text.into()),
-                    ParamValue::Boolean(flag) => client::endpoint::ParamValue::Boolean(flag),
-                };
-                (name, value)
-            })
-            .collect();
-        client::endpoint::evaluate_rules(
+    /// The rule set's resolution for `parameters`, as the model client
+    /// resolves a call's (`client::endpoint::resolve_rules`).
+    ///
+    /// # Errors
+    /// What the client leaves to Python.
+    pub fn resolve(&self, parameters: Parameters<'_>) -> Result<Resolution, Unsupported> {
+        client::endpoint::resolve_rules(
             &self.program,
             &self.partitions,
-            owned.iter().map(|(name, value)| (*name, value)),
+            parameters.iter().map(|(name, value)| (*name, value)),
         )
-        .map_err(RulesError::Evaluate)
     }
     /// The hostname `endpoints.json` gives `region`'s endpoint with no
     /// variant, where that endpoint names one

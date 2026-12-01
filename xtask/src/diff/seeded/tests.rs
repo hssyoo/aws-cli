@@ -11,7 +11,7 @@ const SEEDED: &str = "{\n    \"ThingId\": \"thing-X\"\n}\n";
 /// A run of row `id` as the capture writes it.
 fn run_of(id: &str, fields: Value) -> Result<Capture, TaskError> {
     let mut value = json!({"id": id, "side": "a", "exit": 0, "timed_out": false,
-                           "stdout": "", "stderr": "", "requests": []});
+                           "stdout": "", "stderr": "", "requests": [], "files": []});
     if let (Some(value), Some(fields)) = (value.as_object_mut(), fields.as_object()) {
         value.extend(fields.clone());
     }
@@ -141,7 +141,127 @@ fn standin_runs(env: &str, limit: &str) -> Result<Vec<Capture>, TaskError> {
             json!({"stdout": limit, "requests": requests(66)}),
         ),
     ])?);
+    for side in ["a", "b"] {
+        runs.push(run_of(
+            "standin-files",
+            json!({"side": side, "files": written("123456789012")}),
+        )?);
+    }
     Ok(runs)
+}
+
+/// One working-directory entry as the capture writes it.
+fn entry(path: &str, kind: &str, content: &str) -> Value {
+    json!({"path": path, "kind": kind, "content": content})
+}
+
+/// The entries `standin-files` leaves, `fresh` its fresh digits.
+fn written(fresh: &str) -> Value {
+    json!([
+        entry("d", "dir", ""),
+        entry("d/nested.json", "file", r#"{"a": 1}"#),
+        entry("empty", "dir", ""),
+        entry("fresh.txt", "file", fresh),
+        entry("link", "symlink", "out.bin"),
+        entry("out.bin", "file", "\u{ff}\u{0}bin"),
+    ])
+}
+
+/// The stand-in file rows' pairs, differing as `STANDIN_DIFFERS` says.
+fn file_pairs() -> Result<Vec<(Capture, Capture)>, TaskError> {
+    let limit = json!({"harness": ["files_limit: big.bin is past 4194304 bytes"]});
+    Ok(vec![
+        (
+            run_of("standin-files", json!({"files": written("123456789012")}))?,
+            run_of("standin-files", json!({"files": written("210987654321")}))?,
+        ),
+        (
+            run_of("standin-files-limit", limit.clone())?,
+            run_of("standin-files-limit", limit)?,
+        ),
+    ])
+}
+
+/// `runs` with `edit` applied to the `standin-files` entries of `side`.
+fn edited(runs: &[Capture], side: &str, edit: &dyn Fn(&mut Vec<capture::File>)) -> Vec<Capture> {
+    let mut runs = runs.to_vec();
+    for run in runs
+        .iter_mut()
+        .filter(|run| run.id == "standin-files" && run.side == side)
+    {
+        edit(&mut run.files);
+    }
+    runs
+}
+
+/// `runs` with the `standin-files` entry at `path` on `side` changed.
+fn entry_edited(
+    runs: &[Capture],
+    side: &str,
+    path: &str,
+    edit: &dyn Fn(&mut capture::File),
+) -> Vec<Capture> {
+    edited(runs, side, &|files| {
+        files.iter_mut().filter(|f| f.path == path).for_each(edit)
+    })
+}
+
+/// Each way the written files could reach the capture wrong fails the
+/// stand-in check: a stale directory, an entry lost, a kind or content
+/// changed, a row run on one side only.
+#[test]
+fn the_written_files_must_reach_the_capture_as_documented() -> Result<(), TaskError> {
+    let env = format!("{}\nHOME=/h\n", ENV_HOLDS.join("\n"));
+    let limit = format!("{}{}", "200 x\n".repeat(64), "closed\n".repeat(2));
+    let report = standin_report()?;
+    let runs = standin_runs(&env, &limit)?;
+    assert!(check_standin(&report, &runs).is_ok());
+    let leaked = |files: &mut Vec<capture::File>| {
+        files.push(capture::File {
+            path: "leaked".to_owned(),
+            kind: "file".to_owned(),
+            content: Vec::new(),
+        });
+    };
+    let one_side = runs
+        .iter()
+        .filter(|r| r.id != "standin-files" || r.side == "a")
+        .cloned()
+        .collect();
+    let evasions: Vec<(&str, Vec<Capture>)> = vec![
+        ("a stale directory", edited(&runs, "b", &leaked)),
+        (
+            "no empty directory",
+            edited(&runs, "a", &|files| files.retain(|f| f.path != "empty")),
+        ),
+        ("nothing", edited(&runs, "a", &Vec::clear)),
+        (
+            "a symlink as a file",
+            entry_edited(&runs, "a", "link", &|f| f.kind = "file".to_owned()),
+        ),
+        (
+            "binary content",
+            entry_edited(&runs, "b", "out.bin", &|f| f.content = b"bin".to_vec()),
+        ),
+        (
+            "not fresh digits",
+            entry_edited(&runs, "a", "fresh.txt", &|f| f.content.clear()),
+        ),
+        ("one side", one_side),
+    ];
+    for (name, runs) in evasions {
+        assert!(check_standin(&report, &runs).is_err(), "{name}");
+    }
+    // A file difference left unnamed, or a limit left unreported, fails too.
+    let unnamed = report_with(
+        vec![(
+            run_of("standin-files", json!({}))?,
+            run_of("standin-files", json!({}))?,
+        )],
+        &[],
+    )?;
+    assert!(check_standin(&unnamed, &runs).is_err());
+    Ok(())
 }
 
 /// What `standin-imds` prints, `{secret}` standing for the served key.
@@ -208,7 +328,14 @@ fn the_stand_in_must_see_what_the_capture_promises() -> Result<(), TaskError> {
             run_of("standin-timeout", hung)?,
         ),
     ];
-    let report = report_with(pairs, &["standin-declared-none"])?;
+    let report = report_with(
+        [pairs, file_pairs()?].concat(),
+        &[
+            "standin-declared-none",
+            "standin-files",
+            "standin-files-limit",
+        ],
+    )?;
     let result = check_standin(&report, &standin_runs(&env, &limit)?);
     assert!(result.is_ok(), "{result:?}");
     // The header's token must be fresh on each side, and a UUID.
@@ -316,7 +443,14 @@ fn standin_report() -> Result<Report, TaskError> {
         pair("standin-no-request", &json!({}))?,
         pair("standin-timeout", &hung)?,
     ];
-    report_with(pairs, &["standin-declared-none"])
+    report_with(
+        [pairs, file_pairs()?].concat(),
+        &[
+            "standin-declared-none",
+            "standin-files",
+            "standin-files-limit",
+        ],
+    )
 }
 
 /// `runs` changed each way the metadata rows could reach the capture wrong.

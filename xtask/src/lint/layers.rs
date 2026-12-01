@@ -91,7 +91,7 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     ),
     ("model", 1, &["jmespath", "pyload", "pytext", "timestamp"]),
     // L2: cli-core, client and format. `cli-core` holds the CLI's
-    // settings, which name the credential provider they predict. The
+    // settings; the credential chain is the commands' to walk. The
     // client knows no CLI and no CRT: it stands on botocore-runtime, is
     // built from a plain `ClientConfig` the CLI resolves its settings into,
     // and sends through the transport its caller gives it.
@@ -102,7 +102,6 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
             "awscli-argparse",
             "awscli-config",
             "botocore-runtime",
-            "credentials",
             "process",
             "pyload",
             "pytext",

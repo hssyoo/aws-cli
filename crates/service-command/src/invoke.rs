@@ -177,7 +177,7 @@ impl Invocation for ServiceInvocation {
             other => Ok(service_errors::call_failure(&other, &self.model)),
         };
         let input = self.input(cx)?;
-        let credentials = credentials(cx, self.embedded_trust, self.services);
+        let credentials = credentials(cx, self.embedded_trust, &self.services);
         let call = match self.client(cx, Arc::clone(&credentials))? {
             Ok(client) => match self.prepare(client, input) {
                 Ok(call) => Ok(call),
@@ -723,9 +723,9 @@ fn session_extras(
 }
 
 /// What builds a command's credential services from its client's trust,
-/// its environment and `--debug`: the binary's, shared with the `s3`
-/// commands.
-pub type ServicesFactory = ::credentials::Factory<client::transport::Trust, cli_core::SnapshotEnv>;
+/// its environment, `--debug` and its client's settings: the binary's,
+/// shared with the `s3` commands.
+pub type ServicesFactory = ::credentials::Factory<cli_core::SnapshotEnv, ClientSettings>;
 
 /// What builds the transport a command's client sends through from the
 /// client's trust, its keep-alive switch, the environment its proxies are
@@ -757,20 +757,20 @@ pub(crate) fn offline_transport(
 fn credentials(
     cx: &Preflight<'_>,
     embedded_trust: Option<&'static [u8]>,
-    services: ServicesFactory,
+    services: &ServicesFactory,
 ) -> Arc<dyn CredentialSource> {
     if !cx.settings.signing.value {
         return Arc::new(ChainCredentials::new(None));
     }
     let selected = cx.globals.profile.as_deref();
-    let profile = crate::credentials::Selected {
-        name: aws_profile::select_or_default(cx.env, selected)
-            .to_str()
-            .unwrap_or("default")
-            .to_owned(),
-        explicit: aws_profile::is_explicit(selected),
-    };
-    let services = services(trust(cx.settings, embedded_trust), cx.env, cx.globals.debug);
+    let name = aws_profile::chain_name(cx.env, selected);
+    let profile = ::credentials::Profile::selected(name, aws_profile::is_explicit(selected));
+    let services = services.services(&::credentials::CommandInputs {
+        trust: trust(cx.settings, embedded_trust),
+        env: cx.env,
+        debug: cx.globals.debug,
+        settings: cx.settings,
+    });
     Arc::new(crate::credentials::LazyChain::new(
         cx.env,
         cx.shared_files,
