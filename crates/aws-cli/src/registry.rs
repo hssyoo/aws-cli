@@ -5,7 +5,7 @@ use cli_core::{EnvMap, SnapshotEnv};
 use command::models::ModelSource;
 use command::{Entry, Registry};
 use s3::entry::{Host, S3Commands};
-use service_command::{ServiceSource, WaitCommands};
+use service_command::ServiceSource;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::rc::Rc;
@@ -68,18 +68,8 @@ pub fn s3_commands(payload: &'static [u8], env: &SnapshotEnv) -> S3Commands {
     })
 }
 
-/// The hand-written commands overlaid on the roots: the `s3` commands,
-/// and each service's `wait`, when there is a model source.
-pub fn entries<'s>(
-    s3: &'s S3Commands,
-    wait: Option<&'s WaitCommands<'s, 'static>>,
-) -> Vec<&'s dyn Entry> {
-    let wait = wait.map(|wait| wait as &dyn Entry);
-    std::iter::once(s3 as &dyn Entry).chain(wait).collect()
-}
-
 /// The model source's tables and binder, when there is one, and the
-/// `entries` over them.
+/// hand-written `entries` overlaid on the roots.
 pub fn registry<'s>(
     source: Option<&'s ServiceSource<'static>>,
     entries: &'s [&'s dyn Entry],
