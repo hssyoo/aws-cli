@@ -118,7 +118,7 @@ pub fn render_with(
             written: Vec::new(),
             started: false,
             error: PythonError {
-                message: format!("argument of type '{class}' is not a container or iterable"),
+                message: pytext::typeerror::not_a_container(class),
             },
         });
     }

@@ -239,9 +239,7 @@ impl NotADict<'_> {
             Self::Bytes if more => "a bytes-like object is required, not 'str'".to_owned(),
             Self::Str(_) => "'str' object does not support item assignment".to_owned(),
             Self::Bytes => "'bytes' object does not support item assignment".to_owned(),
-            Self::Other(class) if more => {
-                format!("argument of type '{class}' is not a container or iterable")
-            }
+            Self::Other(class) if more => pytext::typeerror::not_a_container(class),
             Self::Other(class) => format!("'{class}' object does not support item assignment"),
         }
     }
