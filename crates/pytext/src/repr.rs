@@ -107,6 +107,11 @@ fn write_escaped_points(out: &mut String, points: impl Iterator<Item = u32>, quo
     }
 }
 
+/// `repr(value)`, and so `str(value)`, for a `bool`.
+pub fn bool_repr(value: bool) -> &'static str {
+    if value { "True" } else { "False" }
+}
+
 /// `repr(text)` for a `str`.
 pub fn str_repr(text: &str) -> String {
     str_repr_text(text.as_bytes())

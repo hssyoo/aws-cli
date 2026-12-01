@@ -35,7 +35,7 @@ crates/command/src/models/unpack.rs	*	OLD_LIST_CASES	argprocess.py's _OLD_LIST_C
 crates/command/src/models/argedits.rs	building-argument-table.ec2.*	TOPLEVELBOOL_EVENT	the event toplevelbool.py registers on
 crates/service-command/src/coverage.rs	*	CLI	the coverage ledger names each Python initializer by its module path
 crates/s3/src/entry.rs	awscli.native.config	run	the `--debug` logger that records the s3 client's resolved settings (`awscli.native.config`), not the Config service
-crates/s3/src/endpoint.rs	s3	resolve	the s3 commands' own rule set, which the S3 client loads
+crates/s3/src/endpoint.rs	s3	SERVICE	the s3 commands' own rule set, which the S3 client loads, and its signing name
 crates/s3/src/endpoint.rs	s3	configured_values	the s3 commands' own `services` section key
 crates/s3/src/cp_args.rs	s3:	classify	the S3 URL scheme a path operand names
 crates/s3/src/scheduler/entries.rs	s3://{}/	ends_download_entry	an S3 URL the transfer prints

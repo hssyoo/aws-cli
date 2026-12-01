@@ -1,5 +1,6 @@
 //! The send phases: the deferred account id, then the attempts, retried
 //! as standard mode does (`Endpoint._send_request`).
+use super::body::Streamed;
 use super::prepare::{Assembled, Parts, assemble, resolve_endpoint};
 use super::{after_prepare, find};
 use crate::auth::{AuthSchemeId, SelectedAuth};
@@ -11,7 +12,7 @@ use crate::http::{HttpRequest, HttpResponse, Method};
 use crate::identity::Identity;
 use crate::interceptors::InterceptorContext;
 use crate::retry::{self, Attempt, ErrorKind, RetryDecision};
-use crate::transport::TransportError;
+use crate::transport::{BodySink, TransportError};
 use model::value::Value;
 use std::time::Duration;
 
@@ -72,13 +73,25 @@ impl Received {
     }
 }
 
-/// [`Client::send`]: the send phases in order.
-pub(crate) fn send(client: &Client, mut prepared: Prepared) -> Result<Output, CallError> {
+/// [`Client::send`]: the send phases in order, after the session's
+/// credentials are loaded (`create_client` loads them for a client that
+/// may sign, before an unsigned operation too): the chain's error ends the
+/// call before it sends. `--no-sign-request` loads none.
+pub(crate) fn send(
+    client: &Client,
+    mut prepared: Prepared,
+    sink: Option<&mut dyn BodySink>,
+) -> Result<Output, CallError> {
+    if client.config.signing {
+        (client.components.credentials.load()).map_err(|error| CallError::Credentials(error.0))?;
+    }
     let operation = find(&client.model, &prepared.operation)?;
     let slots = std::mem::take(&mut prepared.slots);
     let service_id = client.service_id.as_deref();
     let mut ctx = InterceptorContext::resume(&client.service, service_id, operation, slots);
     refresh_for_identity(client, &mut ctx, &mut prepared)?;
+    let whole = !ctx.state::<CallChecksums>().response.is_empty();
+    let mut streamed = sink.map(|sink| Streamed::new(sink, whole));
     let invocation = client.components.runtime.uuid4();
     let mut ttl: Option<String> = None;
     let mut last_cost = None;
@@ -86,7 +99,10 @@ pub(crate) fn send(client: &Client, mut prepared: Prepared) -> Result<Output, Ca
     loop {
         ctx.attempt = attempt;
         let sent = attempt_request(client, &mut ctx, &prepared, &invocation, ttl.as_deref())?;
-        let result = transmit(client, &mut ctx, &sent)?;
+        let result = transmit(client, &mut ctx, &sent, streamed.as_mut())?;
+        if let Some(failure) = streamed.as_mut().and_then(|body| body.end(&result)) {
+            return Err(failure);
+        }
         match evaluate(client, &mut ctx, attempt, &sent, result, last_cost) {
             Step::Done(outcome) => return outcome,
             Step::Retry { delay, cost, date } => {
@@ -197,12 +213,12 @@ fn modify_before_signing(
 
 /// The scheme's identity, asked of its resolver on every attempt (the
 /// source refreshes what is due, during a backoff too, and nothing here
-/// caches); then the `User-Agent` with the resolver's credential feature
+/// caches); then the `User-Agent` with the session's credential feature
 /// ids; then the signature. An identity error, or none, ends the call
-/// without a retry. The provider registers its feature ids as it answers,
-/// and `rebuild_and_replace_user_agent_handler` rebuilds the header after
-/// the signer, which does not sign `User-Agent`. The anonymous identity of
-/// an unsigned call reads no credentials and names no provider.
+/// without a retry. The provider registers its feature ids as the chain
+/// finds it, for an unsigned call too, whose anonymous identity reads no
+/// credentials; `rebuild_and_replace_user_agent_handler` rebuilds the
+/// header after the signer, which does not sign `User-Agent`.
 fn sign(client: &Client, prepared: &Prepared, request: &mut HttpRequest) -> Result<(), CallError> {
     let components = &client.components;
     let SelectedAuth { option, scheme } = &prepared.auth;
@@ -210,7 +226,11 @@ fn sign(client: &Client, prepared: &Prepared, request: &mut HttpRequest) -> Resu
     let identity = resolver
         .resolve_identity()?
         .ok_or(CallError::NoCredentials)?;
-    if let Some(method) = resolver.method() {
+    let session = &*components.credentials;
+    let method = (client.config.signing)
+        .then(|| crate::credentials::CredentialSource::method(session))
+        .flatten();
+    if let Some(method) = method {
         let mut features = prepared.features;
         features.extend(::credentials::chain::features(method).iter().copied());
         let agent = crate::useragent::header(&client.config, &client.user_agent, features);
@@ -275,11 +295,20 @@ fn transmit(
     client: &Client,
     ctx: &mut InterceptorContext<'_>,
     request: &HttpRequest,
+    streamed: Option<&mut Streamed<'_>>,
 ) -> Result<Result<HttpResponse, TransportError>, CallError> {
+    let transport = &client.components.http_client;
+    let Some(streamed) = streamed else {
+        if let Some(response) = short_circuit_transmit(client, ctx, request)? {
+            return Ok(Ok(response));
+        }
+        return Ok(transport.send(request, client.timeouts));
+    };
+    streamed.attempt();
     if let Some(response) = short_circuit_transmit(client, ctx, request)? {
-        return Ok(Ok(response));
+        return Ok(Ok(http_wire::give_over(response, streamed)));
     }
-    Ok(client.components.http_client.send(request, client.timeouts))
+    Ok(transport.send_into(request, client.timeouts, streamed))
 }
 
 /// `_update_retries_context`'s `ttl` (`Endpoint._calculate_ttl`): now,

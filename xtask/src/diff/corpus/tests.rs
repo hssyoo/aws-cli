@@ -191,3 +191,68 @@ fn a_row_names_its_credentials_source_from_a_closed_set() -> Result<(), TaskErro
     }
     Ok(())
 }
+
+/// The refusal list sets each listed row's reason and no other's; the
+/// evasions (a line with no tab, an empty or decorated reason, a row listed
+/// twice, an entry naming no row of a whole run) all fail, and a partial
+/// run ignores an entry for a row it did not select.
+#[test]
+fn the_refusal_list_names_each_declined_row_once() -> Result<(), TaskError> {
+    let text = "{\"id\":\"a\",\"argv\":[\"x\"],\"responses\":[]}\n\
+                {\"id\":\"b\",\"argv\":[\"x\"],\"responses\":[]}";
+    let mut rows = parse("rows", text)?;
+    apply_refusals(
+        &mut rows,
+        "# c\n\na\tunsupported_option\n",
+        true,
+        &BTreeSet::new(),
+    )?;
+    let reasons: Vec<_> = rows.iter().map(|row| row.refusal.as_deref()).collect();
+    assert_eq!(reasons, [Some("unsupported_option"), None]);
+    for bad in [
+        "a unsupported_option\n",
+        "a\t\n",
+        "a\tunsupported option\n",
+        "a\t(unsupported_option)\n",
+        "a\tx\na\ty\n",
+        "gone\tx\n",
+    ] {
+        assert!(
+            apply_refusals(&mut rows, bad, true, &BTreeSet::new()).is_err(),
+            "{bad:?}"
+        );
+    }
+    assert!(apply_refusals(&mut rows, "gone\tx\n", false, &BTreeSet::new()).is_ok());
+    assert!(
+        parse(
+            "rows",
+            "{\"id\":\"a\",\"argv\":[],\"responses\":[],\"refusal\":\"x\"}"
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn the_committed_refusal_list_names_only_corpus_rows() -> Result<(), TaskError> {
+    let root = root();
+    let mut files = files(&root, Path::new("tests/diff/corpus"))?;
+    files.extend(super::files(&root, Path::new("tests/diff/corpus-nightly"))?);
+    let mut rows = load(&root, &files, None)?;
+    let text = fs::read_to_string(root.join("tests/diff/refusals.tsv"))?;
+    apply_refusals(&mut rows, &text, true, &BTreeSet::new())
+}
+
+/// A whole run of the default corpus keeps an entry naming a nightly row,
+/// and still fails one that names no row of either.
+#[test]
+fn a_refusal_of_a_nightly_row_stands_beside_the_default_corpus() -> Result<(), TaskError> {
+    let mut rows = parse("rows", "{\"id\":\"a\",\"argv\":[\"x\"],\"responses\":[]}")?;
+    let nightly: BTreeSet<String> = ["n".to_owned()].into();
+    let listed = "a\tunsupported_option\nn\tunsupported_auth\n";
+    assert!(apply_refusals(&mut rows, listed, true, &nightly).is_ok());
+    assert!(apply_refusals(&mut rows, listed, true, &BTreeSet::new()).is_err());
+    let stale = format!("{listed}gone\tunsupported_auth\n");
+    assert!(apply_refusals(&mut rows, &stale, true, &nightly).is_err());
+    Ok(())
+}

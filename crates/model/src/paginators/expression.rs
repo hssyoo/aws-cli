@@ -34,6 +34,7 @@ pub const PAGINATORS: Subset = Subset {
         Feature::Pipe,
     ],
     functions: &[],
+    expref_arguments: &[],
 };
 
 /// A compiled paginator expression.
@@ -133,7 +134,7 @@ impl Expression {
         while let Some(name) = names.next() {
             let last = names.peek().is_none();
             if let Some(found) = current.not_a_dict() {
-                return Err(type_error(&found, name, !last));
+                return Err(found.type_error(name.as_bytes(), !last));
             }
             if last {
                 current.assign(name, value);
@@ -222,24 +223,25 @@ impl<'a> NotADict<'a> {
     }
 }
 
-/// What `set_value_from_jmespath` raises on `found`, no dict: with more of
-/// the path, `name in found` and then `found[name]` read or assigned; at
-/// its end, `found[name] = value`.
-fn type_error(found: &NotADict<'_>, name: &str, more: bool) -> String {
-    match found {
-        NotADict::List => "list indices must be integers or slices, not str".to_owned(),
-        // `name in text`: `name` is Rust text, which matches no part of a
-        // surrogate's three bytes, so a byte search finds what Python does.
-        NotADict::Str(text) if more && contains(text, name.as_bytes()) => {
-            "string indices must be integers, not 'str'".to_owned()
+impl NotADict<'_> {
+    /// What Python raises on this, no dict, for a `name` read or written:
+    /// with `more` (`set_value_from_jmespath` with more of the path, or
+    /// `merge_dicts` with a dict to merge), `name in self` and then
+    /// `self[name]` read or assigned; else `self[name] = value`. `name` is
+    /// in `pytext::wtf8`'s encoding, whose byte search finds what Python's
+    /// `in` does: a surrogate's three bytes match only that surrogate.
+    pub fn type_error(&self, name: &[u8], more: bool) -> String {
+        match self {
+            Self::List => "list indices must be integers or slices, not str".to_owned(),
+            Self::Str(text) if more && contains(text, name) => {
+                "string indices must be integers, not 'str'".to_owned()
+            }
+            Self::Bytes if more => "a bytes-like object is required, not 'str'".to_owned(),
+            Self::Str(_) => "'str' object does not support item assignment".to_owned(),
+            Self::Bytes => "'bytes' object does not support item assignment".to_owned(),
+            Self::Other(class) if more => pytext::typeerror::not_a_container(class),
+            Self::Other(class) => format!("'{class}' object does not support item assignment"),
         }
-        NotADict::Bytes if more => "a bytes-like object is required, not 'str'".to_owned(),
-        NotADict::Str(_) => "'str' object does not support item assignment".to_owned(),
-        NotADict::Bytes => "'bytes' object does not support item assignment".to_owned(),
-        NotADict::Other(class) if more => {
-            format!("argument of type '{class}' is not a container or iterable")
-        }
-        NotADict::Other(class) => format!("'{class}' object does not support item assignment"),
     }
 }
 

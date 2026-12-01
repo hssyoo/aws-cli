@@ -3,7 +3,7 @@
 //! tag as ElementTree spells it (`{uri}local` in a namespace), attributes in
 //! order, the text before its first child, and its children.
 //!
-//! It is the one XML reader of both client stacks (decision D10). It
+//! It is the one XML reader of both client stacks. It
 //! rejects what expat 2.8 rejects, with expat's message and position
 //! (`mismatched tag: line 1, column 5`), and
 //! decodes UTF-8 whatever the declaration says, as botocore's parser is
@@ -138,9 +138,10 @@ pub fn parse(document: &[u8]) -> Result<Element, XmlError> {
         Ok(text) => (text, None),
         Err(error) => {
             let end = error.valid_up_to();
+            let needs = document.get(end).copied().map_or(0, lead_length);
             (
                 std::str::from_utf8(&document[..end]).unwrap_or_default(),
-                Some((end, error.error_len().is_none())),
+                Some((end, document.len() - end < needs)),
             )
         }
     };
@@ -157,6 +158,20 @@ pub fn parse(document: &[u8]) -> Result<Element, XmlError> {
     reader.document().map_err(|(fault, at)| XmlError {
         message: describe(fault, text, at),
     })
+}
+
+/// The bytes a character starting with `byte` takes in expat's UTF-8
+/// table (`utf8tab.h`): 0xC0-0xDF lead two, 0xE0-0xEF three, 0xF0-0xF4
+/// four, whatever follows them; any other byte leads none. Expat calls
+/// a lead with fewer bytes left in the document than that a partial
+/// character, and one with enough, but not a character, an invalid token.
+const fn lead_length(byte: u8) -> usize {
+    match byte {
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 0,
+    }
 }
 
 /// Testing only: the fuzz target's body (`fuzz/fuzz_targets/expat_xml.rs`),
@@ -194,7 +209,8 @@ struct Reader<'a> {
     text: &'a str,
     at: usize,
     /// The offset of the first byte that is not UTF-8, where reading stops.
-    /// Whether it is the start of a character the document ends inside.
+    /// Whether it leads a character the document ends inside, as expat
+    /// counts (`lead_length`).
     invalid: Option<(usize, bool)>,
     /// Namespace bindings per open element.
     scopes: Vec<HashMap<String, String>>,
@@ -226,10 +242,12 @@ impl<'a> Reader<'a> {
     }
 
     /// The failure for running out of text: an invalid byte, if that is
-    /// what ended the decoded text, otherwise `fault`.
+    /// what ended the decoded text, otherwise `fault`. Expat puts a partial
+    /// character where the token it ends started, `at`, as it does an
+    /// unclosed one, and an invalid token at its byte.
     fn end(&self, fault: Fault, at: usize) -> Failure {
         match self.invalid {
-            Some((invalid, true)) => (Fault::PartialCharacter, invalid),
+            Some((_, true)) => (Fault::PartialCharacter, at),
             Some((invalid, false)) => (Fault::InvalidToken, invalid),
             None => (fault, at),
         }

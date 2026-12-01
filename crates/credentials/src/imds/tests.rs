@@ -238,13 +238,12 @@ fn what_the_fetcher_raises_stops_the_chain_and_fails_a_mandatory_refresh() -> Te
     Ok(())
 }
 
-/// A walk that asks the service is the walk `CredentialSource::select`
-/// names no earlier provider for: `cli_core` decides the service's proxy
-/// from that answer, before the chain is walked.
+/// A walk asks the service exactly when no earlier provider answers or
+/// fails: no environment key unless `--profile` names the profile, no
+/// access key in either file's section, no `credential_process`.
 #[test]
 #[cfg_attr(miri, ignore = "tries to start a process, which Miri cannot do")]
 fn the_service_is_asked_exactly_when_no_earlier_provider_is_selected() {
-    use cli_core::command::CredentialSource;
     let key = "aws_access_key_id = AKIDFILE\n";
     let secret = "aws_secret_access_key = file-secret\n";
     let process = "credential_process = /nonexistent/credential-helper\n";
@@ -273,10 +272,15 @@ fn the_service_is_asked_exactly_when_no_earlier_provider_is_selected() {
             // A provider that fails stops the walk short of the service too.
             let _ = crate::tests::assemble(&environment, &parsed, profile, no_container(), fetcher)
                 .load_credentials();
-            let predicted = CredentialSource::select(&environment, &parsed, cli_profile);
+            let environment_key =
+                cli_profile.is_none() && pairs.contains(&("AWS_ACCESS_KEY_ID", "AKIDENV"));
+            let earlier = environment_key
+                || [config, credentials]
+                    .iter()
+                    .any(|section| *section == key || *section == process);
             assert_eq!(
                 asked.load(Ordering::SeqCst) == 1,
-                predicted == CredentialSource::DefaultChain,
+                !earlier,
                 "{pairs:?} {cli_profile:?} config {config:?} credentials {credentials:?}"
             );
         }

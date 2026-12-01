@@ -12,7 +12,7 @@ use crate::transport::Timeouts;
 use std::time::Duration;
 
 /// A client of `parts` speaking `protocol`: its customizations chosen by
-/// scope, its one retry strategy, its region and timeouts.
+/// scope, its one retry strategy and its timeouts, once it has a region.
 ///
 /// # Errors
 /// [`Unsupported::RetryMode`] for a retry mode the client does not
@@ -32,7 +32,7 @@ pub(crate) fn configure(
         .config
         .max_attempts
         .map(|attempts| u32::try_from(attempts).unwrap_or(u32::MAX));
-    let region = parts.endpoint.client_region(&parts.endpoints)?;
+    parts.endpoint.client_region(&parts.endpoints)?;
     let timeouts = Timeouts {
         connect: timeout(parts.config.connect_timeout_ms),
         read: timeout(parts.config.read_timeout_ms),
@@ -59,7 +59,6 @@ pub(crate) fn configure(
         user_agent: parts.user_agent,
         service_id,
         components,
-        region,
         timeouts,
     })
 }

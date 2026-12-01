@@ -114,7 +114,7 @@ fn fixture(credentials: Credentials, customizations: Table) -> Result<Fixture> {
             region: Some("us-west-2".to_owned()),
             ..EndpointCase::default()
         },
-        settings: ClientSettings::new("zfake.op"),
+        settings: service_command::client_config(&ClientSettings::new("zfake.op")),
         credentials,
         transport: transport.clone(),
         now: Timestamp::from_unix_seconds(1_440_938_160).ok_or("instant")?,

@@ -401,7 +401,7 @@ pub struct Request<'a> {
     runtime: &'a Runtime,
     state: Arc<RequestState>,
     meta: Option<NonNull<ffi::AwsS3MetaRequest>>,
-    registration: Option<cli_core::interrupt::Registration<'a>>,
+    registration: Option<process::interrupt::Registration<'a>>,
 }
 impl Runtime {
     /// Submits a request that Ctrl-C through `interrupt` can cancel from
@@ -410,7 +410,7 @@ impl Runtime {
     pub fn submit<'a>(
         &'a self,
         options: RequestOptions<'_>,
-        interrupt: &'a cli_core::interrupt::State,
+        interrupt: &'a process::interrupt::State,
     ) -> Result<Request<'a>, Box<TransferResult>> {
         self.submit_with_progress(options, None, interrupt)
     }
@@ -419,7 +419,7 @@ impl Runtime {
         &'a self,
         options: RequestOptions<'_>,
         progress: Option<Arc<dyn Fn(u64) + Send + Sync>>,
-        interrupt: &'a cli_core::interrupt::State,
+        interrupt: &'a process::interrupt::State,
     ) -> Result<Request<'a>, Box<TransferResult>> {
         let filepath = options
             .checked_filepath(false)
@@ -472,7 +472,7 @@ impl Runtime {
     pub fn head_object(
         &self,
         head: HeadObject<'_>,
-        state: &cli_core::interrupt::State,
+        state: &process::interrupt::State,
     ) -> Result<HeadObjectResult, Box<TransferResult>> {
         let options = RequestOptions {
             request_payer: head.request_payer,
@@ -485,7 +485,7 @@ impl Runtime {
     /// reports the response's region header whatever its status.
     pub fn head_bucket(
         &self,
-        state: &cli_core::interrupt::State,
+        state: &process::interrupt::State,
     ) -> Result<HeadObjectResult, Box<TransferResult>> {
         self.head_with_interrupt(RequestKind::HeadBucket, b"", state)
     }
@@ -493,7 +493,7 @@ impl Runtime {
         &self,
         kind: RequestKind,
         key: &[u8],
-        state: &cli_core::interrupt::State,
+        state: &process::interrupt::State,
     ) -> Result<HeadObjectResult, Box<TransferResult>> {
         Ok(self.submit(head_options(kind, key), state)?.wait())
     }

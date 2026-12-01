@@ -64,7 +64,7 @@ pub enum TimestampError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimestampParser {
     format: TimestampFormat,
-    /// [`cli_core::local_zone::LocalZone::fixed_offset`]: seconds east of
+    /// `cli_core::local_zone::LocalZone::fixed_offset`: seconds east of
     /// UTC, `None` for a zone with daylight-saving time.
     local_offset: Option<i64>,
 }

@@ -1,4 +1,5 @@
-//! `urllib.parse`'s percent-encoding, as botocore and the CLI call it.
+//! `urllib.parse`'s percent-encoding, as botocore and the CLI call it, and
+//! the path normalizing botocore's signer and endpoint rules apply first.
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
@@ -33,6 +34,42 @@ fn encode(bytes: &[u8], safe: &[u8], plus: bool) -> String {
         }
     }
     quoted
+}
+
+/// `botocore.utils.normalize_url_path`: `/` for an empty path, else
+/// [`remove_dot_segments`].
+pub fn normalize_url_path(path: &str) -> String {
+    if path.is_empty() {
+        return "/".to_owned();
+    }
+    remove_dot_segments(path)
+}
+
+/// `botocore.utils.remove_dot_segments`: RFC 3986's dot segments removed
+/// (a `..` past the start drops nothing) and, as AWS services require, the
+/// empty segments too, so `//` collapses. A leading `/` stays; a trailing
+/// one stays when the path ends in `/` and a segment is left.
+fn remove_dot_segments(url: &str) -> String {
+    if url.is_empty() {
+        return String::new();
+    }
+    let mut output: Vec<&str> = Vec::new();
+    for segment in url.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                output.pop();
+            }
+            _ => output.push(segment),
+        }
+    }
+    let first = if url.starts_with('/') { "/" } else { "" };
+    let last = if url.ends_with('/') && !output.is_empty() {
+        "/"
+    } else {
+        ""
+    };
+    format!("{first}{}{last}", output.join("/"))
 }
 
 #[cfg(test)]

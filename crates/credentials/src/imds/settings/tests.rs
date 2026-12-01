@@ -356,6 +356,62 @@ fn an_endpoint_botocore_accepts_is_refused_only_by_a_fetch_that_cannot_send_to_i
     Ok(())
 }
 
+fn endpoint_unread(variables: &[(&str, &str)], config: &str, profile: &str) -> bool {
+    InstanceMetadataSettings::endpoint_unread(&env(variables), &files(config, ""), profile)
+}
+
+/// An invocation whose endpoint a fetch here could not send to is
+/// botocore's to run, wherever the chain finds the endpoint.
+#[test]
+fn an_endpoint_a_fetch_cannot_send_to_is_left_to_botocore() {
+    const ENDPOINT: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT";
+    for endpoint in [
+        " http://imds.invalid",
+        "http://[fe80::1%eth0]",
+        "\x01http://h",
+    ] {
+        let unread = endpoint_unread(&[(ENDPOINT, endpoint)], "", "default");
+        assert!(unread, "{endpoint:?}");
+    }
+    let keyed = "[profile work]\nec2_metadata_service_endpoint = http://[fe80::1%eth0]\n";
+    assert!(endpoint_unread(&[], keyed, "work"));
+    // The variable outranks the key, and another profile's key is not read.
+    assert!(!endpoint_unread(
+        &[(ENDPOINT, "http://imds.invalid")],
+        keyed,
+        "work"
+    ));
+    assert!(!endpoint_unread(&[(ENDPOINT, "")], keyed, "work"));
+    assert!(!endpoint_unread(&[], keyed, "default"));
+}
+
+/// An endpoint read here, or one botocore refuses, is not botocore's to
+/// run, and nor are settings botocore refuses.
+#[test]
+fn an_endpoint_read_or_refused_here_is_not_left_to_botocore() {
+    const ENDPOINT: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT";
+    for endpoint in [
+        "http://imds.invalid",
+        "http://[::1]:8080",
+        "",
+        // botocore refuses these as it builds its chain.
+        "http://bad_host",
+        "no-authority",
+        // The user and password a fetch drops are not read.
+        "http://a b@imds.invalid/",
+    ] {
+        let unread = endpoint_unread(&[(ENDPOINT, endpoint)], "", "default");
+        assert!(!unread, "{endpoint:?}");
+    }
+    let refused = [(ENDPOINT, " http://imds.invalid"), (TIMEOUT, "x")];
+    assert!(!endpoint_unread(&refused, "", "default"));
+    let unparsed = files("no section header", "");
+    let env = env(&[(ENDPOINT, " http://imds.invalid")]);
+    assert!(!InstanceMetadataSettings::endpoint_unread(
+        &env, &unparsed, "default"
+    ));
+}
+
 /// botocore accepts an endpoint that names a user and a password
 /// (`is_valid_endpoint_url`). The settings hold it without them, and an
 /// endpoint botocore refuses is named without them.
@@ -398,7 +454,7 @@ fn a_variable_that_is_not_unicode_is_refused_by_name_or_is_not_true() -> TestRes
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     let raw = |name: &str, value: &[u8]| {
-        cli_core::SnapshotEnv::from_pairs([(name, OsStr::from_bytes(value))])
+        ::process::SnapshotEnv::from_pairs([(name, OsStr::from_bytes(value))])
     };
     let parsed = files("", "");
     for name in [TIMEOUT, NUM_ATTEMPTS, ENDPOINT_MODE, ENDPOINT] {

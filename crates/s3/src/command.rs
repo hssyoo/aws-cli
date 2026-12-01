@@ -3,8 +3,8 @@
 use crate::client_config::ClientConfig;
 use crate::credentials::Chain;
 use awscli_config::ParsedFiles;
-use cli_core::cli_error::{Category, CommandFailure};
-use cli_core::command::{CredentialSource, Globals};
+use cli_core::cli_error::{Category, CommandFailure, PythonReason};
+use cli_core::command::Globals;
 use cli_core::{EnvMap, aws_profile, region};
 use crt::redirect::Resolver;
 use crt::runtime::RuntimeOptions;
@@ -20,19 +20,13 @@ pub struct CommandContext<'a, E: EnvMap> {
     pub directory: &'a Path,
     pub payload: &'a [u8],
     pub client: &'a ClientConfig,
+    /// The S3 rule set the client stage loaded over the CLI's model search
+    /// path; `None` for a context without one, whose every endpoint fails
+    /// to resolve.
+    pub endpoint_rules: Option<&'a crate::endpoint_rules::Rules>,
     /// What builds the services the command's credential chain walks with,
     /// which the binary injects into both command stacks.
-    pub services: ::credentials::Factory<crt::runtime::Trust, E>,
-}
-
-/// Describe selected credential inputs without including their secret values.
-pub fn credential_source<'a, E: EnvMap>(context: &CommandContext<'a, E>) -> &'static str {
-    CredentialSource::select(
-        context.env,
-        context.shared_files,
-        context.globals.profile.as_deref(),
-    )
-    .describe()
+    pub services: crate::credentials::Factory<E>,
 }
 
 /// Captures runtime options before starting any CRT worker threads.
@@ -108,8 +102,10 @@ pub fn copy_runtime_options(
     options.region = region.to_owned();
     // The rules' signing region, else the region a FIPS pseudo-region
     // names, which botocore's client signs with.
-    options.signing_region =
-        (endpoint.signing_region).or_else(|| crate::endpoint::fips_pseudo_region(region));
+    options.signing_region = (endpoint.signing_region).or_else(|| {
+        let (normalized, pseudo) = botocore_runtime::region::normalize_fips_region(region);
+        pseudo.then_some(normalized)
+    });
     options.endpoint_url = endpoint_url;
     options.credentials = credentials;
     embedded_ca(context, &mut options);
@@ -129,24 +125,41 @@ pub fn copy_runtime_options(
 fn signing_credentials(
     context: &CommandContext<'_, impl EnvMap>,
 ) -> Result<Option<Chain>, CommandFailure> {
-    if !context.client.settings.signing.value {
+    let logger = crt::debug::Logger::new(context.globals.debug);
+    let signing = &context.client.settings.signing;
+    if !signing.value {
+        let line = format!(
+            "Credential source: none, requests are unsigned ({})",
+            signing.source
+        );
+        logger.record(CREDENTIALS_LOGGER, &line);
         return Ok(None);
     }
     let selected = context.globals.profile.as_deref();
-    // The router admits a selected profile only when it has a section, so
-    // its name is Unicode.
-    let name = aws_profile::select_or_default(context.env, selected)
-        .to_str()
-        .unwrap_or("default");
-    let profile = if aws_profile::is_explicit(selected) {
-        ::credentials::Profile::Explicit(name)
-    } else {
-        ::credentials::Profile::Ambient(name)
-    };
-    let services = (context.services)(command_trust(context), context.env, context.globals.debug);
-    Chain::walk(context.env, context.shared_files, profile, &services)
-        .map(Some)
-        .map_err(|error| failure(error.to_string()))
+    let name = aws_profile::chain_name(context.env, selected);
+    let profile = ::credentials::Profile::selected(name, aws_profile::is_explicit(selected));
+    let services = context.services.services(&::credentials::CommandInputs {
+        trust: command_trust(context),
+        env: context.env,
+        debug: context.globals.debug,
+        settings: &context.client.settings,
+    });
+    let chain = Chain::walk(context.env, context.shared_files, profile, &services)
+        .map_err(|error| failure(error.to_string()))?;
+    logger.record(CREDENTIALS_LOGGER, &walked_line(chain.method(), name));
+    Ok(Some(chain))
+}
+
+/// The `--debug` logger of the credentials line.
+const CREDENTIALS_LOGGER: &str = "awscli.native.credentials";
+
+/// The `--debug` line naming the provider the walk found, by botocore's
+/// `METHOD`, as botocore logs the provider that answered (`Found
+/// credentials in ...`) rather than one predicted from the inputs. It
+/// names no secret.
+fn walked_line(method: Option<&str>, profile: &str) -> String {
+    let method = method.unwrap_or("none found");
+    format!("Credential source: {method} (profile: {profile})")
 }
 
 /// The trust the command's client has, which the metadata services'
@@ -163,34 +176,114 @@ fn resolve_endpoint(
     region: &str,
     bucket: Option<&str>,
 ) -> Result<crate::endpoint::Resolved, CommandFailure> {
-    let globals = context.globals;
-    let view = pyload::View::new(context.payload).map_err(|e| failure(e.to_string()))?;
-    let region_configured = region::is_configured(
-        context.env,
-        context.shared_files,
-        globals.region.as_deref(),
-        globals.profile.as_deref(),
-    );
+    let rules = context
+        .endpoint_rules
+        .ok_or_else(|| failure("error: the S3 endpoint rules are not loaded"))?;
+    let inputs = EndpointInputs {
+        env: context.env,
+        shared_files: context.shared_files,
+        globals: context.globals,
+        client: context.client,
+        rules,
+    };
     let mut diagnostic = Vec::new();
-    crate::endpoint::resolve_configured(
-        view,
-        context.env,
-        context.shared_files,
-        region,
-        bucket,
-        crate::endpoint::ConfiguredInput {
-            endpoint: globals.endpoint_url.as_deref(),
-            region_configured,
-            profile: globals.profile.as_deref(),
-            s3_block: context.client.s3_block(),
-            client_netloc: crate::endpoint::ClientNetloc::select(
-                proxies.has_bypass_list(),
+    inputs
+        .resolve(proxies, region, bucket, &mut diagnostic)
+        .map_err(|error| endpoint_failure(error, &diagnostic))
+}
+
+/// What a command's endpoints resolve from: its configuration, its
+/// client's record and the S3 rule set.
+#[derive(Debug, Clone, Copy)]
+pub struct EndpointInputs<'a, E: EnvMap> {
+    pub env: &'a E,
+    pub shared_files: &'a ParsedFiles,
+    pub globals: &'a Globals,
+    pub client: &'a ClientConfig,
+    pub rules: &'a crate::endpoint_rules::Rules,
+}
+
+impl<E: EnvMap> EndpointInputs<'_, E> {
+    /// The endpoint of `bucket`'s requests in `region`, from the command's
+    /// configured endpoint settings; a missing services section is
+    /// reported on `diagnostic`.
+    fn resolve(
+        &self,
+        proxies: cli_core::proxy::Environment<'_>,
+        region: &str,
+        bucket: Option<&str>,
+        diagnostic: &mut Vec<u8>,
+    ) -> Result<crate::endpoint::Resolved, crate::endpoint::EndpointError> {
+        let globals = self.globals;
+        let region_configured = region::is_configured(
+            self.env,
+            self.shared_files,
+            globals.region.as_deref(),
+            globals.profile.as_deref(),
+        );
+        crate::endpoint::resolve_configured(
+            self.rules,
+            self.env,
+            self.shared_files,
+            region,
+            bucket,
+            crate::endpoint::ConfiguredInput {
+                endpoint: globals.endpoint_url.as_deref(),
                 region_configured,
-            ),
-        },
-        &mut diagnostic,
-    )
-    .map_err(|error| endpoint_failure(error, &diagnostic))
+                profile: globals.profile.as_deref(),
+                s3_block: self.client.s3_block(),
+                client_netloc: crate::endpoint::ClientNetloc::select(
+                    proxies.has_bypass_list(),
+                    region_configured,
+                ),
+            },
+            diagnostic,
+        )
+    }
+
+    /// The client stage's endpoint check, before any credential is read or
+    /// request sent: each of `buckets` (`None` for a request that names
+    /// none) resolves as the command's requests will, and an endpoint the
+    /// native client cannot send as botocore would
+    /// ([`crate::endpoint::Unsupported`]) is Python's. A configuration that
+    /// fails to resolve is left to the command, which reports it.
+    pub fn admit(&self, buckets: &[Option<&str>]) -> Result<(), PythonReason> {
+        use crate::endpoint::EndpointError;
+        let globals = self.globals;
+        let Ok(region) = region::resolve_region(
+            self.env,
+            self.shared_files,
+            globals.region.as_deref(),
+            globals.profile.as_deref(),
+        ) else {
+            return Ok(());
+        };
+        let proxies = cli_core::proxy::Environment::from_map(self.env);
+        for bucket in buckets {
+            if let Err(EndpointError::Unsupported(unsupported)) =
+                self.resolve(proxies, region, *bucket, &mut Vec::new())
+            {
+                return Err(python_reason(&unsupported));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The reason the Python route runs an s3 command whose endpoint the client
+/// leaves to it, as the model commands name the same refusal
+/// (`service_command::admit::reason`): the endpoint resolution gives
+/// endpoint headers or an evaluation the engine leaves to Python
+/// (`client::endpoint::resolve_rules`), and the s3 signer an auth scheme
+/// ([`crate::endpoint::signing_region`]). No other refusal comes from an
+/// endpoint.
+pub(crate) fn python_reason(unsupported: &crate::endpoint::Unsupported) -> PythonReason {
+    use crate::endpoint::Unsupported;
+    match unsupported {
+        Unsupported::Auth(_) => PythonReason::UnsupportedAuth,
+        Unsupported::EndpointHeaders => PythonReason::EndpointHeaders,
+        _ => PythonReason::EndpointData,
+    }
 }
 
 /// The runtime of a refused request, whose client's User-Agent names

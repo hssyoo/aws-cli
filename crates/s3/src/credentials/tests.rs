@@ -22,6 +22,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// loopback proxy: a test's environment that names no service would
 /// otherwise send to the instance's own address, which is there a service
 /// that cannot be reached.
+/// What builds the services this crate's command tests walk with:
+/// [`services`] for each command.
+pub(crate) fn factory<E: cli_core::EnvMap + 'static>() -> super::Factory<E> {
+    super::Factory::new(|inputs| services(inputs.trust.clone(), inputs.env, inputs.debug))
+}
+
 /// The services this crate's command tests walk with: the binary's
 /// metadata sessions, reaching only the loopback address.
 pub(crate) fn services<E: cli_core::EnvMap>(

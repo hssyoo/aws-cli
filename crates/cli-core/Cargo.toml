@@ -19,6 +19,7 @@ botocore-runtime = { path = "../botocore-runtime" }
 awscli-argparse = { path = "../awscli-argparse" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }
+process = { path = "../process" }
 
 [dev-dependencies]
 pyload = { path = "../pyload", features = ["testing"] }

@@ -353,14 +353,22 @@ pub enum EndpointOutcome {
 /// `EndpointProvider.resolve_endpoint(**params)` over `rules`.
 pub fn resolve_case(rules: &RuleSet, params: &[(&str, ParamValue)]) -> EndpointOutcome {
     let params = params.iter().map(|(name, value)| (*name, value));
-    match crate::endpoint::evaluate(&rules.data, params) {
+    let refusal = || {
+        let refusal = CallError::Unsupported(crate::admission::Unsupported::EndpointData);
+        EndpointOutcome::Error(refusal.to_string())
+    };
+    let Ok((program, partitions)) = rules.data.decoded() else {
+        return refusal();
+    };
+    match crate::endpoint::evaluate_rules(program, partitions, params) {
         Ok(endpoint_rules::Outcome::Endpoint(endpoint)) => EndpointOutcome::Endpoint {
             url: endpoint.url,
             properties: endpoint.properties.to_string(),
             headers: endpoint.headers.len(),
         },
         Ok(endpoint_rules::Outcome::Error(message)) => EndpointOutcome::Error(message),
-        Err(text) => EndpointOutcome::Error(text),
+        Err(error) if error.is_unsupported() => refusal(),
+        Err(error) => EndpointOutcome::Error(crate::endpoint::rule_error_text(error.detail(), &[])),
     }
 }
 
@@ -538,15 +546,15 @@ pub struct UserAgentCase {
 
 /// A client as the CLI builds one, over an in-memory transport and a fixed
 /// clock, with botocore's parser defaults. `settings` is the client's
-/// configuration or what converts into it, such as the CLI's resolved
-/// settings.
+/// configuration; the CLI resolves its settings into one
+/// (`service_command::client_config`).
 #[derive(Debug)]
-pub struct ClientCase<S = ClientConfig> {
+pub struct ClientCase {
     pub service: String,
     pub model: Arc<Model>,
     pub endpoints: EndpointData,
     pub endpoint: EndpointCase,
-    pub settings: S,
+    pub settings: ClientConfig,
     pub credentials: Credentials,
     pub transport: Arc<InMemoryTransport>,
     pub now: Timestamp,
@@ -559,7 +567,7 @@ pub struct ClientCase<S = ClientConfig> {
 ///
 /// # Errors
 /// What `Client::new` refuses.
-pub fn client_case<S: Into<ClientConfig>>(case: ClientCase<S>) -> Result<Client, CallError> {
+pub fn client_case(case: ClientCase) -> Result<Client, CallError> {
     let endpoint = EndpointConfig::new(&EndpointInputs {
         region: case.endpoint.region.as_deref(),
         use_fips: case.endpoint.use_fips,
@@ -573,7 +581,7 @@ pub fn client_case<S: Into<ClientConfig>>(case: ClientCase<S>) -> Result<Client,
         model: case.model,
         endpoints: case.endpoints,
         endpoint,
-        config: case.settings.into(),
+        config: case.settings,
         credentials: Arc::new(case.credentials),
         transport: case.transport,
         runtime: Arc::new(FixedRuntime::new(case.now, case.random)),

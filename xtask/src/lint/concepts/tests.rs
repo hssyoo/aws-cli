@@ -110,3 +110,29 @@ fn an_owner_holds_its_own_concept_in_its_own_file_only() -> Result<(), TaskError
     assert_eq!(found("crates/s3/src/transfer.rs", windows, "")?.len(), 1);
     Ok(())
 }
+
+/// urllib's `quote` under its own name, botocore's path normalizing, and
+/// the `in` TypeError's text are copies outside pytext, in any visibility;
+/// pytext's own and a test's are not, and neither is a near name.
+#[test]
+fn quote_path_normalizing_and_the_in_text_are_pytext_s() -> Result<(), TaskError> {
+    let source = concat!(
+        "fn quote(text: &[u8], safe: &[u8]) -> String { todo!() }\n",
+        "pub(crate) fn normalize_url_path(path: &str) -> String { todo!() }\n",
+        "pub fn remove_dot_segments(path: &str) -> String { todo!() }\n",
+        "fn e(c: &str) -> String {\n",
+        "    format!(\"argument of type '{c}' is not a container or iterable\")\n",
+        "}\n",
+        "fn quoted(text: &str) -> String { todo!() }\n",
+        "fn f() { quote(b\"a\", b\"/\"); }\n",
+    );
+    let found_here = found("crates/endpoint-rules/src/x.rs", source, "")?;
+    assert_eq!(found_here.len(), 4, "{found_here:?}");
+    assert!(found_here[0].starts_with("1 `quote` defines urllib-quote outside"));
+    assert!(found_here[1].starts_with("2 `normalize_url_path` defines urllib-quote"));
+    assert!(found_here[2].starts_with("3 `remove_dot_segments` defines urllib-quote"));
+    assert!(found_here[3].starts_with("5 `e` defines in-not-a-container"));
+    assert_eq!(found("crates/pytext/src/x.rs", source, "")?.len(), 0);
+    assert!(!is_product_source("crates/client/src/x/tests.rs"));
+    Ok(())
+}

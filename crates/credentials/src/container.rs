@@ -21,8 +21,8 @@
 //!   decode it.
 use crate::imds::{Request, masked, raised};
 use crate::{Credentials, LoadError, Loaded, Provider, Refreshable, expiry};
+use ::process::EnvMap;
 use botocore_runtime::exceptions;
-use cli_core::EnvMap;
 use http_wire::{HttpResponse, Location, Transport, TransportError};
 use serde_json::Value;
 use std::fmt;

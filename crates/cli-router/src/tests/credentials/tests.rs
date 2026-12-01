@@ -405,9 +405,10 @@ fn non_unicode_environment_values_are_python_s() {
     }
 }
 
-// No value of an instance metadata setting is Python's. The native chain
-// reads what botocore accepts, and what botocore refuses is refused
-// natively (below), so the configuration stage admits every value.
+// No value of an instance metadata setting is Python's but an endpoint the
+// native fetcher cannot send to (below). The native chain reads what
+// botocore accepts, and what botocore refuses is refused natively (below),
+// so the configuration stage admits every other value.
 #[test]
 fn no_instance_metadata_setting_value_is_python_s() {
     let files = shared_files("", "");
@@ -440,9 +441,6 @@ fn no_instance_metadata_setting_value_is_python_s() {
             "AWS_EC2_METADATA_SERVICE_ENDPOINT",
             "http://user:secret@imds.invalid:080/a b?q#f",
         ),
-        ("AWS_EC2_METADATA_SERVICE_ENDPOINT", " http://imds.invalid"),
-        ("AWS_EC2_METADATA_SERVICE_ENDPOINT", "http://[fe80::1%eth0]"),
-        ("AWS_EC2_METADATA_SERVICE_ENDPOINT", "http://[zz]/"),
         ("AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE", "IPv6"),
         ("AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE", "IPv3"),
         ("AWS_EC2_METADATA_V1_DISABLED", "TRUE"),
@@ -459,6 +457,83 @@ fn no_instance_metadata_setting_value_is_python_s() {
     // The profile's keys are read the same way.
     let profile = shared_files("[default]\nmetadata_service_timeout = soon\n", "");
     assert_eq!(admit_with(&BTreeMap::new(), &profile, None, false), None);
+}
+
+const IMDS_ENDPOINT: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT";
+
+fn variables(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+/// An instance metadata endpoint botocore accepts in a form the native
+/// fetcher cannot send to sends every command to Python, whichever
+/// provider would answer.
+#[test]
+fn an_instance_metadata_endpoint_native_does_not_read_is_python_s() {
+    let python = Some(PythonReason::CredentialForm);
+    let none = shared_files("", "");
+    let keys = shared_files(
+        "",
+        "[default]\naws_access_key_id = AKID\naws_secret_access_key = s\n",
+    );
+    for endpoint in [
+        " http://imds.invalid",
+        "http://[fe80::1%eth0]",
+        "http://[zz]/",
+    ] {
+        let unread = variables(&[(IMDS_ENDPOINT, endpoint)]);
+        for cp in [false, true] {
+            assert_eq!(admit_with(&unread, &none, None, cp), python, "{endpoint:?}");
+            // Credentials elsewhere do not change it.
+            assert_eq!(admit_with(&unread, &keys, None, cp), python, "{endpoint:?}");
+        }
+        let service = effective_config::admit(&effective_config::Inputs {
+            env: &unread,
+            shared_files: &none,
+            cli_profile: None,
+            cli_error_format: None,
+            scope: effective_config::Scope::Service,
+            boto_config_credentials: false,
+        });
+        assert_eq!(service, python, "{endpoint:?}");
+        let routed = evaluate(&["s3", "ls"], &unread, &none);
+        assert!(
+            matches!(routed, Verdict::Python(PythonReason::CredentialForm)),
+            "{endpoint:?}"
+        );
+    }
+}
+
+/// The endpoint is read where botocore's chain finds it: the variable,
+/// else the selected profile's key. Settings botocore refuses as it builds
+/// its chain stay native, which reports the refusal.
+#[test]
+fn an_instance_metadata_endpoint_is_python_s_where_the_chain_finds_it() {
+    let python = Some(PythonReason::CredentialForm);
+    let keyed = shared_files(
+        "[profile work]\nec2_metadata_service_endpoint = http://[fe80::1%eth0]\n",
+        "",
+    );
+    for cp in [false, true] {
+        assert_eq!(
+            admit_with(&variables(&[]), &keyed, Some("work"), cp),
+            python
+        );
+        let selected = variables(&[("AWS_PROFILE", "work")]);
+        assert_eq!(admit_with(&selected, &keyed, None, cp), python);
+        // Another profile's key is not read, and the variable outranks it.
+        assert_eq!(admit_with(&variables(&[]), &keyed, None, cp), None);
+        let outranked = variables(&[(IMDS_ENDPOINT, "http://imds.invalid")]);
+        assert_eq!(admit_with(&outranked, &keyed, Some("work"), cp), None);
+        let refused = variables(&[
+            (IMDS_ENDPOINT, " http://imds.invalid"),
+            ("AWS_METADATA_SERVICE_TIMEOUT", "x"),
+        ]);
+        assert_eq!(admit_with(&refused, &keyed, None, cp), None);
+    }
 }
 
 /// The text of the failure a command ends with before it runs, when what

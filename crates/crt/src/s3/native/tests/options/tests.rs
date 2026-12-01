@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::runtime::{ChecksumMode, RuntimeOptions};
-use cli_core::interrupt::State;
+use process::interrupt::State;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},

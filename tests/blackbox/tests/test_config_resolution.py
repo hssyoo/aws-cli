@@ -685,8 +685,8 @@ async def test_config_empty_or_invalid_region_fails_before_request(
 # cli_binary_format, anything but `base64` and `raw-in-base64-out` is a
 # KeyError from the table of formats, which the general handler prints as
 # the value's repr (customizations/binaryformat.py:28-34, 81-84). An s3 command
-# has no use for either, and the native route does not read them:
-# failures.txt, as a native gap.
+# has no use for either, but the session still validates them, so the native
+# route hands a value botocore rejects to Python.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "setting,status,diagnostic",

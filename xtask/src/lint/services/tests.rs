@@ -129,6 +129,8 @@ fn the_scope_is_the_generic_code_without_its_tests() {
     for inside in [
         "crates/model/src/shapes.rs",
         "crates/service-errors/src/lib.rs",
+        "crates/cli-router/src/lib.rs",
+        "crates/cli-router/src/globals.rs",
         "crates/cli-router/src/generic.rs",
         "crates/cli-router/src/effective_config/settings.rs",
         "crates/s3/src/lib.rs",
@@ -140,7 +142,7 @@ fn the_scope_is_the_generic_code_without_its_tests() {
     }
     for outside in [
         "crates/customizations/src/lib.rs",
-        "crates/cli-router/src/lib.rs",
+        "crates/cli-router/src/tests.rs",
         "crates/client/src/call/tests.rs",
         "crates/client/src/testing.rs",
         "crates/client/src/testing/fuzz.rs",

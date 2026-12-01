@@ -14,7 +14,12 @@ capture's paths the real CLI's happy path leaves alone (`standin.jsonl`):
   (IMDSv2: a token, the role, its credentials), then once more without
   the token, printing each status and body;
 - `container`: fetches AWS_CONTAINER_CREDENTIALS_FULL_URI, printing the
-  status and body.
+  status and body;
+- `write`: leaves in its working directory a binary file `out.bin`, a
+  JSON file `d/nested.json`, an empty directory `empty`, a symlink `link`
+  to `out.bin`, and `fresh.txt`, twelve fresh digits; and `leaked` when
+  `out.bin` was there before it ran;
+- `write-big BYTES`: leaves a file of BYTES zero bytes, `big.bin`.
 
 It uses the standard library alone, on the host's python3.
 """
@@ -101,6 +106,21 @@ def imds() -> None:
     fetch(path)
 
 
+def write() -> None:
+    if os.path.lexists("out.bin"):
+        open("leaked", "w").close()
+    with open("out.bin", "wb") as stream:
+        stream.write(b"\xff\x00bin")
+    os.makedirs("d", exist_ok=True)
+    with open("d/nested.json", "w") as stream:
+        stream.write('{"a": 1}')
+    os.makedirs("empty", exist_ok=True)
+    if not os.path.lexists("link"):
+        os.symlink("out.bin", "link")
+    with open("fresh.txt", "w") as stream:
+        stream.write(str(uuid.uuid4().int)[:12])
+
+
 def main() -> None:
     command, *rest = sys.argv[1:]
     if command == "sleep":
@@ -120,6 +140,11 @@ def main() -> None:
         imds()
     elif command == "container":
         fetch(os.environ["AWS_CONTAINER_CREDENTIALS_FULL_URI"])
+    elif command == "write":
+        write()
+    elif command == "write-big":
+        with open("big.bin", "wb") as stream:
+            stream.write(bytes(int(rest[0])))
     else:
         raise SystemExit(f"standin: unknown command {command}")
 

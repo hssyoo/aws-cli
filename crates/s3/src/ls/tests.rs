@@ -738,6 +738,7 @@ fn admission_bounds_targets_and_nul_operands() {
         "s3://bucket/prefix",
         "bucket",
         "bucket/prefix",
+        "s3://example.mrap/prefix",
     ] {
         assert_eq!(admit(&args(target)), None, "{target}");
     }
@@ -746,7 +747,6 @@ fn admission_bounds_targets_and_nul_operands() {
         "arn:aws:s3:us-east-1:123456789012:accesspoint/example",
         "s3://arn:aws:s3:us-east-1:123456789012:accesspoint/example",
         "example-123456789012-s3alias/prefix",
-        "s3://example.mrap/prefix",
         "s3://example--usw2-az1--x-s3/prefix",
         "bucket name",
         "s3://bucket#name/prefix",
@@ -800,8 +800,7 @@ fn local_listing_failures_return_before_callback_error_handling() {
         ListLocalError::UnexpectedRoot,
         ListLocalError::InvalidNumber,
         ListLocalError::CrtFailure,
-        ListLocalError::PageBodyTooLarge,
-        ListLocalError::PageLimitExceeded,
+        ListLocalError::OutOfMemory,
     ] {
         let mut backend = FakeBackend {
             result: ListResult {
@@ -1213,13 +1212,14 @@ fn run_failure_with(
     let env = std::collections::BTreeMap::<String, String>::new();
     let files = awscli_config::ParsedFiles::parse(Default::default());
     let context = crate::command::CommandContext {
-        services: crate::credentials::test_services,
+        services: crate::credentials::test_services(),
         env: &env,
         shared_files: &files,
         globals,
         client,
         directory: std::path::Path::new("/"),
         payload,
+        endpoint_rules: crate::endpoint_rules::payload_rules(payload),
     };
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let failure = run(&context, input, &mut stdout, &mut stderr).unwrap_err();

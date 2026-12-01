@@ -1,7 +1,6 @@
 use super::*;
 use crate::{Profile, Services, default_resolver};
-use cli_core::SnapshotEnv;
-use cli_core::command::CredentialSource;
+use ::process::SnapshotEnv;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn native_methods() -> Vec<&'static str> {
@@ -55,74 +54,57 @@ fn the_chains_variables_are_the_native_providers() {
     assert_eq!(crate::variables().collect::<BTreeSet<_>>(), table);
 }
 
-/// The provider `cli_core` predicts before the walk is always a native
-/// one, and every native provider can be predicted. `config-file` is
-/// named by `shared-credentials-file`, whose feature id it registers.
-#[test]
-fn the_predicted_provider_is_a_native_provider_and_each_is_predicted() {
-    let variants = [
-        CredentialSource::Environment,
-        CredentialSource::SharedProfile,
-        CredentialSource::Process,
-        CredentialSource::Container,
-        CredentialSource::DefaultChain,
-    ];
-    // A variant added to the prediction fails to compile here until it is
-    // listed above.
-    let listed = |source: CredentialSource| match source {
-        CredentialSource::Environment
-        | CredentialSource::SharedProfile
-        | CredentialSource::Process
-        | CredentialSource::Container
-        | CredentialSource::DefaultChain => (),
-    };
-    variants.into_iter().for_each(listed);
-    let predicted: Vec<_> = variants.iter().map(|source| source.method()).collect();
-    assert_eq!(prediction_mismatch(&predicted, PROVIDERS), None);
-}
-
-/// Why the predicted providers' methods are not the native providers'
-/// (`config-file` named by `shared-credentials-file`), if they are not.
-fn prediction_mismatch(predicted: &[&str], providers: &[ProviderInfo]) -> Option<String> {
-    let predicted: BTreeSet<_> = predicted.iter().copied().collect();
-    let native: BTreeSet<_> = providers
-        .iter()
-        .filter(|info| info.native && info.method != "config-file")
-        .map(|info| info.method)
-        .collect();
-    (predicted != native).then(|| format!("predicted {predicted:?}, native {native:?}"))
-}
-
-/// The prediction check attacked: a predicted provider the chain lacks, a
-/// native provider never predicted, and a provider ported in the table but
-/// not in the prediction are each caught.
-#[test]
-fn a_prediction_out_of_step_with_the_table_is_caught() {
-    let predicted = [
-        "env",
-        "shared-credentials-file",
-        "custom-process",
-        "container-role",
-        "iam-role",
-    ];
-    assert_eq!(prediction_mismatch(&predicted, PROVIDERS), None);
-    let missing = [
-        "assume-role",
-        "env",
-        "shared-credentials-file",
-        "custom-process",
-        "container-role",
-        "iam-role",
-    ];
-    assert!(prediction_mismatch(&missing, PROVIDERS).is_some());
-    assert!(prediction_mismatch(&predicted[1..], PROVIDERS).is_some());
-    let mut ported = PROVIDERS.to_vec();
-    for info in &mut ported {
-        if info.method == "login" {
-            info.native = true;
+/// Why a provider's refused names are out of step with it, if they are: a
+/// refused name must be one of the provider's own keys or variables, and
+/// only a native provider lists any, a missing one refusing them all.
+fn refused_mismatch(providers: &[ProviderInfo]) -> Option<String> {
+    providers.iter().find_map(|info| {
+        let stray = info
+            .refused
+            .iter()
+            .find(|name| !info.profile_keys.contains(name) && !info.variables.contains(name));
+        if let Some(name) = stray {
+            return Some(format!(
+                "{} refuses {name}, which it does not read",
+                info.method
+            ));
         }
+        (!info.native && !info.refused.is_empty())
+            .then(|| format!("{} is missing and lists refused names", info.method))
+    })
+}
+
+/// A native provider reads natively every name it does not refuse; a
+/// missing one reads none.
+#[test]
+fn each_provider_s_refused_names_are_its_own() {
+    assert_eq!(refused_mismatch(PROVIDERS), None);
+    let partial = edited("assume-role", |info| {
+        info.native = true;
+        info.refused = &["mfa_serial"];
+    });
+    assert_eq!(refused_mismatch(&partial), None);
+    let assume_role = partial.iter().find(|info| info.method == "assume-role");
+    assert_eq!(
+        assume_role.map(|info| info.reads_natively("role_arn")),
+        Some(true)
+    );
+    assert_eq!(
+        assume_role.map(|info| info.reads_natively("mfa_serial")),
+        Some(false)
+    );
+    let reads = |method, name| provider(method).map(|info| info.reads_natively(name));
+    assert_eq!(reads("sso", "sso_region"), Some(false));
+    assert_eq!(reads("env", "AWS_ACCESS_KEY_ID"), Some(true));
+    for (name, table) in [
+        ("stray", edited("env", |info| info.refused = &["role_arn"])),
+        (
+            "missing",
+            edited("sso", |info| info.refused = &["sso_region"]),
+        ),
+    ] {
+        assert!(refused_mismatch(&table).is_some(), "{name} was not caught");
     }
-    assert!(prediction_mismatch(&predicted, &ported).is_some());
 }
 
 /// The ids each provider class of botocore's credentials.py registers by

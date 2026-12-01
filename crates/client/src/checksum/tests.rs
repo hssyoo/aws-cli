@@ -12,7 +12,6 @@ use crate::endpoint::{EndpointConfig, EndpointData, EndpointInputs};
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use crate::useragent::{SessionExtras, UserAgentContext};
 use botocore_runtime::user_agent::{Host, Versions};
-use cli_core::client_config::ClientSettings;
 use model::schema::OperationSchema;
 use model::shapes::Model;
 use std::path::PathBuf;
@@ -319,7 +318,7 @@ fn zchecksum() -> TestResult<Model> {
 }
 
 fn settings() -> ClientConfig {
-    ClientSettings::new("zchecksum.op").into()
+    ClientConfig::default()
 }
 
 fn params(pairs: &[(&str, &str)]) -> Value {
@@ -345,7 +344,7 @@ impl CredentialSource for Keys {
 }
 
 /// A zchecksum client in us-west-2, and its transport.
-fn client(settings: impl Into<ClientConfig>) -> TestResult<(Client, Arc<InMemoryTransport>)> {
+fn client(settings: ClientConfig) -> TestResult<(Client, Arc<InMemoryTransport>)> {
     let data = |path: &str| std::fs::read(repo().join(path));
     let endpoints = EndpointData::from_documents(
         data("tests/models/zchecksum/2020-01-01/endpoint-rule-set-1.json")?,
@@ -364,7 +363,7 @@ fn client(settings: impl Into<ClientConfig>) -> TestResult<(Client, Arc<InMemory
                 signing: true,
                 ..EndpointInputs::default()
             }),
-            config: settings.into(),
+            config: settings,
             credentials: Arc::new(Keys),
             transport: transport.clone(),
             runtime: Arc::new(FixedRuntime::new(now, 0.0)),

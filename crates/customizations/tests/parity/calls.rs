@@ -135,8 +135,6 @@ fn client(case: &Json) -> Result<(Client, Arc<InMemoryTransport>)> {
         .as_u64()
         .map(|attempts| Resolved::new(attempts, SettingSource::Profile("max_attempts")));
     client_settings.endpoint_override = endpoint_url.is_some();
-    // The oracle's keys are in the environment.
-    client_settings.credential_source = cli_core::command::CredentialSource::Environment;
     let client = facade::client_case(ClientCase {
         service: service.to_owned(),
         model,
@@ -152,7 +150,7 @@ fn client(case: &Json) -> Result<(Client, Arc<InMemoryTransport>)> {
             use_dual_stack: Some(settings["dualstack"].as_bool().unwrap_or(false)),
             endpoint_url: endpoint_url.map(str::to_owned),
         },
-        settings: client_settings,
+        settings: service_command::client_config(&client_settings),
         credentials: keys(settings),
         transport: transport.clone(),
         now: Timestamp::from_unix_seconds(PINNED).ok_or("pinned instant")?,

@@ -8,12 +8,17 @@
 use cli_core::endpoint_config::{AddressingStyle, S3Block};
 #[doc(inline)]
 pub use cli_core::proxy::netloc;
+#[doc(inline)]
+pub use client::admission::Unsupported;
+use client::endpoint::{Resolution, ResolvedEndpoint, RuleTranslation};
 use crt::redirect::ResolveError;
-use serde_json::Value as JsonValue;
 /// The region botocore's S3 client resolves to when none is configured: the
 /// partition endpoint its legacy resolver names, which the rules map to the
 /// global endpoint.
 pub const GLOBAL_REGION: &str = "aws-global";
+/// The S3 client's service: the rule set it loads (`Loader`) and the
+/// signing name the CRT's S3 signer signs SigV4 for.
+pub const SERVICE: &str = "s3";
 /// botocore's `S3_ACCELERATE_WHITELIST`: the one label that may sit between
 /// `s3-accelerate` and `amazonaws.com` in an accelerate endpoint.
 const ACCELERATE_FEATURE_LABEL: &str = "dualstack";
@@ -24,9 +29,10 @@ const ACCELERATE_FEATURE_LABEL: &str = "dualstack";
 /// (`ClientArgsCreator.get_client_args`), which agrees with the rules for a
 /// bucketless request in the common regions, dual-stack included, and never
 /// moves to the accelerate host, which botocore picks per request. Differences
-/// handled here include no region, FIPS pseudo-regions, and `s3-external-1`.
-/// The rest, for some exotic regions and variants, are a residual only a bypass
-/// entry naming the exact host can observe.
+/// handled here include no region, FIPS pseudo-regions, and a region whose
+/// endpoint `endpoints.json` gives its own hostname. The rest, for some exotic
+/// regions and variants, are a residual only a bypass entry naming the exact
+/// host can observe.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ClientNetloc {
     /// No bypass list is in force.
@@ -100,6 +106,14 @@ impl crt::redirect::Resolver for Recipe {
     }
     /// Evaluates the rules directly: the discovered region gets no name check
     /// or FIPS normalization, and the original proxy decision is untouched.
+    ///
+    /// This runs after credentials, from a redirect's region, so nothing it
+    /// meets can hand the command to Python: as botocore's
+    /// `S3RegionRedirectorv2.redirect_from_error`, where an exception of
+    /// `construct_endpoint` fails the request, every outcome but an
+    /// endpoint fails the redirect, and the command reports the request's
+    /// own failure. Admission resolved the bucket for the client's region;
+    /// only a rule set from the data path can tell another region apart.
     fn resolve(&self, region: &str) -> Result<crt::redirect::ResolvedEndpoint, ResolveError> {
         let options = Options {
             endpoint: self.endpoint.as_deref(),
@@ -111,7 +125,8 @@ impl crt::redirect::Resolver for Recipe {
         };
         let endpoint = match resolve_rules(&self.rules, region, Some(&self.bucket), options) {
             Ok(Resolved::Endpoint(endpoint)) => endpoint,
-            Ok(Resolved::RuleError(_)) | Err(EndpointError::InvalidEndpoint) => {
+            Ok(Resolved::RuleError(_))
+            | Err(EndpointError::InvalidEndpoint | EndpointError::Unsupported(_)) => {
                 return Err(ResolveError::InvalidEndpoint);
             }
             Err(_) => return Err(ResolveError::RulesUnavailable),
@@ -125,21 +140,21 @@ impl crt::redirect::Resolver for Recipe {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum EndpointError {
-    InvalidProperties,
     InvalidEndpoint,
+    /// An endpoint the native client cannot send as botocore would, which
+    /// the client stage hands to Python ([`Unsupported`]).
+    Unsupported(Unsupported),
     UserVisibleFailure,
     Configuration(cli_core::endpoint_config::EndpointError),
-    Rules(crate::endpoint_rules::RulesError),
     Io(std::io::Error),
 }
 impl std::fmt::Display for EndpointError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidProperties => f.write_str("invalid endpoint properties"),
+            Self::Unsupported(what) => what.fmt(f),
             Self::InvalidEndpoint => f.write_str("invalid endpoint"),
             Self::UserVisibleFailure => f.write_str("endpoint configuration failed"),
             Self::Configuration(error) => error.fmt(f),
-            Self::Rules(error) => error.fmt(f),
             Self::Io(error) => error.fmt(f),
         }
     }
@@ -167,33 +182,38 @@ pub enum Resolved {
     /// when it resolves the request's endpoint, before sending it.
     RuleError(RuleError),
 }
-/// Validates every auth scheme of a resolved endpoint's `properties` and
-/// returns only the first scheme's region.
-pub fn parse_signing_region(properties: &JsonValue) -> Result<Option<String>, EndpointError> {
-    let JsonValue::Object(object) = properties else {
-        return Err(EndpointError::InvalidProperties);
+/// The signing region of a resolved endpoint's `authSchemes`, read as
+/// botocore reads them (`client::endpoint::auth_schemes`,
+/// `ResolvedEndpoint::signing_context`): the first scheme botocore signs
+/// with must be SigV4 (`v4`) for `s3`, which the CRT's S3 signer signs,
+/// unescaped, as botocore's `S3SigV4Auth` does; any other is
+/// [`Unsupported::Auth`]: S3 Express's `sigv4-s3express`, SigV4a, a
+/// signing name the CRT's S3 signer does not use, or a scheme botocore
+/// knows none of, whose error is botocore's to raise. `None` for an
+/// endpoint without schemes, which botocore signs with the client's region.
+pub fn signing_region(endpoint: &ResolvedEndpoint) -> Result<Option<String>, EndpointError> {
+    let context = match endpoint.signing_context() {
+        Ok(Some(context)) => context,
+        Ok(None) => return Ok(None),
+        Err(_) => {
+            let names = endpoint
+                .auth_schemes
+                .iter()
+                .map(|scheme| scheme.name.as_str());
+            let names = names.collect::<Vec<_>>().join(", ");
+            return Err(EndpointError::Unsupported(Unsupported::Auth(names)));
+        }
     };
-    let Some(schemes) = object.get("authSchemes") else {
-        return Ok(None);
-    };
-    let JsonValue::Array(schemes) = schemes else {
-        return Err(EndpointError::InvalidProperties);
-    };
-    let regions = schemes
-        .iter()
-        .map(scheme_region)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(regions.first().copied().flatten().map(str::to_owned))
-}
-fn scheme_region(scheme: &JsonValue) -> Result<Option<&str>, EndpointError> {
-    let JsonValue::Object(scheme) = scheme else {
-        return Err(EndpointError::InvalidProperties);
-    };
-    match scheme.get("signingRegion") {
-        None | Some(JsonValue::Null) => Ok(None),
-        Some(JsonValue::String(region)) => Ok(Some(region)),
-        _ => Err(EndpointError::InvalidProperties),
+    let s3 = context.name.as_deref().is_none_or(|name| name == SERVICE);
+    if context.auth_type != "v4" || !s3 || context.disable_double_encoding == Some(false) {
+        let scheme = format!(
+            "{} ({})",
+            context.auth_type,
+            context.name.unwrap_or_default()
+        );
+        return Err(EndpointError::Unsupported(Unsupported::Auth(scheme)));
     }
+    Ok(context.region)
 }
 /// The S3 rule set's parameters, by name, from the built-ins botocore's S3
 /// client sets (`ClientArgsCreator.compute_endpoint_resolver_builtin_defaults`)
@@ -201,14 +221,14 @@ fn scheme_region(scheme: &JsonValue) -> Result<Option<&str>, EndpointError> {
 /// bucket when there is one, FIPS and dual-stack, the endpoint when one is
 /// configured, then the client's addressing, acceleration, global-endpoint
 /// and access-point settings. The rule set's others stay unset.
-pub fn parameters<'a>(
-    region: &'a str,
-    bucket: Option<&'a str>,
-    options: Options<'a>,
-) -> Vec<(&'static str, crate::endpoint_rules::ParamValue<'a>)> {
-    use crate::endpoint_rules::ParamValue::{Boolean, String};
-    let mut parameters = vec![("Region", String(region))];
-    parameters.extend(bucket.map(|bucket| ("Bucket", String(bucket))));
+pub fn parameters(
+    region: &str,
+    bucket: Option<&str>,
+    options: Options<'_>,
+) -> Vec<(&'static str, client::endpoint::ParamValue)> {
+    use client::endpoint::ParamValue::{Boolean, String};
+    let mut parameters = vec![("Region", String(region.to_owned()))];
+    parameters.extend(bucket.map(|bucket| ("Bucket", String(bucket.to_owned()))));
     parameters.extend([
         ("UseFIPS", Boolean(options.use_fips)),
         ("UseDualStack", Boolean(options.use_dual_stack)),
@@ -216,7 +236,7 @@ pub fn parameters<'a>(
     parameters.extend(
         options
             .endpoint
-            .map(|endpoint| ("Endpoint", String(endpoint))),
+            .map(|endpoint| ("Endpoint", String(endpoint.to_owned()))),
     );
     let path_style = force_path_style(
         options.addressing_style,
@@ -242,7 +262,7 @@ pub fn parameters<'a>(
 /// client creation refuses, or a rule error native does not render as
 /// botocore's request-time error (`rule_error`).
 pub fn resolve(
-    view: pyload::View<'_>,
+    rules: &crate::endpoint_rules::Rules,
     region: &str,
     bucket: Option<&str>,
     mut options: Options<'_>,
@@ -252,22 +272,21 @@ pub fn resolve(
     if !botocore_runtime::region::is_valid_name(region) {
         return Err(EndpointError::InvalidEndpoint);
     }
-    let normalized = fips_pseudo_region(region);
-    let region = normalized.as_deref().unwrap_or(region);
-    if normalized.is_some() && options.endpoint.is_none() {
+    let (normalized, pseudo) = botocore_runtime::region::normalize_fips_region(region);
+    let region = normalized.as_str();
+    if pseudo && options.endpoint.is_none() {
         options.use_fips = true;
     }
-    let rules = crate::endpoint_rules::Rules::load(view, "s3").map_err(EndpointError::Rules)?;
-    let mut endpoint = match resolve_rules(&rules, region, bucket, options)? {
+    let mut endpoint = match resolve_rules(rules, region, bucket, options)? {
         Resolved::Endpoint(endpoint) => endpoint,
         Resolved::RuleError(mut rule_error) => {
-            require_client_endpoint_if_accelerated(&rules, region, bucket, options)?;
-            rule_error.client_url = Some(resolve_client_url(&rules, region, options)?);
+            require_client_endpoint_if_accelerated(rules, region, bucket, options)?;
+            rule_error.client_url = Some(resolve_client_url(rules, region, options)?);
             return Ok(Resolved::RuleError(rule_error));
         }
     };
     if options.client_netloc != ClientNetloc::None {
-        endpoint.client_netloc = Some(resolve_client_netloc(&rules, region, options)?);
+        endpoint.client_netloc = Some(resolve_client_netloc(rules, region, options)?);
     }
     endpoint.recipe = bucket
         .filter(|bucket| crt::redirect::supports_bucket(bucket))
@@ -279,7 +298,7 @@ pub fn resolve(
             use_dual_stack: options.use_dual_stack,
             addressing_style: options.addressing_style,
             accelerate: options.accelerate,
-            rules,
+            rules: rules.clone(),
         });
     Ok(Resolved::Endpoint(endpoint))
 }
@@ -307,18 +326,15 @@ fn resolve_rules(
 ) -> Result<Resolved, EndpointError> {
     let resolved = rules
         .resolve(&parameters(region, bucket, options))
-        .map_err(EndpointError::Rules)?;
+        .map_err(EndpointError::Unsupported)?;
     match resolved {
-        endpoint_rules::Outcome::Endpoint(endpoint) => {
-            let signing_region = parse_signing_region(&endpoint.properties)?;
-            Ok(Resolved::Endpoint(Endpoint {
-                url: endpoint.url.into_bytes(),
-                signing_region,
-                client_netloc: None,
-                recipe: None,
-            }))
-        }
-        endpoint_rules::Outcome::Error(message) => Ok(Resolved::RuleError(rule_error(&message)?)),
+        Resolution::Endpoint(endpoint) => Ok(Resolved::Endpoint(Endpoint {
+            signing_region: signing_region(&endpoint)?,
+            url: endpoint.url.into_bytes(),
+            client_netloc: None,
+            recipe: None,
+        })),
+        Resolution::Error(message) => Ok(Resolved::RuleError(rule_error(&message)?)),
     }
 }
 /// Resolves configuration while preserving the missing-services diagnostic bytes.
@@ -350,7 +366,7 @@ pub fn configured_values(
 /// `cli.client_netloc` asks for it. A profile that selects a missing services
 /// section is reported on `stderr` as `EndpointError::UserVisibleFailure`.
 pub fn resolve_configured(
-    view: pyload::View<'_>,
+    rules: &crate::endpoint_rules::Rules,
     environment: &impl cli_core::EnvMap,
     files: &awscli_config::ParsedFiles,
     region: &str,
@@ -378,7 +394,7 @@ pub fn resolve_configured(
         GLOBAL_REGION
     };
     resolve(
-        view,
+        rules,
         region,
         bucket,
         Options {
@@ -437,17 +453,9 @@ pub fn is_s3_accelerate_url(url: &str) -> bool {
     labels.first() == Some(&"s3-accelerate")
         && (labels.len() <= 3 || (labels.len() == 4 && labels[1] == ACCELERATE_FEATURE_LABEL))
 }
-/// The region a FIPS pseudo-region names, which botocore's client resolves
-/// with `use_fips_endpoint` on (`ClientCreator._normalize_fips_region`): every
-/// `fips-`, then every `-fips`, removed. None when there is none to remove.
-pub fn fips_pseudo_region(region: &str) -> Option<String> {
-    let normalized = region.replace("fips-", "").replace("-fips", "");
-    (normalized != region).then_some(normalized)
-}
-/// The rule messages botocore translates into its older exception types
+/// S3's rule messages botocore translates into its older exception types
 /// (`EndpointRulesetResolver.ruleset_error_to_botocore_exception`), each with
-/// the `str()` prefix of the exception's `fmt`. An exact entry precedes the
-/// prefix entry that would also match it.
+/// the `str()` prefix of the exception's `fmt`.
 const RULE_TRANSLATIONS: [RuleTranslation; 8] = [
     RuleTranslation::exact(
         "S3 Object Lambda does not support S3 Accelerate",
@@ -471,37 +479,9 @@ const RULE_TRANSLATIONS: [RuleTranslation; 8] = [
 const UNSUPPORTED_S3: &str = "Unsupported configuration when using S3: ";
 /// `UnsupportedS3AccesspointConfigurationError`'s format before the message.
 const UNSUPPORTED_ACCESS_POINTS: &str = "Unsupported configuration when using S3 access-points: ";
-#[derive(Debug, Clone, Copy)]
-struct RuleTranslation {
-    whole: bool,
-    text: &'static str,
-    format_prefix: &'static str,
-}
-impl RuleTranslation {
-    const fn exact(text: &'static str, format_prefix: &'static str) -> Self {
-        Self {
-            whole: true,
-            text,
-            format_prefix,
-        }
-    }
-    const fn prefix(text: &'static str, format_prefix: &'static str) -> Self {
-        Self {
-            whole: false,
-            text,
-            format_prefix,
-        }
-    }
-    fn matches(&self, message: &str) -> bool {
-        if self.whole {
-            return message == self.text;
-        }
-        message.starts_with(self.text)
-    }
-}
 /// botocore's request-time error for the rule error `message`: the message,
 /// or the older exception botocore translates it into
-/// (`ruleset_error_to_botocore_exception`). `EndpointError::InvalidEndpoint`
+/// (`client::endpoint::rule_error_text` over S3's translations). `EndpointError::InvalidEndpoint`
 /// for a rule upstream never reaches at request time, which native keeps
 /// reporting as an unresolvable endpoint: a custom endpoint that is no URL,
 /// which botocore's client creation rejects first
@@ -512,12 +492,8 @@ pub fn rule_error(message: &str) -> Result<RuleError, EndpointError> {
     if is_preempted_rule(message) {
         return Err(EndpointError::InvalidEndpoint);
     }
-    let prefix = RULE_TRANSLATIONS
-        .iter()
-        .find(|translation| translation.matches(message))
-        .map_or("", |translation| translation.format_prefix);
     Ok(RuleError {
-        message: format!("{prefix}{message}"),
+        message: client::endpoint::rule_error_text(message, &RULE_TRANSLATIONS),
         client_url: None,
     })
 }
@@ -554,10 +530,14 @@ fn resolve_client_netloc(
         ..options
     };
     let client_region = client_region(region, options);
-    // Legacy endpoints.json gives this region a hostname override. Variants
+    // botocore's client endpoint is the legacy resolver's, so a hostname
+    // `endpoints.json` gives the region's endpoint is the client's. Variants
     // use their own templates instead; request rules never use the override.
-    if client_region == "s3-external-1" && !client.use_fips && !client.use_dual_stack {
-        return Ok("s3-external-1.amazonaws.com".to_owned());
+    if !client.use_fips
+        && !client.use_dual_stack
+        && let Some(hostname) = rules.legacy_hostname(client_region)
+    {
+        return Ok(hostname);
     }
     let resolved = match resolve_bucketless(rules, client_region, client)? {
         Some(resolved) => resolved,

@@ -48,10 +48,6 @@ pub struct ClientSettings {
     /// Whether any setting selects an endpoint URL for the service.
     pub endpoint_override: bool,
     pub agentic_callers: botocore_runtime::user_agent::Features,
-    /// The provider the credential chain is predicted to answer from
-    /// ([`CredentialSource::select`]). No native command's request reads it:
-    /// each names the provider its walk found.
-    pub credential_source: CredentialSource,
 }
 impl ClientSettings {
     /// The settings before any configuration is read, for `command`.
@@ -74,7 +70,6 @@ impl ClientSettings {
             execution_env: None,
             endpoint_override: false,
             agentic_callers: botocore_runtime::user_agent::Features::default(),
-            credential_source: CredentialSource::DefaultChain,
         }
     }
     /// The feature ids every client's requests register that the settings
@@ -93,33 +88,6 @@ impl ClientSettings {
         self.retry_mode
             .clone()
             .unwrap_or(Resolved::new(RetryMode::Standard, Source::Default))
-    }
-}
-
-/// The client's plain configuration: the values of the settings it reads,
-/// without their sources, the command's lineage or the credential
-/// provider, which stay the CLI's.
-impl From<&ClientSettings> for botocore_runtime::config::ClientConfig {
-    fn from(settings: &ClientSettings) -> Self {
-        Self {
-            signing: settings.signing.value,
-            payload_signing: settings.payload_signing.as_ref().map(|v| v.value),
-            retry_mode: settings.retry_mode().value,
-            max_attempts: settings.max_attempts.as_ref().map(|v| v.value),
-            request_checksum: settings.request_checksum.value,
-            response_checksum: settings.response_checksum.value,
-            connect_timeout_ms: settings.connect_timeout_ms.value,
-            read_timeout_ms: settings.read_timeout_ms.value,
-            app_id: settings.app_id.as_ref().map(|v| v.value.clone()),
-            execution_env: settings.execution_env.as_ref().map(|v| v.value.clone()),
-            endpoint_override: settings.endpoint_override,
-            agentic_callers: settings.agentic_callers,
-        }
-    }
-}
-impl From<ClientSettings> for botocore_runtime::config::ClientConfig {
-    fn from(settings: ClientSettings) -> Self {
-        Self::from(&settings)
     }
 }
 
@@ -187,7 +155,7 @@ impl<'a, E: EnvMap> SettingsInputs<'a, E> {
 pub fn resolve_settings<E: EnvMap>(
     inputs: &SettingsInputs<'_, E>,
 ) -> Result<ClientSettings, PythonReason> {
-    let mut settings = start(inputs);
+    let mut settings = ClientSettings::new(inputs.command);
     resolve_globals(&mut settings, inputs.globals)?;
     resolve_client_arguments(inputs, &mut settings)?;
     s3_addressing_style(inputs)?;
@@ -201,14 +169,6 @@ pub fn resolve_settings<E: EnvMap>(
         return Err(trust_reason(settings.trust.source));
     }
     Ok(settings)
-}
-/// The settings before any is read, with the provider the credential chain
-/// would answer from.
-pub fn start<E: EnvMap>(inputs: &SettingsInputs<'_, E>) -> ClientSettings {
-    let mut settings = ClientSettings::new(inputs.command);
-    settings.credential_source =
-        CredentialSource::select(inputs.env, inputs.files, inputs.globals.profile.as_deref());
-    settings
 }
 /// The reads `ClientArgsCreator.compute_client_args` and the endpoint
 /// bridge make for every client, in [`Field::ALL`] order: the retry

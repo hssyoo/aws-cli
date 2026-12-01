@@ -1,23 +1,67 @@
 use super::*;
 
 /// The payload's bundle is trusted only for the embedded setting, and a
-/// configured file always wins.
+/// configured file always wins. The trust is the transport's own type,
+/// which the binary's transport factory receives.
 #[test]
 fn trust_follows_the_setting_and_the_payload() {
     let mut settings = ClientSettings::new("zquery.get-thing");
     settings.trust.value = Trust::Embedded;
     assert_eq!(
         trust(&settings, Some(b"pem")),
-        client::transport::crt::Trust::Pem(b"pem".to_vec())
+        client::transport::Trust::Pem(b"pem".to_vec())
     );
-    assert_eq!(
-        trust(&settings, None),
-        client::transport::crt::Trust::Platform
-    );
+    assert_eq!(trust(&settings, None), client::transport::Trust::Platform);
     settings.trust.value = Trust::Platform;
     assert_eq!(
         trust(&settings, Some(b"pem")),
-        client::transport::crt::Trust::Platform
+        client::transport::Trust::Platform
+    );
+}
+
+/// Unconfigured settings are botocore's defaults, which the client's
+/// `Default` states too, and each configured value reaches the client
+/// without its source.
+#[test]
+fn the_client_config_holds_each_setting_value() {
+    use cli_core::client_config::{ChecksumMode, Resolved, Source};
+    let settings = ClientSettings::new("zquery.get-thing");
+    assert_eq!(client_config(&settings), client::ClientConfig::default());
+    let mut settings = settings;
+    let env = Source::Env("ANY");
+    settings.signing = Resolved::new(false, Source::Flag("--no-sign-request"));
+    settings.payload_signing = Some(Resolved::new(false, env));
+    settings.retry_mode = Some(Resolved::new(
+        botocore_runtime::retry::RetryMode::Adaptive,
+        env,
+    ));
+    settings.max_attempts = Some(Resolved::new(7, env));
+    settings.request_checksum = Resolved::new(ChecksumMode::WhenRequired, env);
+    settings.response_checksum = Resolved::new(ChecksumMode::WhenRequired, env);
+    settings.connect_timeout_ms = Resolved::new(1, env);
+    settings.read_timeout_ms = Resolved::new(2, env);
+    settings.app_id = Some(Resolved::new(b"app".to_vec(), env));
+    settings.execution_env = Some(Resolved::new(b"exec".to_vec(), env));
+    settings.endpoint_override = true;
+    settings
+        .agentic_callers
+        .insert(botocore_runtime::user_agent::Feature::RetryModeStandard);
+    assert_eq!(
+        client_config(&settings),
+        client::ClientConfig {
+            signing: false,
+            payload_signing: Some(false),
+            retry_mode: botocore_runtime::retry::RetryMode::Adaptive,
+            max_attempts: Some(7),
+            request_checksum: ChecksumMode::WhenRequired,
+            response_checksum: ChecksumMode::WhenRequired,
+            connect_timeout_ms: 1,
+            read_timeout_ms: 2,
+            app_id: Some(b"app".to_vec()),
+            execution_env: Some(b"exec".to_vec()),
+            endpoint_override: true,
+            agentic_callers: settings.agentic_callers,
+        }
     );
 }
 
@@ -289,6 +333,44 @@ fn an_input_file_is_read_as_unpack_scalar_cli_arg_opens_it() -> crate::testing::
     Ok(())
 }
 
+/// The streamed outfile opens at the status, as `open(path, 'wb')`, and
+/// takes each part; the first `OSError`, of the open or of a write, stops
+/// the request and is kept as the call's failure.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_streamed_outfile_stops_at_its_first_os_error() -> crate::testing::Result<()> {
+    use client::transport::{BodySink as _, Stopped};
+    let scratch = Scratch::new("streamed")?;
+    let headers = client::http::Headers::new();
+    let message = |sink: &OutfileSink<'_>| {
+        let failure = sink.failure.as_ref().map(|failure| failure.message.clone());
+        failure.map(|message| String::from_utf8_lossy(&message).into_owned())
+    };
+    let sink = |path| OutfileSink {
+        path,
+        directory: &scratch.0,
+        file: None,
+        failure: None,
+    };
+    let mut written = sink("out.bin");
+    assert_eq!(written.begin(200, &headers), Ok(true));
+    assert_eq!(
+        (written.write(b"ab"), written.write(b"c")),
+        (Ok(()), Ok(()))
+    );
+    assert_eq!(std::fs::read(scratch.0.join("out.bin"))?, b"abc");
+    let mut unopened = sink("no-dir/out.bin");
+    assert_eq!(unopened.begin(200, &headers), Err(Stopped));
+    let expected = "[Errno 2] No such file or directory: 'no-dir/out.bin'";
+    assert_eq!(message(&unopened).as_deref(), Some(expected));
+    let mut full = sink("/dev/full");
+    assert_eq!(full.begin(200, &headers), Ok(true));
+    assert_eq!(full.write(b"x"), Err(Stopped));
+    let expected = "[Errno 28] No space left on device";
+    assert_eq!(message(&full).as_deref(), Some(expected));
+    Ok(())
+}
+
 /// `save_file`'s `open(path, 'wb')`: the bytes replace whatever the file
 /// held; an open that fails is `str()` of its `OSError`, the path as given.
 #[test]
@@ -338,16 +420,17 @@ fn an_os_error_reads_as_python_s() {
 }
 
 thread_local! {
-    /// The `--debug` of each walk [`recording`] built the services of.
-    static WALKS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The `--debug` and the client's command label of each walk
+    /// [`recording`] built the services of.
+    static WALKS: std::cell::RefCell<Vec<(bool, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn recording(
-    _: client::transport::crt::Trust,
-    _: &cli_core::SnapshotEnv,
-    debug: bool,
+    inputs: &::credentials::CommandInputs<'_, cli_core::SnapshotEnv, ClientSettings>,
 ) -> ::credentials::Services {
-    WALKS.with(|walks| walks.borrow_mut().push(debug));
+    let walk = (inputs.debug, inputs.settings.command.clone());
+    WALKS.with(|walks| walks.borrow_mut().push(walk));
     ::credentials::Services::offline()
 }
 
@@ -376,8 +459,11 @@ fn the_chain_walks_with_the_injected_services() -> crate::testing::Result<()> {
             output: run.output.as_ref(),
             stdout_is_tty: false,
         };
-        credentials(&preflight, None, recording);
+        credentials(&preflight, None, &ServicesFactory::new(recording));
     }
-    assert_eq!(WALKS.with(|walks| walks.take()), [true]);
+    assert_eq!(
+        WALKS.with(|walks| walks.take()),
+        [(true, run.settings.command.clone())]
+    );
     Ok(())
 }

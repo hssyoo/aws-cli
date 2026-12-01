@@ -118,7 +118,7 @@ pub fn render_with(
             written: Vec::new(),
             started: false,
             error: PythonError {
-                message: format!("argument of type '{class}' is not a container or iterable"),
+                message: pytext::typeerror::not_a_container(class),
             },
         });
     }
@@ -206,7 +206,7 @@ pub fn deliver(
     output: &[u8],
     stdout: &mut dyn std::io::Write,
     line_buffered: bool,
-    interrupt: &cli_core::interrupt::State,
+    interrupt: &process::interrupt::State,
 ) -> Result<Delivered, SpawnError> {
     match destination {
         Destination::Stdout => {

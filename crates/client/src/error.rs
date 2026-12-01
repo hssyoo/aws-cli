@@ -221,6 +221,8 @@ pub enum CallError {
     Internal(String),
     /// What the paginator raises between its calls.
     Pagination(PaginationError),
+    /// What reading a streamed body raised once it had begun: its text.
+    BodyRead(String),
 }
 
 impl From<PaginationError> for CallError {
@@ -233,7 +235,9 @@ impl std::fmt::Display for CallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Validation(report) => f.write_str(&report.message()),
-            Self::Endpoint(text) | Self::Credentials(text) => f.write_str(text),
+            Self::Endpoint(text) | Self::Credentials(text) | Self::BodyRead(text) => {
+                f.write_str(text)
+            }
             Self::NoRegion => f.write_str(botocore_runtime::exceptions::NO_REGION),
             Self::NoCredentials => f.write_str(botocore_runtime::exceptions::NO_CREDENTIALS),
             Self::Serialize(error) => error.fmt(f),

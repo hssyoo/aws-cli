@@ -13,7 +13,7 @@ use crate::{
     runtime::Library,
     s3::{ArchiveState, TransferResult},
 };
-use cli_core::interrupt::Canceled;
+use process::interrupt::Canceled;
 use std::{collections::VecDeque, sync::Arc};
 
 #[derive(Default)]
@@ -106,7 +106,7 @@ fn page_parser_preserves_prefix_order_dates_binary_names_and_archive_state() {
 #[test]
 fn finish_response_keeps_the_status_of_a_precondition_failure() {
     let _library = Library::acquire();
-    let page = Page::new(4096);
+    let page = Page::new();
     let body = b"<Error><Code>PreconditionFailed</Code><Message>m</Message></Error>";
     page.finish_response(3, 400, body, b"ListObjectsV2");
     page.wait_complete();
@@ -496,44 +496,10 @@ fn assert_malformed_second_page_ends_the_run(second: &'static [u8]) {
         );
     }
 }
+/// No page budget: the listing pages until the service stops continuing,
+/// as botocore's paginator does.
 #[test]
-fn driver_enforces_body_and_page_budgets() {
-    let _library = Library::acquire();
-    let page = b"<ListBucketResult><NextContinuationToken>next</NextContinuationTo\
-        ken><IsTruncated>true</IsTruncated></ListBucketResult>"
-        .as_slice();
-    let mut ops = FakePages {
-        bodies: [page].into(),
-        ..FakePages::default()
-    };
-    let mut opts = options(true);
-    opts.page_body_bytes_max = 32;
-    assert_ne!(
-        driver::run(opts, &mut ops, None, &mut |_| 0)
-            .transfer
-            .error_code,
-        0
-    );
-    assert_eq!(ops.released, 1);
-    let mut ops = FakePages {
-        bodies: [page].into(),
-        ..FakePages::default()
-    };
-    let mut opts = options(true);
-    opts.page_count_max = 1;
-    let result = driver::run(opts, &mut ops, None, &mut |_| 0);
-    assert_eq!(
-        result.local_error,
-        Some(crate::s3::ListLocalError::PageLimitExceeded)
-    );
-    assert_eq!(result.transfer.error_code, 0);
-    assert!(result.transfer.crt_name.as_bytes().is_empty());
-    assert!(result.transfer.crt_message.as_bytes().is_empty());
-    assert!(result.request_path.is_empty());
-    assert_eq!(ops.paths.len(), 1);
-}
-#[test]
-fn page_budget_bounds_cycled_continuations_and_submissions() {
+fn pages_continue_until_the_service_stops() {
     let _library = Library::acquire();
     let first = b"<ListBucketResult><Contents><Key>a</Key><Size>1</Size></Contents>\
         <IsTruncated>true</IsTruncated><NextContinuationToken>token-1</NextContinuat\
@@ -543,30 +509,25 @@ fn page_budget_bounds_cycled_continuations_and_submissions() {
         <IsTruncated>true</IsTruncated><NextContinuationToken>token-2</NextContinuat\
         ionToken></ListBucketResult>"
         .as_slice();
+    let last = b"<ListBucketResult><Contents><Key>c</Key><Size>3</Size></Contents>\
+        <IsTruncated>false</IsTruncated></ListBucketResult>"
+        .as_slice();
     for prefetch in [false, true] {
-        for page_limit in 1..=3 {
-            let mut ops = FakePages {
-                bodies: [first, second, first].into(),
-                ..FakePages::default()
-            };
-            let mut opts = options(prefetch);
-            opts.page_count_max = page_limit;
-            let mut stats = ListStats::default();
-            let mut emitted = 0;
-            let result = driver::run(opts, &mut ops, Some(&mut stats), &mut |_| {
-                emitted += 1;
-                0
-            });
-            assert_eq!(
-                result.local_error,
-                Some(crate::s3::ListLocalError::PageLimitExceeded)
-            );
-            assert_eq!(ops.paths.len(), page_limit);
-            assert_eq!(ops.released, page_limit);
-            assert_eq!(emitted, page_limit);
-            assert_eq!(stats.pages, page_limit as u64);
-            assert_eq!(ops.canceled, 0);
-        }
+        let mut ops = FakePages {
+            bodies: [first, second, first, second, last].into(),
+            ..FakePages::default()
+        };
+        let mut stats = ListStats::default();
+        let mut emitted = 0;
+        let result = driver::run(options(prefetch), &mut ops, Some(&mut stats), &mut |_| {
+            emitted += 1;
+            0
+        });
+        assert_eq!(result.local_error, None, "prefetch {prefetch}");
+        assert_eq!(result.transfer.error_code, 0);
+        assert_eq!(emitted, 5);
+        assert_eq!(stats.pages, 5);
+        assert_eq!(ops.paths.len(), 5);
     }
 }
 #[test]

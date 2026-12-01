@@ -51,6 +51,8 @@ pub struct ServiceInvocation {
     pub versions: botocore_runtime::user_agent::Versions<'static>,
     /// What builds the services the client's credential chain walks with.
     pub services: ServicesFactory,
+    /// What builds the transport the client sends through.
+    pub transport: TransportFactory,
     /// `--query`, which the formatter searches the response with.
     pub query: Option<crate::query::Query>,
     /// The waiter the call polls with, by the name its file gives it, for
@@ -116,6 +118,7 @@ impl ServiceInvocation {
             embedded_trust,
             versions,
             services,
+            transport: offline_transport,
             query: None,
             waiter: None,
             ready: OnceCell::new(),
@@ -129,6 +132,13 @@ impl ServiceInvocation {
             waiter: Some((name, waiter)),
             ..self
         }
+    }
+
+    /// This invocation, its client sending through the transport
+    /// `transport` builds.
+    #[must_use]
+    pub fn with_transport(self, transport: TransportFactory) -> Self {
+        Self { transport, ..self }
     }
 
     /// This invocation, its response searched with `query`.
@@ -167,7 +177,7 @@ impl Invocation for ServiceInvocation {
             other => Ok(service_errors::call_failure(&other, &self.model)),
         };
         let input = self.input(cx)?;
-        let credentials = credentials(cx, self.embedded_trust, self.services);
+        let credentials = credentials(cx, self.embedded_trust, &self.services);
         let call = match self.client(cx, Arc::clone(&credentials))? {
             Ok(client) => match self.prepare(client, input) {
                 Ok(call) => Ok(call),
@@ -226,16 +236,30 @@ impl Invocation for ServiceInvocation {
         // same for each page).
         let interrupt = cli_core::interrupt::process_state();
         let mut scope = cli_core::interrupt::Scope::enter(interrupt);
-        let called = client.send(prepared);
+        let mut sink = self.admitted.outfile.as_ref().map(|outfile| OutfileSink {
+            path: &outfile.path,
+            directory: cx.directory,
+            file: None,
+            failure: None,
+        });
+        let called = match sink.as_mut() {
+            Some(sink) => client.send_into(prepared, sink),
+            None => client.send(prepared),
+        };
         let called = if interrupt.is_requested() {
             Err(CallError::Interrupted)
         } else {
             called
         };
         scope.leave();
+        // `save_file`'s own `OSError` is what the call raises.
+        if let Some(failure) = sink.as_mut().and_then(|sink| sink.failure.take()) {
+            return Err(failure);
+        }
+        let streamed = sink.is_some_and(|sink| sink.file.is_some());
         match called {
             Ok(output) => {
-                let value = self.save_file(cx, output.value)?;
+                let value = self.save_file(cx, output.value, streamed)?;
                 self.print(cx, ready, value)
             }
             Err(error) => self.call_failed(cx, error),
@@ -276,8 +300,14 @@ impl ServiceInvocation {
     /// member written to `outfile`, created or truncated, then removed
     /// from the response the formatter prints. An `OSError` opening or
     /// writing the file reaches the general handler, the response
-    /// unprinted.
-    fn save_file(&self, cx: &Context<'_>, response: Value) -> Result<Value, CommandFailure> {
+    /// unprinted. A body `streamed` went to the file as it arrived
+    /// ([`OutfileSink`]); one the client read whole is written here.
+    fn save_file(
+        &self,
+        cx: &Context<'_>,
+        response: Value,
+        streamed: bool,
+    ) -> Result<Value, CommandFailure> {
         let Some(outfile) = &self.admitted.outfile else {
             return Ok(response);
         };
@@ -290,8 +320,47 @@ impl ServiceInvocation {
         let Value::Blob(bytes) = &body else {
             return Err(general(b"the streamed member is not bytes".to_vec()));
         };
-        write_outfile(&outfile.path, cx.directory, bytes)?;
+        if !streamed {
+            write_outfile(&outfile.path, cx.directory, bytes)?;
+        }
         Ok(Value::Map(parsed))
+    }
+}
+
+/// `save_file`'s file, written as the body arrives: opened (`open(...,
+/// 'wb')`) once a successful response's headers are in, so an error
+/// response leaves it untouched, then each part written in order. The
+/// first `OSError` stops the request and is the call's failure.
+struct OutfileSink<'a> {
+    path: &'a str,
+    directory: &'a std::path::Path,
+    file: Option<std::fs::File>,
+    failure: Option<CommandFailure>,
+}
+
+impl client::transport::BodySink for OutfileSink<'_> {
+    fn begin(
+        &mut self,
+        _status: u16,
+        _headers: &client::http::Headers,
+    ) -> Result<bool, client::transport::Stopped> {
+        match open_outfile(self.path, self.directory) {
+            Ok(file) => self.file = Some(file),
+            Err(failure) => {
+                self.failure = Some(failure);
+                return Err(client::transport::Stopped);
+            }
+        }
+        Ok(true)
+    }
+    fn write(&mut self, part: &[u8]) -> Result<(), client::transport::Stopped> {
+        let Some(file) = self.file.as_mut() else {
+            return Err(client::transport::Stopped);
+        };
+        write_part(file, part).map_err(|failure| {
+            self.failure = Some(failure);
+            client::transport::Stopped
+        })
     }
 }
 
@@ -323,14 +392,19 @@ fn read_input_file(
     (bytes.len() as u64 <= INPUT_FILE_BYTES_MAX).then_some(bytes)
 }
 
-/// `open(path, 'wb')` and its writes: `str()` of the `OSError` either
+/// `open(path, 'wb')` and its write: `str()` of the `OSError` either
 /// raises, the path named for the open's.
 fn write_outfile(
     path: &str,
     directory: &std::path::Path,
     bytes: &[u8],
 ) -> Result<(), CommandFailure> {
-    use std::io::Write as _;
+    write_part(&mut open_outfile(path, directory)?, bytes)
+}
+
+/// `open(path, 'wb')`: `str()` of the `OSError` it raises, which names the
+/// path.
+fn open_outfile(path: &str, directory: &std::path::Path) -> Result<std::fs::File, CommandFailure> {
     let named = |error: std::io::Error| {
         let text = os_error(&error);
         let repr = awscli_argparse::pyrepr::os(std::ffi::OsStr::new(path));
@@ -342,7 +416,12 @@ fn write_outfile(
     } else {
         directory.join(path)
     };
-    let mut file = std::fs::File::create(full).map_err(named)?;
+    std::fs::File::create(full).map_err(named)
+}
+
+/// `fp.write(data)`: `str()` of the `OSError` it raises, without the path.
+fn write_part(file: &mut std::fs::File, bytes: &[u8]) -> Result<(), CommandFailure> {
+    use std::io::Write as _;
     file.write_all(bytes)
         .and_then(|()| file.flush())
         .map_err(|error| general(os_error(&error).into_bytes()))
@@ -537,11 +616,11 @@ impl ServiceInvocation {
         credentials: &dyn CredentialSource,
         failure: &CommandFailure,
     ) -> CommandFailure {
-        match credentials.credentials() {
+        match credentials.load() {
             Err(error) => {
                 service_errors::call_failure(&CallError::Credentials(error.0), &self.model)
             }
-            Ok(_) => failure.clone(),
+            Ok(()) => failure.clone(),
         }
     }
 
@@ -586,6 +665,7 @@ impl ServiceInvocation {
             signing: settings.signing.value,
         });
         let transport = Arc::new(LazyTransport::new(
+            self.transport,
             trust(settings, self.embedded_trust),
             settings.keep_alive.value,
             cx.env.clone(),
@@ -596,7 +676,7 @@ impl ServiceInvocation {
             model: Arc::clone(&self.model),
             endpoints: self.admitted.endpoints.clone(),
             endpoint,
-            config: client::ClientConfig::from(settings),
+            config: client_config(settings),
             credentials,
             transport,
             runtime: Arc::new(crate::runtime::SystemRuntime::new(
@@ -643,32 +723,54 @@ fn session_extras(
 }
 
 /// What builds a command's credential services from its client's trust,
-/// its environment and `--debug`: the binary's, shared with the `s3`
-/// commands.
-pub type ServicesFactory =
-    ::credentials::Factory<client::transport::crt::Trust, cli_core::SnapshotEnv>;
+/// its environment, `--debug` and its client's settings: the binary's,
+/// shared with the `s3` commands.
+pub type ServicesFactory = ::credentials::Factory<cli_core::SnapshotEnv, ClientSettings>;
+
+/// What builds the transport a command's client sends through from the
+/// client's trust, its keep-alive switch, the environment its proxies are
+/// read from, and `--debug`: the binary's, over the CRT.
+pub type TransportFactory = fn(
+    client::transport::Trust,
+    bool,
+    cli_core::SnapshotEnv,
+    bool,
+) -> Result<Arc<dyn Transport>, TransportError>;
+
+/// The transport of a source the binary gave none (the table tools'),
+/// which sends nothing.
+pub(crate) fn offline_transport(
+    _: client::transport::Trust,
+    _: bool,
+    _: cli_core::SnapshotEnv,
+    _: bool,
+) -> Result<Arc<dyn Transport>, TransportError> {
+    Err(TransportError::Client {
+        reason: "no transport was given".into(),
+    })
+}
 
 /// The client's credential source: botocore's chain for the selected
-/// profile, walked when the client first signs (`crate::credentials`), or
-/// none for an unsigned call. The metadata services' sessions verify TLS
+/// profile, walked before the client first sends (`crate::credentials`), or
+/// none under `--no-sign-request`. The metadata services' sessions verify TLS
 /// with the client's trust. No credential provider runs here.
 fn credentials(
     cx: &Preflight<'_>,
     embedded_trust: Option<&'static [u8]>,
-    services: ServicesFactory,
+    services: &ServicesFactory,
 ) -> Arc<dyn CredentialSource> {
     if !cx.settings.signing.value {
         return Arc::new(ChainCredentials::new(None));
     }
     let selected = cx.globals.profile.as_deref();
-    let profile = crate::credentials::Selected {
-        name: aws_profile::select_or_default(cx.env, selected)
-            .to_str()
-            .unwrap_or("default")
-            .to_owned(),
-        explicit: aws_profile::is_explicit(selected),
-    };
-    let services = services(trust(cx.settings, embedded_trust), cx.env, cx.globals.debug);
+    let name = aws_profile::chain_name(cx.env, selected);
+    let profile = ::credentials::Profile::selected(name, aws_profile::is_explicit(selected));
+    let services = services.services(&::credentials::CommandInputs {
+        trust: trust(cx.settings, embedded_trust),
+        env: cx.env,
+        debug: cx.globals.debug,
+        settings: cx.settings,
+    });
     Arc::new(crate::credentials::LazyChain::new(
         cx.env,
         cx.shared_files,
@@ -682,60 +784,70 @@ fn utf8_mode(env: &cli_core::SnapshotEnv) -> bool {
     env.var_os("PYTHONUTF8").is_some_and(|value| value == "1")
 }
 
-/// What the client trusts: a configured bundle, else the payload's, else
-/// the platform's.
-fn trust(
-    settings: &ClientSettings,
-    embedded: Option<&'static [u8]>,
-) -> client::transport::crt::Trust {
-    match &settings.trust.value {
-        Trust::File(path) => client::transport::crt::Trust::File {
-            path: path.clone(),
-            setting: settings.trust.source.setting_name(),
-        },
-        Trust::Embedded => embedded.map_or(client::transport::crt::Trust::Platform, |pem| {
-            client::transport::crt::Trust::Pem(pem.to_vec())
-        }),
-        Trust::Platform => client::transport::crt::Trust::Platform,
+/// The client's plain configuration from the CLI's resolved settings: the
+/// value of each setting the client reads, without its source, the
+/// command's lineage or the credential provider, which stay the CLI's.
+pub fn client_config(settings: &ClientSettings) -> client::ClientConfig {
+    client::ClientConfig {
+        signing: settings.signing.value,
+        payload_signing: settings.payload_signing.as_ref().map(|v| v.value),
+        retry_mode: settings.retry_mode().value,
+        max_attempts: settings.max_attempts.as_ref().map(|v| v.value),
+        request_checksum: settings.request_checksum.value,
+        response_checksum: settings.response_checksum.value,
+        connect_timeout_ms: settings.connect_timeout_ms.value,
+        read_timeout_ms: settings.read_timeout_ms.value,
+        app_id: settings.app_id.as_ref().map(|v| v.value.clone()),
+        execution_env: settings.execution_env.as_ref().map(|v| v.value.clone()),
+        endpoint_override: settings.endpoint_override,
+        agentic_callers: settings.agentic_callers,
     }
 }
 
-/// The CRT transport, built when the first request is sent: no native
-/// runtime starts before the preflight is done, so a Python fallback finds
-/// the process as the router left it.
+/// What the client trusts: a configured bundle, else the payload's, else
+/// the platform's.
+fn trust(settings: &ClientSettings, embedded: Option<&'static [u8]>) -> client::transport::Trust {
+    match &settings.trust.value {
+        Trust::File(path) => client::transport::Trust::File {
+            path: path.clone(),
+            setting: settings.trust.source.setting_name(),
+        },
+        Trust::Embedded => embedded.map_or(client::transport::Trust::Platform, |pem| {
+            client::transport::Trust::Pem(pem.to_vec())
+        }),
+        Trust::Platform => client::transport::Trust::Platform,
+    }
+}
+
+/// The transport, built when the first request is sent: no native runtime
+/// starts before the preflight is done, so a Python fallback finds the
+/// process as the router left it.
 #[derive(Debug)]
 struct LazyTransport {
-    inputs: Mutex<
-        Option<(
-            client::transport::crt::Trust,
-            bool,
-            cli_core::SnapshotEnv,
-            bool,
-        )>,
-    >,
-    built: OnceLock<Result<client::transport::crt::CrtTransport, TransportError>>,
+    build: TransportFactory,
+    inputs: Mutex<Option<(client::transport::Trust, bool, cli_core::SnapshotEnv, bool)>>,
+    built: OnceLock<Result<Arc<dyn Transport>, TransportError>>,
 }
 
 impl LazyTransport {
     fn new(
-        trust: client::transport::crt::Trust,
+        build: TransportFactory,
+        trust: client::transport::Trust,
         keep_alive: bool,
         env: cli_core::SnapshotEnv,
         debug: bool,
     ) -> Self {
         Self {
+            build,
             inputs: Mutex::new(Some((trust, keep_alive, env, debug))),
             built: OnceLock::new(),
         }
     }
 }
 
-impl Transport for LazyTransport {
-    fn send(
-        &self,
-        request: &HttpRequest,
-        timeouts: Timeouts,
-    ) -> Result<HttpResponse, TransportError> {
+impl LazyTransport {
+    /// The transport, built on first use.
+    fn transport(&self) -> Result<&Arc<dyn Transport>, TransportError> {
         // A Ctrl-C recorded while a call or a paginated call's pages are
         // fetched: no further request starts, as KeyboardInterrupt ends
         // Python's call or iteration (`run`, `paged`).
@@ -749,19 +861,27 @@ impl Transport for LazyTransport {
                     reason: "the transport's inputs were taken".into(),
                 });
             };
-            client::transport::crt::CrtTransport::new(
-                trust,
-                keep_alive,
-                client::transport::crt::Proxies::new(move |url| {
-                    cli_core::proxy::Environment::from_map(&env).forward(url)
-                }),
-                client::transport::crt::Logger::new(debug),
-            )
+            (self.build)(trust, keep_alive, env, debug)
         });
-        match built {
-            Ok(transport) => transport.send(request, timeouts),
-            Err(error) => Err(error.clone()),
-        }
+        built.as_ref().map_err(Clone::clone)
+    }
+}
+
+impl Transport for LazyTransport {
+    fn send(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+    ) -> Result<HttpResponse, TransportError> {
+        self.transport()?.send(request, timeouts)
+    }
+    fn send_into(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+        sink: &mut dyn client::transport::BodySink,
+    ) -> Result<HttpResponse, TransportError> {
+        self.transport()?.send_into(request, timeouts, sink)
     }
 }
 

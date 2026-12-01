@@ -1,7 +1,8 @@
 //! HTTP as botocore's session puts it on the wire, with no network of its
 //! own: the request and response a call passes around ([`HttpRequest`],
 //! [`HttpResponse`]), where a URL connects and what it sends
-//! ([`Location`]), and the one [`Transport`] every sender implements.
+//! ([`Location`]), what its TLS connections trust ([`Trust`]), and the one
+//! [`Transport`] every sender implements.
 //!
 //! The model client, the credential providers that ask a metadata
 //! service, and the s3 commands all send through a [`Transport`]; the CRT
@@ -33,6 +34,24 @@ impl Timeouts {
             read: timeout,
         }
     }
+}
+
+/// The trust store every TLS connection a transport opens verifies peers
+/// against (botocore's `verify`): one source at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Trust {
+    /// The platform's default trust store.
+    #[default]
+    Platform,
+    /// PEM certificates held in memory, such as the payload's bundle.
+    Pem(Vec<u8>),
+    /// A CA file, which the CRT reads as `ca_file`.
+    File {
+        path: std::path::PathBuf,
+        /// The setting that named `path`, as the user spelled it, which the
+        /// diagnostic for a file the CRT cannot load names.
+        setting: &'static str,
+    },
 }
 
 /// Why a request has no response: what botocore's `URLLib3Session.send`
@@ -119,7 +138,57 @@ pub trait Transport: Send + Sync + std::fmt::Debug {
         request: &HttpRequest,
         timeouts: Timeouts,
     ) -> Result<HttpResponse, TransportError>;
+    /// Sends one request as [`Self::send`] does, giving its response's body
+    /// to `sink` as it arrives when the sink takes it
+    /// ([`BodySink::begin`]); the response then holds none. A sink that
+    /// stops ends the request, and the response holds what arrived before
+    /// the body. This one reads the body whole first, then gives it over.
+    ///
+    /// # Errors
+    /// As [`Self::send`]: a body the sink took that ended early fails too,
+    /// after the sink was given each part that arrived.
+    fn send_into(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+        sink: &mut dyn BodySink,
+    ) -> Result<HttpResponse, TransportError> {
+        Ok(give_over(self.send(request, timeouts)?, sink))
+    }
 }
+
+/// `response`, read whole, with its body given to `sink` when the sink
+/// takes it, as [`Transport::send_into`] gives one over.
+pub fn give_over(mut response: HttpResponse, sink: &mut dyn BodySink) -> HttpResponse {
+    if let Ok(true) = sink.begin(response.status, &response.headers) {
+        let body = std::mem::take(&mut response.body);
+        if !body.is_empty() {
+            // A sink that stops keeps its own reason.
+            let _ = sink.write(&body);
+        }
+    }
+    response
+}
+
+/// Where a response's body goes as it arrives, in place of the response
+/// holding it whole.
+pub trait BodySink: Send {
+    /// Whether the body of the response with `status` and `headers`, which
+    /// arrived before it, comes here; a body declined is read whole.
+    ///
+    /// # Errors
+    /// [`Stopped`], which ends the request before its body.
+    fn begin(&mut self, status: u16, headers: &Headers) -> Result<bool, Stopped>;
+    /// The next part of a body taken, in order.
+    ///
+    /// # Errors
+    /// [`Stopped`], which ends the request.
+    fn write(&mut self, part: &[u8]) -> Result<(), Stopped>;
+}
+
+/// A [`BodySink`] that can take no more: it keeps its own reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stopped;
 
 /// Opens botocore's HTTP session for one service at `base_url`, as a
 /// metadata fetcher builds its own (`IMDSFetcher`,
@@ -128,3 +197,6 @@ pub trait Transport: Send + Sync + std::fmt::Debug {
 pub trait Connector: Send + Sync + std::fmt::Debug {
     fn session(&self, base_url: &str, proxies: bool) -> std::sync::Arc<dyn Transport>;
 }
+
+#[cfg(test)]
+mod tests;

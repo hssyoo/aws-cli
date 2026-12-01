@@ -173,7 +173,7 @@ impl Fetcher {
             user_agent,
             transport,
             clock: Clock::system(),
-            jitter: Arc::new(cli_core::random::word),
+            jitter: Arc::new(::process::random::word),
         }
     }
     /// Reads the time of a fetch from `clock` in place of the system's.

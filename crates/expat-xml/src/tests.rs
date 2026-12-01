@@ -137,6 +137,48 @@ fn corpus() -> Vec<Vec<u8>> {
     .collect();
     documents.push([b"<a>".repeat(20), b"x".to_vec(), b"</a>".repeat(20)].concat());
     documents.extend(PROLOG.iter().map(|document| document.to_vec()));
+    documents.extend(undecodable());
+    documents
+}
+
+/// A byte that is no UTF-8 where it stands, of each kind expat's UTF-8
+/// table gives (a trail byte, a lead of two, three or four, a byte that
+/// is never XML), followed by fewer bytes than its lead needs or enough,
+/// valid or not, in text, an attribute value, a name and a comment; each
+/// document whose byte is the first that does not decode.
+fn undecodable() -> Vec<Vec<u8>> {
+    const BYTES: [u8; 18] = [
+        0x80, 0xbf, 0xc0, 0xc1, 0xc3, 0xdf, 0xe0, 0xe9, 0xed, 0xef, 0xf0, 0xf4, 0xf5, 0xf7, 0xf8,
+        0xfc, 0xfe, 0xff,
+    ];
+    const AFTER: [&[u8]; 8] = [
+        b"",
+        b"<",
+        b"<a",
+        b"</a>",
+        b"\x80",
+        b"\x80\x80",
+        b"\x80<",
+        b"\x80\x80\x80",
+    ];
+    const BEFORE: [&[u8]; 4] = [b"<a>caf", b"<a b=\"", b"<a", b"<a><!-- "];
+    let mut documents = Vec::new();
+    for before in BEFORE {
+        for byte in BYTES {
+            for after in AFTER {
+                let document = [before, &[byte][..], after].concat();
+                // The byte must be the first that does not decode: a lead
+                // and trail bytes that make a character are text, which
+                // expat's name tables judge, not its decoder.
+                let undecodable = std::str::from_utf8(&document)
+                    .err()
+                    .is_some_and(|error| error.valid_up_to() == before.len());
+                if undecodable {
+                    documents.push(document);
+                }
+            }
+        }
+    }
     documents
 }
 
@@ -361,7 +403,7 @@ fn deep_huge_and_truncated_documents_fail_cleanly() {
 }
 
 /// What expat reads and this reader refuses, by name: the subset
-/// declarations it does not model (decision D10).
+/// declarations it does not model, refused by name rather than misread.
 #[test]
 fn subset_declarations_it_does_not_model_are_refused_by_name() {
     for (document, column) in [

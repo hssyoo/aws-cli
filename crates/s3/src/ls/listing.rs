@@ -96,7 +96,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Request(v) => std::fmt::Display::fmt(&v.transfer, f),
-            Self::Local(v) => write!(f, "{v:?}"),
+            Self::Local(v) => std::fmt::Display::fmt(v, f),
             Self::Stdout(v) | Self::Stderr(v) => std::fmt::Display::fmt(v, f),
         }
     }

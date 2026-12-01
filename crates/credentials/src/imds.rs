@@ -11,7 +11,7 @@
 //! are botocore's, and it sends each request through a [`Transport`] the
 //! caller supplies, so this crate still reaches no network itself.
 use crate::{Credentials, LoadError, Loaded, Provider, Refreshable};
-use cli_core::EnvMap;
+use ::process::EnvMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -33,7 +33,7 @@ const METHOD: &str = "iam-role";
 /// botocore's `session.user_agent(truncate=True)`, which its fetcher sends
 /// (`create_credential_resolver`).
 pub(crate) fn user_agent() -> String {
-    format!("aws-cli/{}", cli_core::AWS_CLI_VERSION)
+    format!("aws-cli/{}", ::process::AWS_CLI_VERSION)
 }
 const DISABLED: &str = "AWS_EC2_METADATA_DISABLED";
 

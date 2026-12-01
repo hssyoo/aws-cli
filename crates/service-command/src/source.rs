@@ -21,12 +21,13 @@ pub struct ServiceSource<'a> {
     embedded_trust: Option<&'static [u8]>,
     versions: Versions<'static>,
     services: crate::invoke::ServicesFactory,
+    transport: crate::invoke::TransportFactory,
     /// Each service's `wait` command, loaded once ([`Self::waiters`]).
     pub(crate) waiters: command::models::Cache<(String, Option<crate::wait::ServiceWaiters>)>,
 }
 
 impl<'a> ServiceSource<'a> {
-    pub const fn new(
+    pub fn new(
         models: ModelSource<'a>,
         customizations: &'static [&'static Customization],
         embedded_trust: Option<&'static [u8]>,
@@ -37,7 +38,8 @@ impl<'a> ServiceSource<'a> {
             customizations,
             embedded_trust,
             versions,
-            services: offline,
+            services: crate::invoke::ServicesFactory::offline(),
+            transport: crate::invoke::offline_transport,
             waiters: command::models::Cache::new(),
         }
     }
@@ -48,6 +50,13 @@ impl<'a> ServiceSource<'a> {
     #[must_use]
     pub fn with_services(self, services: crate::invoke::ServicesFactory) -> Self {
         Self { services, ..self }
+    }
+    /// This source, its invocations' clients sending through the transport
+    /// `transport` builds: the binary's, over the CRT. A source without one
+    /// (the table tools') sends nothing.
+    #[must_use]
+    pub fn with_transport(self, transport: crate::invoke::TransportFactory) -> Self {
+        Self { transport, ..self }
     }
     pub const fn models(&self) -> &ModelSource<'a> {
         &self.models
@@ -163,20 +172,12 @@ impl ServiceSource<'_> {
             needs.service.clone().into_owned(),
             self.embedded_trust,
             self.versions,
-            self.services,
+            self.services.clone(),
         )
+        .with_transport(self.transport)
         .with_query(query);
         Ok((invocation, needs))
     }
-}
-
-/// The services of a source the binary gave none: no metadata service.
-fn offline(
-    _: client::transport::crt::Trust,
-    _: &cli_core::SnapshotEnv,
-    _: bool,
-) -> ::credentials::Services {
-    ::credentials::Services::offline()
 }
 
 /// Whether a client with `endpoints` reads the `s3` block's settings: its

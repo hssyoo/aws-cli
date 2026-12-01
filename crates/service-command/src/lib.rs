@@ -20,6 +20,7 @@ pub mod runtime;
 pub mod source;
 pub mod wait;
 
+pub use invoke::client_config;
 pub use source::ServiceSource;
 pub use wait::WaitCommands;
 

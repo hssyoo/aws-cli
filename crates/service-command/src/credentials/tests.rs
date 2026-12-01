@@ -14,11 +14,8 @@ fn files(config: &str) -> ParsedFiles {
     })
 }
 
-fn ambient() -> Selected {
-    Selected {
-        name: "default".into(),
-        explicit: false,
-    }
+fn ambient() -> Profile<'static> {
+    Profile::Ambient("default")
 }
 
 /// A connector whose sessions answer every request with `body` and note
@@ -137,4 +134,27 @@ fn the_chain_is_walked_once_on_the_first_request() -> std::io::Result<()> {
     assert_eq!(std::fs::read_to_string(&runs)?.lines().count(), 1);
     assert_eq!(chain.method(), Some("custom-process"));
     std::fs::remove_dir_all(&directory)
+}
+
+/// `load` is the walk `create_client` makes for any call: it names the
+/// provider it found before anything signs, raises a provider's error,
+/// and walks once, whatever asks after it.
+#[test]
+fn load_walks_the_chain_once_and_names_the_provider() {
+    let env = SnapshotEnv::from_pairs([
+        ("AWS_ACCESS_KEY_ID", "AKIDENV"),
+        ("AWS_SECRET_ACCESS_KEY", "secret"),
+    ]);
+    let chain = LazyChain::new(&env, &files(""), ambient(), Services::offline());
+    assert_eq!(CredentialSource::method(&chain), None);
+    assert_eq!(chain.load(), Ok(()));
+    assert_eq!(CredentialSource::method(&chain), Some("env"));
+    let partial = SnapshotEnv::from_pairs([("AWS_ACCESS_KEY_ID", "AKIDENV")]);
+    let chain = LazyChain::new(&partial, &files(""), ambient(), Services::offline());
+    let error = chain.load().err().map(|error| error.0);
+    assert_eq!(
+        error.as_deref(),
+        Some("Partial credentials found in env, missing: AWS_SECRET_ACCESS_KEY")
+    );
+    assert_eq!(chain.credentials().err().map(|error| error.0), error);
 }

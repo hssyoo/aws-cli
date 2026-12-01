@@ -7,7 +7,7 @@ use crate::s3::{
     TransferResult,
 };
 use crate::signal::lock;
-use cli_core::interrupt::State;
+use process::interrupt::State;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Owns the original runtime and, once a redirect discovers the bucket's
@@ -131,7 +131,7 @@ impl BucketRuntime {
                 return Ok(result);
             }
             let delay = botocore_retry::backoff_delay(
-                &mut cli_core::random::word,
+                &mut process::random::word,
                 attempts.count,
                 kind.base(),
             );

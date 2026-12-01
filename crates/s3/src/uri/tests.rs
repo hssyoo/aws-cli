@@ -10,19 +10,23 @@ fn parses_object_uri() {
         }
     );
 }
+/// The names the AWS CLI treats apart are Python's; the other alias forms
+/// are plain buckets to it, whose auth scheme the rules decide.
 #[test]
-fn resource_aliases_require_python() {
-    for suffix in [
-        "-s3alias",
-        "--ol-s3",
-        ".mrap",
-        "--x-s3",
-        "--table-s3",
-        "--op-s3",
-    ] {
+fn names_the_cli_treats_apart_require_python() {
+    for suffix in ["-s3alias", "--x-s3", "--op-s3"] {
         assert!(!supports_native_bucket(&format!("bucket{suffix}")));
     }
-    for bucket in ["B", "a_b", "192.168.0.1", "bucket-name"] {
+    for bucket in [
+        "B",
+        "a_b",
+        "192.168.0.1",
+        "bucket-name",
+        "bucket--ol-s3",
+        "bucket.mrap",
+        "bucket--table-s3",
+        "bucket--usw2-az1--xa-s3",
+    ] {
         assert!(supports_native_bucket(bucket));
     }
 }

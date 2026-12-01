@@ -49,7 +49,10 @@ intercept proxy; every run goes through it (`HTTPS_PROXY`, the proxy's CA as
 a cleared environment: fake keys, empty config and credentials files,
 `us-west-2`, no instance metadata, no pager (`AWS_PAGER=""`, without which
 the native route declines), a scratch HOME and working directory at the same
-paths for every run, and stdin empty. Runs time out after 60 s.
+paths for every run, and stdin empty. Runs time out after 60 s. What a
+run leaves in its working directory (an outfile command's file) is
+captured and compared, `file:<path>:missing|extra|kind`, then the content
+as stdout's; past 4 MiB it is `harness:<side>:files_limit`.
 
 A second, plain-HTTP `localstub` server on the loopback is the metadata
 endpoint, which the CLI reaches directly, not through the proxy. It answers
@@ -100,7 +103,21 @@ each input member of each case dropped and altered, which it must see
 wherever botocore's request changes. `standin.jsonl`, outside the corpus,
 holds the self-test's rows for `standin.py`, a stand-in CLI that drives the
 capture's other paths: a timeout, a request the stub cannot parse, the
-environment, the reply sequence, the request limit and a chunked body.
+environment, the reply sequence, the request limit, a chunked body and the
+files a run writes.
+
+`corpus-nightly/services.jsonl` (`gen_corpus.py services`) samples every
+command the verdicts admit an operation of: up to three operations each,
+an outfile command first (its file given before the options), then those
+that send a signed request and get a filled reply, every member of the
+output as the protocol writes it, kept only when botocore reads it back.
+The default run leaves `corpus-nightly/` out, for time; the nightly run
+reads it (`--corpus tests/diff/corpus-nightly/services.jsonl`), and
+`corpus/services-sample.jsonl` (`gen_corpus.py services-sample`), each
+command's first-ranked row, is in every run. `--check-corpus` checks a
+listed corpus in whichever of the two directories holds it, and fails on
+one in both. `refusals.tsv` lists the nightly rows too; a whole run of the
+default corpus counts those entries as naming rows.
 
 ## What is normalized, and fingerprints
 
@@ -132,7 +149,7 @@ difference never hides another and a differing byte always shows.
 A run the capture could not see whole is named `harness:<side>:<kind>`: a
 request the stub could not parse (`protocol_error`), a connection the proxy
 refused, requests its recorder dropped, a warning the stub logged, output a
-stray process held open. Each request also records the hosts the CLI
+stray process held open, files past the limit. Each request also records the hosts the CLI
 asked the proxy to CONNECT to (`connects:`) and a chunked body's chunk
 sizes and trailers (`body:framing`).
 
@@ -143,17 +160,40 @@ A side on the native route that declines a row (exit 255 and only
 (<reason>); ...`) is not native: the row is not compared, and the report
 lists the rows each reason declined. When two native sides disagree (one
 declines, or for another reason) the admission changed:
-`admission-changed:a|b|reason`, a mismatch no entry covers. Against
-another route (the oracle) a refusal is only counted. The report also
+`admission-changed:a|b|reason`, a mismatch no entry covers.
+`refusals.tsv` names each row native does not run and its reason (the
+generated corpora stay what their generator writes); a native side that
+declines a row for any other reason, or runs a row listed there, changed
+the row's admission, `admission-changed:row:a|b`, in every mode, so an
+oracle run fails when native starts refusing a row it ran. Over the whole
+corpus an entry naming no row fails the run. Against another route (the
+oracle) a listed refusal is only counted. The report also
 counts each side's signatures by verdict, and a bad one on either side, the
 row native or not, is `sig:bad:<side>`, a mismatch no entry covers.
+
+## What the oracle cannot see
+
+`--oracle` compares two routes of one binary: candidate:native against
+candidate:python, whose Python route runs the in-tree botocore embedded in
+the same launcher. A difference both routes share is invisible to it:
+anything the launcher does before it routes (argument and environment
+handling, the embedded interpreter's setup, exit-status mapping), a
+difference between the vendored `aws-cli/` tree and the released CLI, and
+a packaging difference. The blackbox run covers part of this, against the
+public CLI's own suite (`tests/blackbox/upstream-failures.txt` lists what
+that CLI fails), and `failures.txt` records the launcher differences it
+finds. A side may be any binary's path, but no gate runs a released Python
+CLI as a side, and whether one runs cleanly under the harness is untested.
 
 ## Known differences
 
 `known-differences.json` lists the differences accepted: each entry has a
 `fingerprint`, the `cases` it holds for (row ids, or `"*"`), the `mode` it
-holds in (`oracle`, `baseline` or `determinism`) and a `reason`. It starts
-empty. No entry may name a timeout, a harness error, an admission change,
+holds in (`oracle`, `baseline` or `determinism`), a `reason`, its `owner`,
+the area that answers for it, `temporary`, whether it is a gap to close,
+and the day it `expires`, after which it fails the run until it is removed
+or renewed. A run of the whole corpus against this list fails on an entry
+of its mode that covered no row. No entry may name a timeout, a harness error, an admission change,
 a bad signature, a broken request declaration or a stage's overflow past its named differences (`:...`):
 a row with one is always mismatched. A text difference is grouped by a
 masked fingerprint, but an entry covers it only by naming its full lines,

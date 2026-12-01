@@ -1,5 +1,5 @@
-//! A call's interceptor state and a client's setting defaults (decision
-//! D1): no `TypeId`-layered bag. Core settings stay typed fields of the
+//! A call's interceptor state and a client's setting defaults, with no
+//! `TypeId`-layered bag. Core settings stay typed fields of the
 //! client; the only call-time store is [`Slots`], and plugins supply
 //! defaults through the closed [`SettingDefault`] enum. A layer comes back
 //! only when a call-time reader of one exists.
@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use crate::hooks::SettingDefault;
 
-/// The state a call's interceptors share (the SRA's `interceptor_state`,
-/// botocore's request `context`): one value per type, made from its
-/// default on first use. It travels in the prepared call to the attempts,
-/// so it holds only `Send` values.
+/// The state a call's interceptors share (the Smithy Reference
+/// Architecture's `interceptor_state`, botocore's request `context`): one
+/// value per type, made from its default on first use. It travels in the
+/// prepared call to the attempts, so it holds only `Send` values.
 #[derive(Default)]
 pub struct Slots(Vec<Box<dyn Any + Send>>);
 

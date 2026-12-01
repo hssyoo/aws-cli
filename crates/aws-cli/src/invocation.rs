@@ -45,10 +45,15 @@ fn route_and_dispatch(env: &SnapshotEnv, arguments: &[OsString]) -> io::Result<O
         prog: arguments.first().cloned().unwrap_or_else(|| "aws".into()),
         formatter_width: command::formatter_width(env, columns),
     };
-    let source = crate::registry::source(env);
+    // One factory builds both command stacks' credential services.
+    let services = crate::services::factory();
+    let source = crate::registry::source(env, services.clone());
     let wait = source.as_ref().map(service_command::WaitCommands::new);
-    let s3_commands = crate::registry::s3_commands(payload());
-    let entries = crate::registry::entries(&s3_commands, wait.as_ref());
+    let s3_commands = crate::registry::s3_commands(payload(), env, services);
+    // The hand-written commands: the `s3` commands, and each service's
+    // `wait` when there is a model source.
+    let mut entries: Vec<&dyn ::command::Entry> = vec![&s3_commands];
+    entries.extend(wait.as_ref().map(|wait| wait as &dyn ::command::Entry));
     let registry = crate::registry::registry(source.as_ref(), &entries);
     let mut parsed = awscli_argparse::parse_os(argv, &options, &registry.tables());
     let files = shared_config::load(&awscli_config::StdFs, env).map_err(io::Error::other)?;

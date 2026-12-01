@@ -1,6 +1,7 @@
 //! The call loop against the in-memory transport, the fixed runtime and a
 //! fake protocol.
 use super::*;
+use crate::config::ClientConfig;
 use crate::credentials::{CredentialError, CredentialSource, SigningCredentials};
 use crate::endpoint::{Builtins, EndpointConfig, EndpointData, EndpointInputs};
 use crate::error::{CallError, ParseError, SerializeError, ServiceError};
@@ -14,8 +15,6 @@ use crate::runtime_plugin::Customization;
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use crate::transport::TransportError;
 use botocore_runtime::user_agent::{Feature, Host, Versions};
-use cli_core::client_config::ClientSettings;
-use cli_core::client_config::{Resolved, Source};
 use model::schema::OperationSchema;
 use model::shapes::Model;
 use model::value::{Map, Value};
@@ -193,7 +192,7 @@ struct Fixture {
 }
 
 fn fixture(
-    settings: ClientSettings,
+    settings: ClientConfig,
     credentials: Arc<dyn CredentialSource>,
     customizations: &'static [&'static Customization],
 ) -> TestResult<Fixture> {
@@ -202,7 +201,7 @@ fn fixture(
 
 fn fixture_with(
     rules: &str,
-    settings: ClientSettings,
+    settings: ClientConfig,
     credentials: Arc<dyn CredentialSource>,
     customizations: &'static [&'static Customization],
 ) -> TestResult<Fixture> {
@@ -212,7 +211,7 @@ fn fixture_with(
 fn fixture_of(
     service: &str,
     rules: &str,
-    settings: ClientSettings,
+    settings: ClientConfig,
     credentials: Arc<dyn CredentialSource>,
     customizations: &'static [&'static Customization],
 ) -> TestResult<Fixture> {
@@ -224,7 +223,7 @@ fn fixture_of(
     )?;
     let transport = Arc::new(InMemoryTransport::new());
     let runtime = Arc::new(FixedRuntime::new(clock(), 0.0));
-    let signing = settings.signing.value;
+    let signing = settings.signing;
     let client = Client::with_protocol(
         ClientParts {
             service: "zfake".into(),
@@ -235,7 +234,7 @@ fn fixture_of(
                 signing,
                 ..EndpointInputs::default()
             }),
-            config: settings.into(),
+            config: settings,
             credentials,
             transport: transport.clone(),
             runtime: runtime.clone(),
@@ -269,8 +268,8 @@ fn fixture_of(
     })
 }
 
-fn settings() -> ClientSettings {
-    ClientSettings::new("zfake.op")
+fn settings() -> ClientConfig {
+    ClientConfig::default()
 }
 
 fn ok(body: &str) -> HttpResponse {
@@ -507,7 +506,7 @@ fn a_host_prefix_goes_before_the_endpoint_s_host() -> TestResult {
 #[test]
 fn an_exhausted_quota_stops_retries() -> TestResult {
     let mut settings = settings();
-    settings.max_attempts = Some(Resolved::new(100, Source::Env("AWS_MAX_ATTEMPTS")));
+    settings.max_attempts = Some(100);
     let f = fixture(settings, keys(), &[])?;
     for _ in 0..40 {
         f.transport.respond(status(500, "InternalError"));
@@ -549,7 +548,7 @@ fn max_attempts_come_from_the_user_then_a_customization() -> TestResult {
     };
     assert_eq!(header(settings(), &TABLE)?, "attempt=1; max=4");
     let mut two = settings();
-    two.max_attempts = Some(Resolved::new(2, Source::Profile("max_attempts")));
+    two.max_attempts = Some(2);
     assert_eq!(header(two, &TABLE)?, "attempt=1; max=2");
     assert_eq!(header(settings(), &[])?, "attempt=1; max=3");
     Ok(())
@@ -610,7 +609,7 @@ fn a_streaming_input_s_retry_carries_a_ttl_too() -> TestResult {
 #[test]
 fn unsigned_calls_and_missing_credentials() -> TestResult {
     let mut unsigned = settings();
-    unsigned.signing = Resolved::new(false, Source::Flag("--no-sign-request"));
+    unsigned.signing = false;
     let f = fixture(unsigned, keys(), &[])?;
     f.transport.respond(ok("{}"));
     f.client.call("Op", input("a"))?;
@@ -1196,7 +1195,7 @@ fn the_answering_provider_s_features_join_the_user_agent() -> TestResult {
     assert!(codes.split(',').any(|code| code == "v"), "{agent}");
     assert!(codes.split(',').any(|code| code == "w"), "{agent}");
     let mut unsigned = settings();
-    unsigned.signing = Resolved::new(false, Source::Flag("--no-sign-request"));
+    unsigned.signing = false;
     let f = fixture(unsigned, Arc::new(FromProcess), &[])?;
     f.transport.respond(ok("{}"));
     f.client.call("Op", input("a"))?;
@@ -1207,6 +1206,78 @@ fn the_answering_provider_s_features_join_the_user_agent() -> TestResult {
         !codes.split(',').any(|code| code == "v" || code == "w"),
         "{agent}"
     );
+    Ok(())
+}
+
+/// A chain walked by `load`, as the CLI's is: `fails` makes the walk
+/// raise; once walked, it names `custom-process`.
+#[derive(Debug, Default)]
+struct Walked {
+    fails: bool,
+    loads: std::sync::atomic::AtomicUsize,
+    walked: std::sync::atomic::AtomicBool,
+}
+
+impl CredentialSource for Walked {
+    fn credentials(&self) -> Result<Option<SigningCredentials>, CredentialError> {
+        self.load()?;
+        FromProcess.credentials()
+    }
+    fn load(&self) -> Result<(), CredentialError> {
+        self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.fails {
+            return Err(CredentialError("Error when retrieving credentials".into()));
+        }
+        self.walked.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn method(&self) -> Option<&'static str> {
+        (self.walked.load(std::sync::atomic::Ordering::SeqCst)).then_some("custom-process")
+    }
+}
+
+/// botocore's `create_client` walks the chain before an unsigned
+/// operation too: a failing chain ends the `smithy.api#noAuth` call with
+/// its error and sends nothing, and a working one's feature ids join the
+/// unsigned request's `User-Agent`. `--no-sign-request` walks nothing.
+#[test]
+fn an_unsigned_operation_walks_the_chain_first() -> TestResult {
+    let failing = Arc::new(Walked {
+        fails: true,
+        ..Walked::default()
+    });
+    let f = fixture(settings(), failing.clone(), &[])?;
+    let prepared = f.client.prepare("Open", Value::Map(Map::new()))?;
+    assert_eq!(failing.loads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    f.transport.respond(ok("{}"));
+    let error = f.client.send(prepared).err().ok_or("no error")?;
+    assert!(
+        matches!(&error, CallError::Credentials(text) if text.starts_with("Error when")),
+        "{error:?}"
+    );
+    assert!(f.transport.sent().is_empty());
+
+    let working = Arc::new(Walked::default());
+    let f = fixture(settings(), working.clone(), &[])?;
+    f.transport.respond(ok("{}"));
+    f.client.call("Open", Value::Map(Map::new()))?;
+    let sent = f.transport.sent();
+    assert!(!sent[0].0.headers.contains("Authorization"));
+    let agent = sent[0].0.headers.get("User-Agent").unwrap_or_default();
+    let codes: Vec<_> = agent
+        .split(' ')
+        .find_map(|part| part.strip_prefix("m/"))
+        .unwrap_or("")
+        .split(',')
+        .collect();
+    assert!(codes.contains(&"v") && codes.contains(&"w"), "{agent}");
+
+    let mut unsigned = settings();
+    unsigned.signing = false;
+    let f = fixture(unsigned, failing.clone(), &[])?;
+    f.transport.respond(ok("{}"));
+    f.client.call("Open", Value::Map(Map::new()))?;
+    assert_eq!(failing.loads.load(std::sync::atomic::Ordering::SeqCst), 1);
     Ok(())
 }
 
@@ -1273,7 +1344,7 @@ static LONG_POLLS: [&Customization; 1] = [&LONG_POLL];
 fn a_long_polling_operation_sleeps_when_the_quota_runs_out() -> TestResult {
     for (customizations, sleeps) in [(&LONG_POLLS[..], true), (&[][..], false)] {
         let mut settings = settings();
-        settings.max_attempts = Some(Resolved::new(100, Source::Env("AWS_MAX_ATTEMPTS")));
+        settings.max_attempts = Some(100);
         let f = fixture(settings, keys(), customizations)?;
         for _ in 0..40 {
             f.transport.respond(status(500, "InternalError"));
@@ -1302,8 +1373,7 @@ fn an_s3_signed_call_honours_the_configured_payload_signing() -> TestResult {
         (None, None),
     ] {
         let mut settings = settings();
-        settings.payload_signing =
-            configured.map(|value| Resolved::new(value, Source::S3("payload_signing_enabled")));
+        settings.payload_signing = configured;
         let f = fixture_with(S3_RULES, settings, keys(), &[])?;
         f.transport.respond(ok("{}"));
         f.client.call("Op", input("a"))?;
@@ -1335,7 +1405,7 @@ fn a_retry_mode_the_client_does_not_implement_refuses_the_client() -> TestResult
     use botocore_runtime::retry::RetryMode;
     for mode in [RetryMode::Standard, RetryMode::Adaptive] {
         let mut settings = settings();
-        settings.retry_mode = Some(Resolved::new(mode, Source::Env("AWS_RETRY_MODE")));
+        settings.retry_mode = mode;
         let built = fixture(settings, keys(), &[]);
         let refused = built
             .as_ref()
@@ -1354,5 +1424,94 @@ fn a_retry_mode_the_client_does_not_implement_refuses_the_client() -> TestResult
         }
     }
     assert!(!RetryMode::Adaptive.is_implemented());
+    Ok(())
+}
+
+/// What a test sink was given.
+#[derive(Default)]
+struct Kept {
+    begun: Vec<u16>,
+    parts: Vec<Vec<u8>>,
+}
+
+impl crate::transport::BodySink for Kept {
+    fn begin(&mut self, status: u16, _: &Headers) -> Result<bool, crate::transport::Stopped> {
+        self.begun.push(status);
+        Ok(true)
+    }
+    fn write(&mut self, part: &[u8]) -> Result<(), crate::transport::Stopped> {
+        self.parts.push(part.to_vec());
+        Ok(())
+    }
+}
+
+/// A streamed call's error response is read whole and retried, never
+/// offered to the sink; the successful body goes to the sink in
+/// `save_file`'s 32 KiB reads, and the output holds none of it.
+#[test]
+fn only_a_successful_body_goes_to_the_sink() -> TestResult {
+    let f = fixture(settings(), keys(), &[])?;
+    f.transport.respond(status(500, "InternalError"));
+    let body = vec![7; 70_000];
+    f.transport.respond(HttpResponse {
+        body: body.clone(),
+        ..ok("")
+    });
+    let mut sink = Kept::default();
+    let prepared = f.client.prepare("Op", input("a"))?;
+    let output = f.client.send_into(prepared, &mut sink)?;
+    assert_eq!(f.transport.sent().len(), 2);
+    assert_eq!(sink.begun, [200]);
+    let sizes: Vec<usize> = sink.parts.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [32768, 32768, 4464]);
+    assert_eq!(sink.parts.concat(), body);
+    let Value::Map(output) = output.value else {
+        return Err("not a map".into());
+    };
+    assert_eq!(output.get("Body"), Some(&Value::String(String::new())));
+    Ok(())
+}
+
+/// A body the sink took that breaks off is not retried: it fails with what
+/// `StreamingBody.read` raises, the sink keeping what arrived but for a
+/// read a timeout cut short.
+#[test]
+fn a_streamed_body_that_breaks_off_is_not_retried() -> TestResult {
+    let closed = TransportError::ConnectionClosed;
+    let chunked = "('Connection broken: IncompleteRead(4464 bytes read)', \
+                   IncompleteRead(4464 bytes read))";
+    let cases = [
+        (
+            closed.clone(),
+            Some("100000"),
+            70_000,
+            "70000 read, but total bytes expected is 100000.",
+        ),
+        (
+            TransportError::ReadTimeout,
+            Some("100000"),
+            65_536,
+            r#"Read timeout on endpoint URL: "None""#,
+        ),
+        (closed, None, 65_536, chunked),
+    ];
+    for (error, length, kept, text) in cases {
+        let f = fixture(settings(), keys(), &[])?;
+        let mut response = HttpResponse {
+            body: vec![1; 70_000],
+            ..ok("")
+        };
+        if let Some(length) = length {
+            response.headers.set("Content-Length", length);
+        }
+        f.transport.break_off(response, error.clone());
+        f.transport.respond(ok("{}"));
+        let mut sink = Kept::default();
+        let prepared = f.client.prepare("Op", input("a"))?;
+        let failed = f.client.send_into(prepared, &mut sink).err();
+        assert_eq!(failed, Some(CallError::BodyRead(text.into())), "{error:?}");
+        assert_eq!(f.transport.sent().len(), 1, "{error:?}");
+        assert_eq!(sink.parts.concat().len(), kept, "{error:?}");
+    }
     Ok(())
 }

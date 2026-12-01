@@ -15,8 +15,6 @@ pub use probe::{ProbeState, TokenProbe};
 pub use stats::{ListPhaseStats, ListStats};
 use std::time::Instant;
 
-const PAGE_BODY_BYTES_MAX: usize = 16 * 1024 * 1024;
-const PAGE_COUNT_MAX: usize = 1_000_000;
 /// Which element of the page an entry came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {

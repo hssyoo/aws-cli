@@ -36,6 +36,8 @@ use model::value::{Map, Value};
 
 mod digest;
 
+pub use digest::crc32;
+
 /// `DEFAULT_CHECKSUM_ALGORITHM`.
 pub const DEFAULT_ALGORITHM: &str = "CRC64NVME";
 

@@ -175,18 +175,11 @@ pub(super) fn error_metadata(
     compat: &BotocoreCompat,
     response: &HttpResponse,
 ) -> Result<Map, ParseError> {
-    if !compat.rest_error_code {
-        return base_error_metadata(response);
-    }
     let body = json::load(&response.body)?;
-    if !matches!(body, Value::Map(_)) {
-        // `body.get('message', ...)` raises before any code is read.
-        let kind = common::short_type(&body);
-        return Err(ParseError::new(format!(
-            "'{kind}' object has no attribute 'get'"
-        )));
+    let mut parsed = base_error_metadata(&body, response)?;
+    if !compat.rest_error_code {
+        return Ok(parsed);
     }
-    let mut parsed = base_error_metadata(response)?;
     if let Some(code) = injected_code(&body, &response.headers)
         && let Some(Value::Map(error)) = parsed.get_mut("Error")
     {
@@ -197,9 +190,17 @@ pub(super) fn error_metadata(
 
 /// `BaseJSONParser._do_error_parse`: the message from `message` or
 /// `Message`; the code from `x-amzn-query-error` (with its `Type`), else
-/// `__type`, else the status, without a `:` suffix or a `#` prefix.
-fn base_error_metadata(response: &HttpResponse) -> Result<Map, ParseError> {
-    let body = json::load(&response.body)?;
+/// `__type`, else the status, without a `:` suffix or a `#` prefix. A body
+/// that is not an object fails at `body.get`; a `null` `__type` leaves the
+/// code `''`; any other code goes through Python's `in` and `split`.
+fn base_error_metadata(body: &Value, response: &HttpResponse) -> Result<Map, ParseError> {
+    if !matches!(body, Value::Map(_)) {
+        // `body.get('message', ...)` raises before any code is read.
+        let kind = common::short_type(body);
+        return Err(ParseError::new(format!(
+            "'{kind}' object has no attribute 'get'"
+        )));
+    }
     let mut error = Map::new();
     let message = body
         .get("message")
@@ -224,10 +225,9 @@ fn base_error_metadata(response: &HttpResponse) -> Result<Map, ParseError> {
     let code = code
         .or_else(|| body.get("__type").cloned())
         .unwrap_or_else(|| Value::String(response.status.to_string()));
-    error.insert(
-        "Code".into(),
-        error_code(&model::pyrepr::py_str_text(&code)),
-    );
+    if code != Value::Null {
+        error.insert("Code".into(), any_error_code(code)?);
+    }
     let mut parsed = Map::new();
     parsed.insert("Error".into(), Value::Map(error));
     parsed.insert("ResponseMetadata".into(), Value::Map(Map::new()));
@@ -266,6 +266,34 @@ pub(super) fn error_code(code: &[u8]) -> Value {
         .rposition(|byte| *byte == b'#')
         .map_or(code, |hash| &code[hash + 1..]);
     Value::from_text(model::value::Wtf8Buf::from_bytes(code.to_vec()))
+}
+
+/// `_do_error_parse`'s cut of a code of any type: a `str`'s by
+/// [`error_code`]; a list's or a dict's kept unless it holds a `:` or a `#`,
+/// which `split` then fails on; Python's `in` fails on any other value.
+fn any_error_code(code: Value) -> Result<Value, ParseError> {
+    let holds = |sign: &str| match &code {
+        Value::List(items) => Ok(items.iter().any(|item| *item == Value::String(sign.into()))),
+        Value::Map(map) => Ok(map.get(sign).is_some()),
+        other => Err(ParseError::new(pytext::typeerror::not_a_container(
+            common::short_type(other),
+        ))),
+    };
+    match &code {
+        Value::String(_) | Value::PyString(_) => {
+            return Ok(error_code(&model::pyrepr::py_str_text(&code)));
+        }
+        _ => {}
+    }
+    let (colon, hash) = (holds(":")?, holds("#")?);
+    if colon || hash {
+        let method = if colon { "split" } else { "rsplit" };
+        return Err(ParseError::new(format!(
+            "'{}' object has no attribute '{method}'",
+            common::short_type(&code)
+        )));
+    }
+    Ok(code)
 }
 
 /// `shape.event_stream_name`: a member marked `eventstream`.

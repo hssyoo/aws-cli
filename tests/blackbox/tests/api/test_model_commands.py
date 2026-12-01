@@ -235,7 +235,7 @@ async def test_a_global_rule_set_names_one_host(models: ApiSession) -> None:
 
 # Ping has no output: botocore's query parser still reads the body as
 # XML, so an empty one fails on either route; GetThing has output.
-@pytest.mark.native_only
+@pytest.mark.native_only(route="the native route sends the request")
 @pytest.mark.parametrize("service", ["zjson", "zjson11", "zquery", "zrestjson"])
 async def test_the_native_route_sends_each_protocol_s_request(
     models: ApiSession, service: str
@@ -281,7 +281,7 @@ async def test_an_epoch_prints_in_a_zone_with_daylight_saving(models: ApiSession
     assert json.loads(run.stdout) == {"When": "2020-06-01T08:00:00-04:00"}, run.describe()
 
 
-@pytest.mark.native_only
+@pytest.mark.native_only(route="a refusal forced native prints")
 async def test_an_epoch_in_a_zone_with_daylight_saving_is_python_s(
     models: ApiSession,
 ) -> None:

@@ -50,6 +50,9 @@ pub enum Match {
     IntegerOutside { min: i64, max: i64 },
     /// A value other than these, exactly, or a nested block.
     NoneOf(&'static [&'static str]),
+    /// One of these values, exactly: the values an ignored row accepts
+    /// where another row refuses the rest.
+    OneOf(&'static [&'static str]),
     /// A value that is neither `true` nor `false` in any case, or a nested
     /// block (`_validate_s3_disable_express_session_auth`).
     NotBoolean,
@@ -92,7 +95,8 @@ pub enum Consumer {
     /// The CLI's credential chain, the `credentials` crate, which
     /// `s3::credentials` walks for a command that signs.
     Credentials,
-    /// The model source, which reads botocore's search path (`Loader`).
+    /// The model source and the s3 commands' endpoint rules
+    /// (`s3::endpoint_rules`), which read botocore's search path (`Loader`).
     Models,
     /// The router's output stage (`command::OutputSettings::resolve`).
     Output,
@@ -697,7 +701,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         source: Source::Profile("cli_timestamp_format"),
         support: Support::Ignored,
-        matching: Match::Present,
+        matching: Match::OneOf(&["wire", "iso8601"]),
         scope: Scope::S3,
     },
     // A model operation's response prints its timestamps as `iso8601`
@@ -710,20 +714,28 @@ pub const SETTINGS: &[Setting] = &[
         matching: Match::Present,
         scope: Scope::Service,
     },
+    // The CLI's session fails every command, an s3 one included, for any
+    // other value (`add_timestamp_parser`).
+    Setting {
+        source: Source::Profile("cli_timestamp_format"),
+        support: Support::Unsupported(PythonReason::OutputFormat),
+        matching: Match::NoneOf(&["wire", "iso8601"]),
+        scope: Scope::S3,
+    },
     Setting {
         source: Source::Profile("cli_binary_format"),
         support: Support::Ignored,
-        matching: Match::Present,
+        matching: Match::OneOf(&["base64", "raw-in-base64-out"]),
         scope: Scope::S3,
     },
     // Both formats change only blob inputs, which a model operation binds
     // natively never, and parse blob outputs alike; any other value fails
-    // the session (`BinaryFormatHandler`).
+    // the session (`BinaryFormatHandler`), for every command.
     Setting {
         source: Source::Profile("cli_binary_format"),
         support: Support::Unsupported(PythonReason::ClientSetting),
         matching: Match::NoneOf(&["base64", "raw-in-base64-out"]),
-        scope: Scope::Service,
+        scope: Scope::All,
     },
     Setting {
         source: Source::Chain("AWS_S3_USE_ARN_REGION", "s3_use_arn_region"),
@@ -755,11 +767,12 @@ pub const SETTINGS: &[Setting] = &[
             "s3_disable_express_session_auth",
         ),
         support: Support::Ignored,
-        matching: Match::Present,
+        matching: Match::OneOf(&["true", "false"]),
         scope: Scope::S3,
     },
     // Every client validates the switch
-    // (`_compute_s3_disable_express_session_auth`); only S3's uses it.
+    // (`_compute_s3_disable_express_session_auth`), the s3 commands' too;
+    // only S3's uses it.
     Setting {
         source: Source::Chain(
             "AWS_S3_DISABLE_EXPRESS_SESSION_AUTH",
@@ -767,7 +780,7 @@ pub const SETTINGS: &[Setting] = &[
         ),
         support: Support::Unsupported(PythonReason::ClientSetting),
         matching: Match::NotBoolean,
-        scope: Scope::Service,
+        scope: Scope::All,
     },
     Setting {
         source: Source::S3("addressing_style"),
@@ -983,11 +996,13 @@ pub const SETTINGS: &[Setting] = &[
         matching: Match::Present,
         scope: Scope::All,
     },
+    // The model source and the s3 commands' endpoint rules both load over
+    // the search path it names.
     Setting {
         source: Source::Env("AWS_DATA_PATH"),
         support: Support::Honored(Consumer::Models),
         matching: Match::Present,
-        scope: Scope::Service,
+        scope: Scope::All,
     },
     // botocore reads it only for a service with an endpoint-discovery
     // operation (`_register_endpoint_discovery`). Its default, `auto`
@@ -1011,7 +1026,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     // Compression applies to operations with the `requestcompression` trait,
     // which the model admission sends to Python; the minimum size is
-    // validated for every client (`_validate_min_compression_size`).
+    // validated for every client (`_validate_min_compression_size`), the s3
+    // commands' too.
     Setting {
         source: Source::Chain(
             "AWS_DISABLE_REQUEST_COMPRESSION",
@@ -1031,7 +1047,7 @@ pub const SETTINGS: &[Setting] = &[
             min: 1,
             max: 1_048_576,
         },
-        scope: Scope::Service,
+        scope: Scope::All,
     },
     // Only the SigV4A signer reads the region set, and an operation that
     // signs with SigV4A is Python's (`UnsupportedAuth`).
@@ -1058,6 +1074,16 @@ pub const SETTINGS: &[Setting] = &[
         support: Support::Unsupported(PythonReason::EndpointSetting),
         matching: Match::Present,
         scope: Scope::Service,
+    },
+    // The S3 rule set reads no account id, but every client validates the
+    // mode (`_compute_account_id_endpoint_mode_config`); botocore lowercases
+    // it first and skips the check for an unsigned client, which this row
+    // leaves to Python as well.
+    Setting {
+        source: Source::Chain("AWS_ACCOUNT_ID_ENDPOINT_MODE", "account_id_endpoint_mode"),
+        support: Support::Unsupported(PythonReason::ClientSetting),
+        matching: Match::NoneOf(&["preferred", "disabled", "required"]),
+        scope: Scope::S3,
     },
     // Turning injection off drops an operation's host prefix
     // (`_compute_inject_host_prefix`), which the model client always adds.
@@ -1113,7 +1139,7 @@ pub fn admit<E: EnvMap>(inputs: &Inputs<'_, E>) -> Option<PythonReason> {
     if proxy::Environment::from_map(inputs.env).requires_python() {
         return Some(PythonReason::NetworkSetting);
     }
-    if credentials_need_python(inputs) {
+    if credentials_need_python(inputs, profile) {
         return Some(PythonReason::CredentialForm);
     }
     SETTINGS.iter().find_map(|setting| {
@@ -1134,7 +1160,7 @@ pub fn admit<E: EnvMap>(inputs: &Inputs<'_, E>) -> Option<PythonReason> {
         matches(setting.matching, &value).then_some(reason)
     })
 }
-fn credentials_need_python<E: EnvMap>(inputs: &Inputs<'_, E>) -> bool {
+fn credentials_need_python<E: EnvMap>(inputs: &Inputs<'_, E>, profile: &str) -> bool {
     let env = inputs.env;
     // botocore reads each variable as text with surrogate escapes; the
     // native providers read Unicode alone. The instance metadata service's
@@ -1149,6 +1175,11 @@ fn credentials_need_python<E: EnvMap>(inputs: &Inputs<'_, E>) -> bool {
         // botocore's boto provider reads `BOTO_CONFIG`, `/etc/boto.cfg`, and
         // `~/.boto`; a file that supplies no credentials changes nothing.
         || inputs.boto_config_credentials
+        // botocore asks an instance metadata endpoint in forms the native
+        // fetcher does not read, such as one with a space before its
+        // scheme or an IPv6 address with a zone, whichever provider would
+        // answer.
+        || credentials::InstanceMetadataSettings::endpoint_unread(env, inputs.shared_files, profile)
 }
 
 fn resolve<'a, E: EnvMap>(
@@ -1194,6 +1225,7 @@ pub fn matches(matching: Match, value: &str) -> bool {
         Match::IntegerOutside { min, max } => client_config::coerce::integer(value)
             .is_none_or(|number| !(min..=max).contains(&number)),
         Match::NoneOf(values) => !values.contains(&value),
+        Match::OneOf(values) => values.contains(&value),
         Match::NotBoolean => !["true", "false"]
             .iter()
             .any(|word| value.eq_ignore_ascii_case(word)),

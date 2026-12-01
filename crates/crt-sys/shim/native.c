@@ -721,6 +721,8 @@ static struct zaws_http_pool *s_pool_new(struct zaws_runtime *r, const struct za
         .host = o->host, .port = o->port,
         .proxy_options = o->tunnel_host.len ? &tunnel : NULL, .proxy_ev_settings = &proxy,
         .max_connections = o->max_connections,
+        /* Each call opens its body's window, itself or as the body arrives (zaws_http_options). */
+        .enable_read_back_pressure = true, .initial_window_size = ZAWS_HTTP_WINDOW,
         .shutdown_complete_user_data = pool, .shutdown_complete_callback = s_pool_on_manager_shutdown,
     };
     aws_atomic_fetch_add(&pool->refs, 1);
@@ -923,7 +925,9 @@ struct zaws_http_call {
     struct aws_mutex lock;
     /* The connection the pool handed over, until the stream completes or fails to start. */
     struct aws_http_connection *connection;
-    bool cancelled;
+    /* The stream in flight, from before its activation until it completes. */
+    struct aws_http_stream *stream;
+    bool cancelled, manual_window;
     /* The connection's sniffer, NULL when it has none; the response's persistence headers seen,
      * and whether one asked to persist; and whether the response ends its connection. */
     struct zaws_head_sniffer *sniffer;
@@ -979,24 +983,43 @@ static int s_http_on_headers(struct aws_http_stream *stream, enum aws_http_heade
     (void)stream;
     struct zaws_http_call *call = data;
     if (block != AWS_HTTP_HEADER_BLOCK_MAIN || !count) {
-        call->event(ZAWS_HTTP_HEADERS, NULL, (struct aws_byte_cursor){0}, call->data);
+        call->event(ZAWS_HTTP_HEADERS, 0, NULL, (struct aws_byte_cursor){0}, call->data);
         return AWS_OP_SUCCESS;
     }
     for (size_t i = 0; i < count; i++) {
         if (s_header_persists(&call->persistence_seen, &headers[i])) call->persists = true;
         struct zaws_header header = { .name = headers[i].name, .value = headers[i].value };
-        call->event(ZAWS_HTTP_HEADERS, &header, (struct aws_byte_cursor){0}, call->data);
+        call->event(ZAWS_HTTP_HEADERS, 0, &header, (struct aws_byte_cursor){0}, call->data);
     }
     return AWS_OP_SUCCESS;
 }
-static int s_http_on_body(struct aws_http_stream *stream, const struct aws_byte_cursor *body, void *data) {
-    (void)stream;
+/* Reports the final response's status once its headers ended, before its body. */
+static int s_http_on_header_block_done(struct aws_http_stream *stream, enum aws_http_header_block block, void *data) {
     struct zaws_http_call *call = data;
-    call->event(ZAWS_HTTP_BODY, NULL, *body, call->data);
+    int status = 0;
+    if (block != AWS_HTTP_HEADER_BLOCK_MAIN) return AWS_OP_SUCCESS;
+    if (aws_http_stream_get_incoming_response_status(stream, &status)) return AWS_OP_ERR;
+    call->event(ZAWS_HTTP_STATUS, status, NULL, (struct aws_byte_cursor){0}, call->data);
     return AWS_OP_SUCCESS;
+}
+static int s_http_on_body(struct aws_http_stream *stream, const struct aws_byte_cursor *body, void *data) {
+    struct zaws_http_call *call = data;
+    call->event(ZAWS_HTTP_BODY, 0, NULL, *body, call->data);
+    /* On the connection's thread, where the stream is live. */
+    if (!call->manual_window) aws_http_stream_update_window(stream, body->len);
+    return AWS_OP_SUCCESS;
+}
+void zaws_http_open_window(struct zaws_http_call *call, size_t size) {
+    /* The lock keeps the stream from completing, and being released, meanwhile. */
+    aws_mutex_lock(&call->lock);
+    if (call->stream) aws_http_stream_update_window(call->stream, size);
+    aws_mutex_unlock(&call->lock);
 }
 static void s_http_on_stream_complete(struct aws_http_stream *stream, int error, void *data) {
     struct zaws_http_call *call = data;
+    aws_mutex_lock(&call->lock);
+    call->stream = NULL;
+    aws_mutex_unlock(&call->lock);
     call->error = error;
     if (!error && aws_http_stream_get_incoming_response_status(stream, &call->status)) call->error = aws_last_error();
     /* Runs on the connection's thread, which the sniffer reads on. */
@@ -1010,21 +1033,28 @@ static void s_http_send(struct zaws_http_call *call, struct aws_http_connection 
     struct aws_http_make_request_options options = {
         .self_size = sizeof(options), .request = call->message, .user_data = call,
         .on_response_headers = s_http_on_headers, .on_response_body = s_http_on_body,
+        .on_response_header_block_done = s_http_on_header_block_done,
         .on_complete = s_http_on_stream_complete,
     };
     call->sniffer = s_head_sniffer_arm(connection);
     call->persistence_seen = 0;
     call->persists = false;
     struct aws_http_stream *stream = aws_http_connection_make_request(connection, &options);
+    aws_mutex_lock(&call->lock);
+    call->stream = stream;
+    aws_mutex_unlock(&call->lock);
     if (!stream || aws_http_stream_activate(stream)) {
         /* aws-c-http refused the request itself, a header value it will not send among others. */
         call->error = aws_last_error();
+        aws_mutex_lock(&call->lock);
+        call->stream = NULL;
+        aws_mutex_unlock(&call->lock);
         aws_http_stream_release(stream);
         s_http_release_connection(call);
         return;
     }
     /* Reported on this connection's own thread, so before anything of the response. */
-    call->event(ZAWS_HTTP_CONNECTED, NULL, (struct aws_byte_cursor){0}, call->data);
+    call->event(ZAWS_HTTP_CONNECTED, 0, NULL, (struct aws_byte_cursor){0}, call->data);
 }
 /* Holds `connection` for the call, or gives it up at once if the call was cancelled. */
 static bool s_http_hold(struct zaws_http_call *call, struct aws_http_connection *connection) {
@@ -1146,6 +1176,7 @@ struct zaws_http_call *zaws_http_request(struct zaws_runtime *r, const struct za
     aws_atomic_init_int(&call->refs, 2);
     call->allocator = allocator; call->runtime = r;
     call->event = event; call->finish = finish; call->data = data;
+    call->manual_window = o->manual_window;
     if (aws_mutex_init(&call->lock)) { aws_mem_release(allocator, call); return NULL; }
     if (s_http_init_message(call, o) || s_http_init_pool(call, o)) goto fail;
     if (o->service.len) {

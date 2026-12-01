@@ -1,6 +1,6 @@
 //! botocore's `EnvProvider`.
 use crate::{Credentials, LoadError, Loaded, Provider, Refreshable, expiry};
-use cli_core::EnvMap;
+use ::process::EnvMap;
 
 const METHOD: &str = "env";
 const ACCESS_KEY: &str = "AWS_ACCESS_KEY_ID";

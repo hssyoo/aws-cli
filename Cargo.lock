@@ -21,6 +21,7 @@ dependencies = [
  "crt",
  "crt-sys",
  "customizations",
+ "http-wire",
  "pyload",
  "python-fallback",
  "s3",
@@ -78,6 +79,7 @@ dependencies = [
  "awscli-config",
  "botocore-runtime",
  "libc",
+ "process",
  "pyload",
  "pytext",
 ]
@@ -143,8 +145,8 @@ version = "0.1.0"
 dependencies = [
  "awscli-config",
  "botocore-runtime",
- "cli-core",
  "http-wire",
+ "process",
  "pytext",
  "serde_json",
  "timestamp",
@@ -156,13 +158,13 @@ version = "0.1.0"
 dependencies = [
  "arbitrary",
  "botocore-runtime",
- "cli-core",
  "crt-sys",
  "expat-xml",
  "http-wire",
  "libc",
  "model",
  "numa",
+ "process",
  "pytext",
  "sha256",
  "sigv4",
@@ -196,6 +198,7 @@ dependencies = [
  "model",
  "pytext",
  "serde_json",
+ "service-command",
  "timestamp",
 ]
 
@@ -213,6 +216,7 @@ dependencies = [
 name = "endpoint-rules"
 version = "0.1.0"
 dependencies = [
+ "pytext",
  "serde_json",
 ]
 
@@ -240,8 +244,8 @@ checksum = "629c9d6b6f30b5604089e0980f4d924a013aacb1654a6cdf5d3d852224f68651"
 name = "format"
 version = "0.1.0"
 dependencies = [
- "cli-core",
  "model",
+ "process",
  "pytext",
  "serde_json",
  "timestamp",
@@ -342,6 +346,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "process"
+version = "0.1.0"
+dependencies = [
+ "botocore-runtime",
+ "libc",
+]
+
+[[package]]
 name = "pyload"
 version = "0.1.0"
 dependencies = [
@@ -392,6 +404,7 @@ dependencies = [
  "awscli-config",
  "botocore-runtime",
  "cli-core",
+ "client",
  "command",
  "credentials",
  "crt",
@@ -492,6 +505,7 @@ dependencies = [
  "credentials",
  "format",
  "model",
+ "service-command",
  "timestamp",
 ]
 

@@ -4,7 +4,6 @@
 )]
 mod endpoint;
 mod output;
-mod proxy;
 mod region;
 mod shared;
 use super::*;

@@ -15,6 +15,10 @@ class ExpectationKind(Enum):
     DEFECT = "defect"
     # or differs on purpose, with the reason it is accepted recorded.
     ACCEPTED_DIVERGENCE = "accepted-divergence"
+    # A deliberate difference whose test asserts the native side, so the
+    # Python route and the public AWS CLI skip it; its reason is recorded
+    # as an accepted divergence's is.
+    NATIVE_DIVERGENCE = "native-divergence"
     SHARED_HARNESS_FAILURE = "shared-harness-failure"
     PYTHON_ONLY_HARNESS_FAILURE = "python-only-harness-failure"
     HARNESS_INCONCLUSIVE = "harness-inconclusive"
@@ -34,6 +38,16 @@ NATIVE_GAPS = frozenset(
 
 # What an accepted divergence's reason holds after its difference.
 ACCEPTED_MARKER = "; accepted: "
+# The kinds that record a deliberate difference: each says why after
+# ACCEPTED_MARKER and names its owner, the area that answers for it, after
+# OWNER_MARKER, which ends the entry but for an optional PLATFORM_MARKER.
+ACCEPTED_KINDS = frozenset(
+    {ExpectationKind.ACCEPTED_DIVERGENCE, ExpectationKind.NATIVE_DIVERGENCE}
+)
+OWNER_MARKER = "; owner: "
+# A native divergence that holds on one platform alone names its
+# `sys.platform` here; elsewhere its test runs on every route.
+PLATFORM_MARKER = "; platform: "
 
 
 @dataclass(frozen=True)
@@ -41,6 +55,15 @@ class ExpectedResult:
     node_id: str
     kind: ExpectationKind
     reason: str
+    owner: str | None = None
+    platform: str | None = None
+
+    def skips_off_native(self, platform: str) -> bool:
+        """Whether a run whose route is not native skips the test: a native
+        divergence's, on its platform."""
+        return self.kind is ExpectationKind.NATIVE_DIVERGENCE and (
+            self.platform is None or self.platform == platform
+        )
 
     def expects_failure(self, *, python_router: bool) -> bool:
         if self.kind in NATIVE_GAPS:
@@ -52,6 +75,28 @@ class ExpectedResult:
             ExpectationKind.UPSTREAM_ISSUE,
             ExpectationKind.LAUNCHER_DIFFERENCE,
         )
+
+
+# The categories a `native_only` marker names, as its one keyword: `route`,
+# a check of which route ran, whose value says what it checks. A native
+# difference a user can see is a `native-divergence` entry instead.
+NATIVE_ONLY_CATEGORIES = frozenset({"route"})
+
+
+def native_only_marker_valid(
+    args: Sequence[Any], kwargs: Mapping[str, Any]
+) -> bool:
+    """Whether a `native_only` marker's arguments name one category, with a
+    nonempty description, and no condition."""
+    return (
+        not args
+        and len(kwargs) == 1
+        and set(kwargs) <= NATIVE_ONLY_CATEGORIES
+        and all(
+            isinstance(value, str) and value.strip()
+            for value in kwargs.values()
+        )
+    )
 
 
 def read_expectations(manifest: Path) -> list[ExpectedResult]:
@@ -83,13 +128,11 @@ def read_expectations(manifest: Path) -> list[ExpectedResult]:
                 f"{manifest}:{line_number}: unknown category: "
                 f"{category.strip()}"
             ) from error
-        if kind is ExpectationKind.ACCEPTED_DIVERGENCE:
-            _, marker, why = reason.partition(ACCEPTED_MARKER)
-            if not marker or not why.strip():
-                raise SystemExit(
-                    f"{manifest}:{line_number}: an accepted divergence "
-                    f"records why after '{ACCEPTED_MARKER.strip()}'"
-                )
+        owner = platform = None
+        if kind in ACCEPTED_KINDS:
+            reason, owner, platform = _accepted_fields(
+                f"{manifest}:{line_number}", kind, reason
+            )
         if node_id in seen:
             raise SystemExit(
                 f"{manifest}:{line_number}: duplicate node id: {node_id}"
@@ -100,9 +143,47 @@ def read_expectations(manifest: Path) -> list[ExpectedResult]:
                 node_id=node_id,
                 kind=kind,
                 reason=reason.strip(),
+                owner=owner,
+                platform=platform,
             )
         )
     return expectations
+
+
+def _accepted_fields(
+    where: str, kind: ExpectationKind, reason: str
+) -> tuple[str, str, str | None]:
+    """A deliberate difference's reason, owner and platform: the reason
+    holds its sign-off after ACCEPTED_MARKER, then the owner, then, for a
+    native divergence alone, an optional platform."""
+    platform = None
+    reason, marker, value = reason.rpartition(PLATFORM_MARKER)
+    if marker:
+        platform = value.strip()
+        if (
+            kind is not ExpectationKind.NATIVE_DIVERGENCE
+            or not platform
+            or ";" in platform
+        ):
+            raise SystemExit(
+                f"{where}: only a native divergence names a platform, "
+                f"after '{PLATFORM_MARKER.strip()}'"
+            )
+    else:
+        reason = value
+    reason, marker, owner = reason.rpartition(OWNER_MARKER)
+    if not marker or not owner.strip() or ";" in owner:
+        raise SystemExit(
+            f"{where}: a {kind.value} names its owner after "
+            f"'{OWNER_MARKER.strip()}', at the end of the entry"
+        )
+    _, marker, why = reason.partition(ACCEPTED_MARKER)
+    if not marker or not why.strip():
+        raise SystemExit(
+            f"{where}: a {kind.value} records why after "
+            f"'{ACCEPTED_MARKER.strip()}'"
+        )
+    return reason, owner.strip(), platform
 
 
 def read_combined_expectations(

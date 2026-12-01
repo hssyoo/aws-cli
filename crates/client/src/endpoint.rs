@@ -9,7 +9,10 @@
 //! botocore ships, only s3control's returns them.
 use crate::admission::Unsupported;
 use crate::error::CallError;
-use endpoint_rules::{DecodeError, EvalValue, Library, Outcome, Params, Partitions, Program};
+use botocore_runtime::region::normalize_fips_region;
+use endpoint_rules::{
+    DecodeError, EvalError, EvalValue, Library, Outcome, Params, Partitions, Program,
+};
 use model::schema::{OperationSchema, ServiceSchema};
 use model::shapes::Model;
 use model::source::{Kind, LoadError, Source, load_data_bytes, load_service_bytes};
@@ -101,15 +104,18 @@ pub struct EndpointData {
     partition_table: Decoded<Partitions>,
     parameters: Arc<[ParamDef]>,
     /// `endpoints.json` and the service's key there, parsed only for a call
-    /// that needs it ([`Legacy`]): parsing the whole document costs about
-    /// 6 ms, and a call with a region and neither FIPS nor dual-stack needs
-    /// none of it.
+    /// that needs it ([`Legacy`]): one with no region, with FIPS or
+    /// dual-stack, or signed where the endpoint gives no signing region or
+    /// name. It is cut to the service before it is parsed
+    /// ([`legacy::service_document`]): the whole document costs about 6 ms.
     legacy: Option<Arc<LegacyDocument>>,
 }
 
-/// `endpoints.json`'s bytes and, once parsed, what the client reads of it.
+/// `endpoints.json`'s bytes and, once parsed, what the legacy resolver
+/// reads of it for one service: the client's own resolution, and the s3
+/// commands' client endpoint ([`LegacyDocument::hostname`]).
 #[derive(Debug)]
-struct LegacyDocument {
+pub struct LegacyDocument {
     bytes: Vec<u8>,
     prefix: String,
     parsed: OnceLock<Option<Legacy>>,
@@ -125,11 +131,32 @@ struct Legacy {
 }
 
 impl LegacyDocument {
+    /// `endpoints.json`'s bytes, for the service whose endpoint prefix, its
+    /// key there, is `prefix`; parsed only once something reads it.
+    pub fn new(bytes: Vec<u8>, prefix: &str) -> Self {
+        Self {
+            bytes,
+            prefix: prefix.to_owned(),
+            parsed: OnceLock::new(),
+        }
+    }
+    /// The hostname `EndpointResolver.construct_endpoint` gives `region`
+    /// with no variant, where the service's endpoint there overrides it
+    /// (`hostname`, expanded as `_expand_template` does); `None` where the
+    /// partition's template applies, or for a document it cannot read.
+    pub fn hostname(&self, region: &str) -> Option<String> {
+        self.get()?.partitions.as_ref()?.hostname(region)
+    }
     /// The parsed document; `None` for one that is not the JSON its kind is.
     fn get(&self) -> Option<&Legacy> {
         self.parsed
             .get_or_init(|| {
-                let document = document(&self.bytes, "endpoints.json").ok()?;
+                // The service's cut, else the whole document, which is how
+                // a document the cut does not follow is judged.
+                let cut = legacy::service_document(&self.bytes, &self.prefix);
+                let document = cut
+                    .and_then(|cut| document(&cut, "endpoints.json").ok())
+                    .or_else(|| document(&self.bytes, "endpoints.json").ok())?;
                 Some(Legacy {
                     partition_endpoint: partition_endpoint(&document, &self.prefix).ok()?,
                     partitions: legacy::Legacy::parse(&document, &self.prefix),
@@ -169,13 +196,8 @@ impl EndpointData {
     ) -> Result<Self, DataError> {
         let rules = rules.into();
         let parameters = parameter_defs(&rules)?;
-        let legacy = endpoints.map(|(bytes, prefix)| {
-            Arc::new(LegacyDocument {
-                bytes: bytes.to_vec(),
-                prefix: prefix.to_owned(),
-                parsed: OnceLock::new(),
-            })
-        });
+        let legacy =
+            endpoints.map(|(bytes, prefix)| Arc::new(LegacyDocument::new(bytes.to_vec(), prefix)));
         Ok(Self {
             rules,
             partitions: partitions.into(),
@@ -188,9 +210,9 @@ impl EndpointData {
     pub fn parameters(&self) -> &[ParamDef] {
         &self.parameters
     }
-    /// The decoded rule set and partitions, in the order the CRT engine
-    /// read them, so a rule set that fails reports before its partitions.
-    fn decoded(&self) -> Result<(&Program, &Partitions), &DecodeError> {
+    /// The decoded rule set and partitions, the rule set first, so a rule
+    /// set that fails reports before its partitions.
+    pub(crate) fn decoded(&self) -> Result<(&Program, &Partitions), &DecodeError> {
         fn get<T>(
             cell: &Decoded<T>,
             decode: impl FnOnce() -> Result<T, DecodeError>,
@@ -252,14 +274,6 @@ fn partition_endpoint(endpoints: &Value, prefix: &str) -> Result<Option<String>,
             _ => None,
         },
     )
-}
-
-/// `ClientCreator._normalize_fips_region`: the region without `fips-` and
-/// `-fips`, and whether it had either, which turns FIPS on.
-pub fn normalize_fips_region(region: &str) -> (String, bool) {
-    let normalized = region.replace("fips-", "").replace("-fips", "");
-    let pseudo = normalized != region;
-    (normalized, pseudo)
 }
 
 /// What a client's endpoint settings are given.
@@ -401,6 +415,53 @@ impl EndpointConfig {
             Some(_) if self.endpoint_url.is_some() => Ok(None),
             Some(name) => Ok(Some(name.clone())),
         }
+    }
+    /// The region and name the client's signer signs with where the
+    /// endpoint's `authSchemes` give none (`ClientEndpointBridge.resolve`,
+    /// which builds the `RequestSigner`): the [`Self::client_region`]'s
+    /// legacy resolution's `credentialScope` region, else the endpoint name
+    /// it resolves to (`_pick_region_values`), which is the partition
+    /// endpoint of a service that is not regionalized; with an endpoint
+    /// given, the client region. The name is the `credentialScope`'s
+    /// service, endpoint or not (`_resolve_signing_name`); `None` leaves the
+    /// model's.
+    ///
+    /// # Errors
+    /// [`Self::client_region`]'s; [`Unsupported::EndpointData`] for an
+    /// `endpoints.json` that is not JSON, and
+    /// [`Unsupported::RegionPattern`] for a partition pattern the legacy
+    /// matcher cannot read.
+    pub fn signer_defaults(&self, data: &EndpointData) -> Result<SignerDefaults, CallError> {
+        let region = self.client_region(data)?;
+        let unscoped = SignerDefaults {
+            region: region.clone(),
+            name: None,
+        };
+        let Some(document) = &data.legacy else {
+            return Ok(unscoped);
+        };
+        let legacy = document
+            .get()
+            .ok_or(CallError::Unsupported(Unsupported::EndpointData))?;
+        let lookup = self.region.as_ref().or(legacy.partition_endpoint.as_ref());
+        let (Some(lookup), Some(partitions)) = (lookup, &legacy.partitions) else {
+            return Ok(unscoped);
+        };
+        let resolution = partitions
+            .signing(lookup, self.variant_dual_stack, self.variant_fips)
+            .map_err(|_| CallError::Unsupported(Unsupported::RegionPattern))?;
+        let Some(resolution) = resolution else {
+            return Ok(unscoped);
+        };
+        let scope = resolution.scope.unwrap_or_default();
+        let region = match self.endpoint_url {
+            Some(_) => region,
+            None => Some(scope.region.unwrap_or(resolution.endpoint_name)),
+        };
+        Ok(SignerDefaults {
+            region,
+            name: scope.service,
+        })
     }
     /// The built-ins core supplies for `data`'s service. `AWS::Region` is
     /// the [`Self::client_region`], which is what `args.py`'s region rule
@@ -606,6 +667,17 @@ pub fn reads_account_id(data: &EndpointData) -> bool {
         .any(|def| def.builtin.as_deref() == Some("AWS::Auth::AccountId"))
 }
 
+/// What a client's signer signs with where the endpoint says nothing
+/// ([`EndpointConfig::signer_defaults`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignerDefaults {
+    /// `None` only with an endpoint given and no region, which then fails
+    /// with `NoRegionError` where a request is signed.
+    pub region: Option<String>,
+    /// The `credentialScope`'s service; `None` for the model's name.
+    pub name: Option<String>,
+}
+
 /// An `authSchemes` entry of a resolved endpoint's properties.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SchemeProps {
@@ -691,49 +763,84 @@ impl ResolvedEndpoint {
 /// declare is dropped.
 ///
 /// # Errors
-/// `EndpointResolutionError`, with the rule's message, for an error rule;
-/// botocore's `InvalidHostLabelError` for one that names an invalid region
-/// in an ARN (`ruleset_error_to_botocore_exception`); the engine's text for
-/// a document it cannot decode or a rule set it cannot evaluate.
+/// `EndpointResolutionError`, with botocore's message, for an error rule
+/// or a provider error, as [`rule_error_text`] translates it for every
+/// service; [`Unsupported`] for a document the engine cannot decode, or as
+/// [`resolve_rules`] leaves a resolution to Python.
 pub fn resolve(
     data: &EndpointData,
     params: &EndpointParams,
 ) -> Result<ResolvedEndpoint, CallError> {
-    match evaluate(data, params.iter()).map_err(CallError::Endpoint)? {
-        // The client sends no endpoint headers (only s3control's rule set
-        // returns any today), so a resolution with them is Python's.
-        Outcome::Endpoint(endpoint) if !endpoint.headers.is_empty() => {
-            Err(CallError::Unsupported(Unsupported::EndpointHeaders))
-        }
-        Outcome::Endpoint(endpoint) => Ok(ResolvedEndpoint {
-            auth_schemes: schemes_of(&endpoint.properties),
-            url: endpoint.url,
-        }),
-        Outcome::Error(message) => Err(CallError::Endpoint(rule_error_text(&message))),
+    let (program, partitions) = data
+        .decoded()
+        .map_err(|_| CallError::Unsupported(Unsupported::EndpointData))?;
+    match resolve_rules(program, partitions, params.iter()).map_err(CallError::Unsupported)? {
+        Resolution::Endpoint(endpoint) => Ok(endpoint),
+        Resolution::Error(message) => Err(CallError::Endpoint(rule_error_text(&message, &[]))),
     }
 }
 
-/// `EndpointProvider.resolve_endpoint(**params)`: `data`'s rule set
-/// evaluated for `params`, each bound by name; a name the rule set does
-/// not declare is dropped, and a name given twice takes its last value.
+/// What a rule set gives a call's parameters that the client can send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// The endpoint, whose auth schemes give its signing context
+    /// ([`ResolvedEndpoint::signing_context`]).
+    Endpoint(ResolvedEndpoint),
+    /// The message of the error rule the parameters reach, or of the
+    /// provider's own `EndpointResolutionError`, as the rule set gives it:
+    /// botocore raises it as [`rule_error_text`] translates it.
+    Error(String),
+}
+
+/// `EndpointProvider.resolve_endpoint(**params)` over a rule set and
+/// partitions already decoded: the one resolution both client stacks run,
+/// the model client's [`resolve`] and the s3 commands, which hold the
+/// decoded documents for a command's every request. Each parameter is
+/// bound by name; a name the rule set does not declare is dropped, and a
+/// name given twice takes its last value.
 ///
 /// # Errors
-/// The engine's text for a document it cannot decode or a rule set it
-/// cannot evaluate.
-pub(crate) fn evaluate<'a>(
-    data: &EndpointData,
+/// What the client leaves to Python: [`Unsupported::EndpointData`] for an
+/// evaluation botocore's provider raises another exception on
+/// ([`EvalError::is_unsupported`]), and [`Unsupported::EndpointHeaders`]
+/// for an endpoint with headers, which the client does not send (only
+/// s3control's rule set returns any today).
+pub fn resolve_rules<'a>(
+    program: &Program,
+    partitions: &Partitions,
     params: impl IntoIterator<Item = (&'a str, &'a ParamValue)>,
-) -> Result<Outcome, String> {
-    let (program, partitions) = data.decoded().map_err(ToString::to_string)?;
+) -> Result<Resolution, Unsupported> {
+    match evaluate_rules(program, partitions, params) {
+        Ok(Outcome::Endpoint(endpoint)) if !endpoint.headers.is_empty() => {
+            Err(Unsupported::EndpointHeaders)
+        }
+        Ok(Outcome::Endpoint(endpoint)) => Ok(Resolution::Endpoint(ResolvedEndpoint {
+            auth_schemes: auth_schemes(&endpoint.properties),
+            url: endpoint.url,
+        })),
+        Ok(Outcome::Error(message)) => Ok(Resolution::Error(message)),
+        Err(error) if error.is_unsupported() => Err(Unsupported::EndpointData),
+        Err(error) => Ok(Resolution::Error(error.detail().to_owned())),
+    }
+}
+
+/// The engine's evaluation of a decoded rule set for `params`.
+///
+/// # Errors
+/// botocore's provider error, or an evaluation the engine leaves to
+/// Python ([`EvalError::is_unsupported`]).
+pub(crate) fn evaluate_rules<'a>(
+    program: &Program,
+    partitions: &Partitions,
+    params: impl IntoIterator<Item = (&'a str, &'a ParamValue)>,
+) -> Result<Outcome, EvalError> {
     let mut args = Params::new(program);
     for (name, value) in params {
         if let Some(def) = program.param(name) {
             args.set(def.slot(), eval_value(value));
         }
     }
-    program
-        .evaluate(&args, &Library { partitions })
-        .map_err(|error| error.to_string())
+    program.evaluate(&args, &Library { partitions })
 }
 
 fn eval_value(value: &ParamValue) -> EvalValue {
@@ -746,22 +853,69 @@ fn eval_value(value: &ParamValue) -> EvalValue {
     }
 }
 
-/// `ruleset_error_to_botocore_exception` for every service: an invalid
-/// region in an ARN is `InvalidHostLabelError`; any other message is
-/// `EndpointResolutionError`'s, as given.
-fn rule_error_text(message: &str) -> String {
-    match message.strip_prefix("Invalid region in ARN: ") {
-        Some(rest) => {
-            let label = rest.split('`').nth(1).unwrap_or(message);
-            format!("Invalid host label to be bound to the hostname of the endpoint: \"{label}\".")
+/// `ruleset_error_to_botocore_exception`: the `str()` of the exception
+/// botocore raises for the rule error `message`. An invalid region in an
+/// ARN is `InvalidHostLabelError` for every service; then the first of the
+/// service's own `translations` that matches gives its exception's format;
+/// any other message is `EndpointResolutionError`'s, as given.
+///
+/// The model client gives no service translations yet: its S3 and
+/// s3control rule errors keep `EndpointResolutionError`'s text.
+pub fn rule_error_text(message: &str, translations: &[RuleTranslation]) -> String {
+    if let Some(rest) = message.strip_prefix("Invalid region in ARN: ") {
+        let label = rest.split('`').nth(1).unwrap_or(message);
+        return format!(
+            "Invalid host label to be bound to the hostname of the endpoint: \"{label}\"."
+        );
+    }
+    let prefix = translations
+        .iter()
+        .find(|translation| translation.matches(message))
+        .map_or("", |translation| translation.format_prefix);
+    format!("{prefix}{message}")
+}
+
+/// One of a service's rule messages botocore translates into an older
+/// exception (`ruleset_error_to_botocore_exception`): the message, or a
+/// prefix of it, and the `str()` of the exception's `fmt` before the
+/// message. An exact entry precedes the prefix entry that would also
+/// match it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuleTranslation {
+    whole: bool,
+    text: &'static str,
+    format_prefix: &'static str,
+}
+
+impl RuleTranslation {
+    /// The message `text`, as `msg == text` tests it.
+    pub const fn exact(text: &'static str, format_prefix: &'static str) -> Self {
+        Self {
+            whole: true,
+            text,
+            format_prefix,
         }
-        None => message.to_owned(),
+    }
+    /// A message starting with `text`, as `msg.startswith(text)` tests it.
+    pub const fn prefix(text: &'static str, format_prefix: &'static str) -> Self {
+        Self {
+            whole: false,
+            text,
+            format_prefix,
+        }
+    }
+    fn matches(&self, message: &str) -> bool {
+        if self.whole {
+            message == self.text
+        } else {
+            message.starts_with(self.text)
+        }
     }
 }
 
 /// The `authSchemes` of a resolved endpoint's properties: each entry's
 /// strings and flag, a member of another type left unset.
-fn schemes_of(properties: &serde_json::Value) -> Vec<SchemeProps> {
+pub fn auth_schemes(properties: &serde_json::Value) -> Vec<SchemeProps> {
     let Some(schemes) = properties.get("authSchemes").and_then(|v| v.as_array()) else {
         return Vec::new();
     };
@@ -793,5 +947,7 @@ fn schemes_of(properties: &serde_json::Value) -> Vec<SchemeProps> {
 mod legacy;
 mod ocp;
 
+#[cfg(test)]
+mod differential;
 #[cfg(test)]
 mod tests;

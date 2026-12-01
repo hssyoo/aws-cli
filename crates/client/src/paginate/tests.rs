@@ -11,7 +11,6 @@ use crate::endpoint::{EndpointConfig, EndpointData, EndpointInputs};
 use crate::http::{Headers, HttpResponse};
 use crate::testing::{FixedRuntime, InMemoryTransport};
 use botocore_runtime::user_agent::{Host, Versions};
-use cli_core::client_config::ClientSettings;
 use model::shapes::Model;
 use std::sync::Arc;
 
@@ -105,7 +104,7 @@ fn fixture() -> TestResult<Fixture> {
             signing: true,
             ..EndpointInputs::default()
         }),
-        config: ClientSettings::new("zfake.list").into(),
+        config: crate::config::ClientConfig::default(),
         credentials: Arc::new(Keys),
         transport: transport.clone(),
         runtime: Arc::new(FixedRuntime::new(now, 0.0)),
@@ -1485,4 +1484,55 @@ fn paging_params_are_read_as_python_s_int_reads_them() {
             "-249999999999999984927291592900794646528".into()
         ))
     );
+}
+
+/// `merge_dicts` into something other than a dict raises Python's
+/// `TypeError`: a list's index text whatever the value, a `str`'s by
+/// whether `key in dict1` holds, an `int`'s `in` for a dict to merge.
+#[test]
+fn merge_dicts_into_no_dict_raises_python_s_type_error() -> TestResult {
+    let object = |json: &[u8]| Value::from_json(json).map(object::Object::new);
+    for (into, from, message) in [
+        (
+            &b"{\"k\":[1]}"[..],
+            &b"{\"k\":{\"a\":1}}"[..],
+            "list indices must be integers or slices, not str",
+        ),
+        (
+            b"{\"k\":[1]}",
+            b"{\"k\":{\"a\":{}}}",
+            "list indices must be integers or slices, not str",
+        ),
+        (
+            b"{\"k\":\"bab\"}",
+            b"{\"k\":{\"a\":{}}}",
+            "string indices must be integers, not 'str'",
+        ),
+        (
+            b"{\"k\":\"bcb\"}",
+            b"{\"k\":{\"a\":{}}}",
+            "'str' object does not support item assignment",
+        ),
+        (
+            b"{\"k\":5}",
+            b"{\"k\":{\"a\":{}}}",
+            "argument of type 'int' is not a container or iterable",
+        ),
+        (
+            b"{\"k\":5}",
+            b"{\"k\":{\"a\":1}}",
+            "'int' object does not support item assignment",
+        ),
+    ] {
+        let failure = path::merge_dicts(&object(into)?, &object(from)?);
+        assert_eq!(
+            failure,
+            Err(message.to_owned()),
+            "{:?}",
+            std::str::from_utf8(into)
+        );
+    }
+    let (into, from) = (object(b"{\"k\":[1]}")?, object(b"{\"k\":{}}")?);
+    assert_eq!(path::merge_dicts(&into, &from), Ok(()));
+    Ok(())
 }

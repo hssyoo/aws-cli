@@ -21,7 +21,10 @@ import pytest
 from credhelpers import run_command
 from s3store import InMemoryS3, pattern_bytes, s3_runtime
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.native_only]
+pytestmark = [
+    pytest.mark.asyncio,
+    pytest.mark.native_only(route="the built binary's -preview1 version"),
+]
 
 # The checkout the binary was built in, whose upstream source names the
 # version the tag follows.

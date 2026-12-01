@@ -21,7 +21,7 @@ use crate::s3::{
     UNKNOWN_ERROR_CODE,
 };
 use crate::signal::lock;
-use cli_core::interrupt::Canceled;
+use process::interrupt::Canceled;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 fn objects() -> Query<'static> {
@@ -216,14 +216,13 @@ fn buckets_submit_the_next_page_after_emission() {
     assert!(emit < submit);
 }
 #[test]
-fn page_budget_bounds_capacity_and_preserves_first_append_failure() {
-    let page = Page::new(9);
-    assert!(page.append_chunk(b"12345").is_ok());
-    assert!(page.append_chunk(b"6789").is_ok());
-    assert_eq!(lock(&page.inner).body.capacity(), 9);
-    assert!(page.append_chunk(b"0").is_err());
-    assert_eq!(lock(&page.inner).body, b"123456789");
-    assert!(page.append_chunk(b"more").is_err());
+fn a_page_body_holds_every_chunk_the_service_sends() {
+    let page = Page::new();
+    for chunk in [&b"12345"[..], b"6789", b"0", b""] {
+        assert!(page.append_chunk(chunk).is_ok());
+    }
+    assert_eq!(lock(&page.inner).body, b"1234567890");
+    assert_eq!(lock(&page.inner).chunks, 3);
 }
 #[test]
 fn histogram_and_retry_status_preserve_the_published_schema() {
@@ -242,7 +241,7 @@ fn histogram_and_retry_status_preserve_the_published_schema() {
         (b"AWS_IO_SOCKET_CONNECTION_REFUSED", 0, 0),
         (b"AWS_ERROR_HTTP_CONNECTION_CLOSED", 500, 0),
     ] {
-        let page = Page::new(100);
+        let page = Page::new();
         lock(&page.inner).attempt_status = attempt_status;
         let mut result = TransferResult::default();
         result.crt_name.set(crt_name);
@@ -487,11 +486,10 @@ fn parse_failure_cancels_prefetch_and_collects_current_page_stats() {
 }
 
 #[test]
-fn exact_page_budget_accepts_final_page_and_oversized_prefetch_drains() {
+fn the_final_page_ends_the_run() {
     let _library = crate::runtime::Library::acquire();
     let mut ops = fake(vec![Reply::ok(FIRST), Reply::ok(FINAL)]);
-    let mut options = Options::new(b"", objects(), true);
-    options.page_count_max = 2;
+    let options = Options::new(b"", objects(), true);
     assert_eq!(
         driver::run(options, &mut ops, None, &mut |_| 0)
             .transfer
@@ -499,21 +497,4 @@ fn exact_page_budget_accepts_final_page_and_oversized_prefetch_drains() {
         0
     );
     assert_eq!(ops.next, 2);
-    let mut ops = fake(vec![Reply::ok(FIRST), Reply::ok(&[b'x'; 1024])]);
-    let mut options = Options::new(b"", objects(), true);
-    options.page_body_bytes_max = FIRST.len();
-    assert_ne!(
-        driver::run(options, &mut ops, None, &mut |_| 0)
-            .transfer
-            .error_code,
-        0
-    );
-    assert_eq!(ops.next, 2);
-    assert_eq!(
-        lock(&ops.events)
-            .iter()
-            .filter(|event| event.starts_with("shutdown"))
-            .count(),
-        2
-    );
 }

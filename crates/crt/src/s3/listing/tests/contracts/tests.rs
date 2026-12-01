@@ -1,5 +1,5 @@
 use super::*;
-use cli_core::interrupt::Canceled;
+use process::interrupt::Canceled;
 
 unsafe extern "C" {
     fn aws_default_allocator() -> *mut ffi::AwsAllocator;
@@ -99,7 +99,7 @@ fn both_listing_operations_forward_query_and_failed_submission_outcome() {
 #[test]
 fn finish_parses_the_whole_error_response_with_provenance_and_status() {
     let _library = Library::acquire();
-    let page = Page::new(4096);
+    let page = Page::new();
     let endpoint = b"https://bucket.s3.us-east-1.amazonaws.com";
     page.record_provenance(b"us-east-1", endpoint);
     let mut body = b"<Error><Code>Early</Code>".to_vec();
@@ -188,10 +188,10 @@ fn next_action_matrix_preserves_all_boolean_combinations() {
 }
 
 #[test]
-fn oversized_initial_body_allocates_nothing_and_statistics_initialize_minimum() {
-    let page = Page::new(4);
-    assert!(page.append_chunk(b"12345").is_err());
-    assert_eq!(crate::signal::lock(&page.inner).body.capacity(), 0);
+fn an_initial_body_is_kept_whole_and_statistics_initialize_minimum() {
+    let page = Page::new();
+    assert!(page.append_chunk(b"12345").is_ok());
+    assert_eq!(crate::signal::lock(&page.inner).body, b"12345");
     let mut stats = ListPhaseStats::default();
     stats.add(12);
     assert_eq!((stats.ns_min, stats.ns_max, stats.count), (12, 12, 1));

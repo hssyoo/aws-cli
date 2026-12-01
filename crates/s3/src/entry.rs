@@ -8,18 +8,19 @@
 //! ([`Invocation::session_started`]) and the `--debug` preamble.
 use crate::client_config::{self, ClientConfig, Persona, Platform};
 use crate::command::CommandContext;
-use crate::{AdmissionReason, cp_args, ls, mv, rm, sync};
+use crate::{AdmissionReason, config, cp, cp_args, ls, mv, rm, sync};
 use ::command::{
     Admission, Binder, Bound, ClientStage, Context, Entry, Global, Invocation, Needs, Output,
     Scope, Spec, StreamPolicy,
 };
 use awscli_argparse::ParseResult;
 use awscli_argparse::tables::{self, Node};
+use cli_core::SnapshotEnv;
 use cli_core::cli_error::{CommandFailure, PythonReason};
 use cli_core::client_config::ClientSettings;
 use cli_core::output::TextStream;
 use cli_core::startup::Descriptor;
-use cli_core::{EnvMap, SnapshotEnv};
+use model::search::{SearchError, SearchSource};
 use std::rc::Rc;
 
 /// The root the entry supplies, as the command table names it.
@@ -51,15 +52,21 @@ const TRANSFER: Spec = Spec {
 };
 
 /// What the commands take from the process that runs them, which the
-/// binary supplies: the payload their endpoint rules and CA bundle come
-/// from, what builds their credential chain's services, the host's
-/// platform facts, and the AWS CLI's CRT process lock.
+/// binary supplies: the payload their CA bundle comes from, the model
+/// search path their endpoint rules load over, what builds their
+/// credential chain's services, the host's platform facts, and the AWS
+/// CLI's CRT process lock.
 #[derive(Clone)]
 pub struct Host {
     pub payload: &'static [u8],
+    /// botocore's `Loader` over the CLI's search path (`AWS_DATA_PATH`,
+    /// `~/.aws/models`, the payload), or why native cannot build it as
+    /// Python does, which sends every command to Python. `None` for a host
+    /// that loads no rules, whose commands bind but resolve no endpoint.
+    pub models: Option<Result<SearchSource<'static>, SearchError>>,
     /// What builds the services the credential chain walks with, which the
     /// binary injects into both command stacks.
-    pub services: ::credentials::Factory<crt::runtime::Trust, SnapshotEnv>,
+    pub services: crate::credentials::Factory<SnapshotEnv>,
     /// The host's platform facts, probed only once resolved settings need
     /// them.
     pub probe: Rc<dyn Fn() -> Platform>,
@@ -73,11 +80,23 @@ impl Host {
     pub fn detached() -> Self {
         Self {
             payload: &[],
-            services: offline,
+            models: None,
+            services: crate::credentials::Factory::offline(),
             probe: Rc::new(Platform::default),
             acquire_process_lock: Rc::new(|| true),
         }
     }
+}
+/// The search path [`Host::models`] names: botocore's `Loader` over
+/// `aws_data_path` as the CLI expands it (`SearchSource::for_cli`), then
+/// `payload`'s data; `None` for a payload that is none.
+pub fn search_path(
+    payload: &'static [u8],
+    aws_data_path: Option<&std::ffi::OsStr>,
+    expand: &dyn Fn(&[u8]) -> Option<Vec<u8>>,
+) -> Option<Result<SearchSource<'static>, SearchError>> {
+    let view = pyload::View::new(payload).ok()?;
+    Some(SearchSource::for_cli(view, aws_data_path, expand))
 }
 impl std::fmt::Debug for Host {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -85,10 +104,6 @@ impl std::fmt::Debug for Host {
             .field("payload", &self.payload.len())
             .finish_non_exhaustive()
     }
-}
-
-fn offline(_: crt::runtime::Trust, _: &SnapshotEnv, _: bool) -> ::credentials::Services {
-    ::credentials::Services::offline()
 }
 
 /// The `s3` commands' entry.
@@ -193,6 +208,7 @@ impl Binder for S3Commands {
                 args,
                 host: self.host.clone(),
                 client: None,
+                rules: None,
             }),
             needs: Needs {
                 service: ROOT.into(),
@@ -257,6 +273,43 @@ impl Args {
             Lineage::Root => return Err(AdmissionReason::UnsupportedOperand),
         })
     }
+    /// The buckets the command's requests name, `None` for a listing of
+    /// the buckets themselves; admission has checked every operand.
+    fn buckets(&self) -> Vec<Option<&str>> {
+        fn remote(path: &std::ffi::OsString) -> Option<&str> {
+            crate::uri::parse_s3_prefix_uri(path.as_encoded_bytes())
+                .ok()
+                .map(|uri| uri.bucket)
+        }
+        match self {
+            Self::Ls(args) => {
+                match crate::uri::parse_s3_list_target(Some(args.paths.as_encoded_bytes())) {
+                    Ok(target) => vec![target.bucket],
+                    Err(_) => Vec::new(),
+                }
+            }
+            Self::Cp(args) => args.paths.iter().filter_map(remote).map(Some).collect(),
+            Self::Mv(args) => args.paths.iter().filter_map(remote).map(Some).collect(),
+            Self::Rm(args) => args.paths.iter().filter_map(remote).map(Some).collect(),
+            Self::Sync(args) => args.paths.iter().filter_map(remote).map(Some).collect(),
+        }
+    }
+    /// The transfer whose native-only `s3` keys the handler reads, if it
+    /// reads any: a listing reads none, a removal only `max_in_flight`.
+    fn settings_operation(&self) -> Option<config::Operation> {
+        let copy = |args: &cp_args::Args| {
+            cp_args::copy_plan(args)
+                .ok()
+                .map(|plan| cp::config_operation(plan.operation))
+        };
+        match self {
+            Self::Ls(_) => None,
+            Self::Rm(_) => Some(config::Operation::Other),
+            Self::Cp(args) => copy(args),
+            Self::Mv(args) => copy(&args.to_copy_args()),
+            Self::Sync(args) => copy(&args.to_copy_args()),
+        }
+    }
     /// The record command whose client settings the handler runs with.
     pub const fn record(&self) -> client_config::Command {
         match self {
@@ -276,6 +329,8 @@ pub struct S3Invocation {
     args: Args,
     host: Host,
     client: Option<ClientConfig>,
+    /// The S3 rule set, once the client stage loaded it.
+    rules: Option<crate::endpoint_rules::Rules>,
 }
 impl S3Invocation {
     pub const fn args(&self) -> &Args {
@@ -305,7 +360,33 @@ impl Invocation for S3Invocation {
             },
             move || probe(),
         )?;
+        // Upstream ignores the `s3` keys only native reads, so a value native
+        // refuses is Python's to ignore, not native's to fail on.
+        if let Some(operation) = self.args.settings_operation() {
+            config::load(&cx.env, cx.files, operation, cx.globals.profile.as_deref())
+                .map_err(|_| PythonReason::TransferSetting)?;
+        }
         let settings = client.settings.clone();
+        // The rule set loads as botocore's client creation loads it, and
+        // every request's endpoint resolves before a credential is read; a
+        // rule set Python reads differently, or an endpoint native cannot
+        // send, is Python's.
+        if let Some(models) = &self.host.models {
+            let models = models
+                .as_ref()
+                .map_err(|_| PythonReason::ModelSourceUnavailable)?;
+            let rules = crate::endpoint_rules::Rules::load(models, crate::endpoint::SERVICE)
+                .map_err(|_| PythonReason::EndpointData)?;
+            crate::command::EndpointInputs {
+                env: &cx.env,
+                shared_files: cx.files,
+                globals: cx.globals,
+                client: &client,
+                rules: &rules,
+            }
+            .admit(&self.args.buckets())?;
+            self.rules = Some(rules);
+        }
         self.client = Some(client);
         Ok(settings)
     }
@@ -349,11 +430,11 @@ impl Invocation for S3Invocation {
             directory: cx.directory,
             payload: self.host.payload,
             client,
-            services: self.host.services,
+            endpoint_rules: self.rules.as_ref(),
+            services: self.host.services.clone(),
         };
         let logger = crt::debug::Logger::new(cx.globals.debug);
         if cx.globals.debug {
-            log_credential_source(&logger, &context);
             client.log_resolved(cli_core::proxy::Environment::from_map(cx.env), |line| {
                 logger.record_bytes("awscli.native.config", line);
             });
@@ -375,29 +456,6 @@ impl Invocation for S3Invocation {
             Args::Sync(args) => sync::run(&context, args, stdout, stderr),
         }
     }
-}
-
-/// The `--debug` line that names where the client's credentials come
-/// from, or that its requests are unsigned.
-fn log_credential_source(logger: &crt::debug::Logger, context: &CommandContext<'_, impl EnvMap>) {
-    let signing = &context.client.settings.signing;
-    let credentials = if signing.value {
-        let profile = cli_core::aws_profile::select_or_default(
-            context.env,
-            context.globals.profile.as_deref(),
-        );
-        format!(
-            "Credential source: {} (profile: {})",
-            crate::command::credential_source(context),
-            profile.display()
-        )
-    } else {
-        format!(
-            "Credential source: none, requests are unsigned ({})",
-            signing.source
-        )
-    };
-    logger.record("awscli.native.credentials", &credentials);
 }
 
 #[cfg(test)]

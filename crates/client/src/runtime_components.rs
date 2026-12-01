@@ -1,10 +1,12 @@
 //! The components a client's calls run on, built once in `Client::new` so
 //! that every call and page of the client shares one retry quota.
 //!
-//! A slot with one implementation is a concrete type (decision D4, docs/decisions: the
+//! A slot with one implementation is a concrete type (the
 //! standard retry strategy, the endpoint resolver, the auth option
 //! resolver); a trait object only where two or more exist (protocol, auth
-//! schemes, identity, transport, runtime).
+//! schemes, identity, transport, runtime). smithy-rs puts a trait object
+//! in every slot; here a slot becomes a trait in the change that adds its
+//! second implementation, so no indirection goes unused.
 //! Plugins configure a client by data ([`crate::runtime_plugin`]) and never
 //! receive the components.
 use crate::auth::{AUTH_SCHEMES, AuthScheme, AuthSchemeId, AuthSchemeOptionResolver};
@@ -80,6 +82,9 @@ pub struct RuntimeComponents {
     /// Each scheme's identity resolver, asked on every attempt: the
     /// credentials both SigV4 schemes sign with.
     pub identity_resolvers: IdentityResolvers,
+    /// The session's credentials, loaded before a call whatever its scheme
+    /// (`create_client`), whose provider the `User-Agent` names.
+    pub credentials: Arc<dyn CredentialSource>,
     pub http_client: Arc<dyn Transport>,
     pub runtime: Arc<dyn Runtime>,
     /// The interceptors, retry classifiers, long-polling scopes and
@@ -99,7 +104,8 @@ impl RuntimeComponents {
             retry_strategy,
             auth_scheme_option_resolver: AuthSchemeOptionResolver,
             auth_schemes: &AUTH_SCHEMES,
-            identity_resolvers: identity_resolvers(parts.credentials),
+            identity_resolvers: identity_resolvers(Arc::clone(&parts.credentials)),
+            credentials: parts.credentials,
             http_client: parts.transport,
             runtime: parts.runtime,
             plugins,

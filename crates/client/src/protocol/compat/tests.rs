@@ -19,6 +19,10 @@ fn response(status: u16, body: &[u8]) -> HttpResponse {
 #[test]
 fn a_bodiless_or_html_5xx_is_the_generic_error() -> Result<(), &'static str> {
     assert!(is_generic_error(&response(503, b"  ")));
+    // `bytes.strip()` takes `\x0b` and `\x0c` too.
+    assert!(is_generic_error(&response(503, b"\x0b\x0c")));
+    assert!(is_generic_error(&response(500, b"\x0b<html>")));
+    assert!(!is_generic_error(&response(503, b"\x1c")));
     assert!(is_generic_error(&response(
         500,
         b"\n<html><body>x</body></html>"
@@ -106,5 +110,41 @@ fn adversarial_bodies_never_panic() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    Ok(())
+}
+
+/// `parsed_response.update(...)` runs before the status is read: a `null`
+/// body at 300, below the error paths' 301, parses to `None` there.
+#[test]
+fn a_null_body_at_300_fails_at_update() -> Result<(), Box<dyn std::error::Error>> {
+    let model = Model::from_json(
+        br#"{"metadata":{"apiVersion":"1","jsonVersion":"1.0","targetPrefix":"T"},
+        "operations":{"Go":{"name":"Go","output":{"shape":"Out"}}},
+        "shapes":{"Out":{"type":"structure","members":{}}}}"#,
+    )?;
+    let operation = model
+        .schema()
+        .service()
+        .operations()
+        .next()
+        .ok_or("operation")?;
+    let failure = parse_error(
+        &AWS_JSON_1_0,
+        operation,
+        // No request id: `setdefault` on the `None` would raise first.
+        &HttpResponse {
+            status: 300,
+            headers: Headers::from_pairs([("Content-Type", "application/json")]),
+            body: b"null".to_vec(),
+        },
+        &ParseOptions::BOTOCORE,
+        model.schema().registry(),
+    )
+    .err()
+    .ok_or("parsed")?;
+    assert_eq!(
+        failure.message,
+        "'NoneType' object has no attribute 'update'"
+    );
     Ok(())
 }

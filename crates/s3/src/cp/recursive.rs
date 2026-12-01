@@ -564,7 +564,7 @@ fn finish_recursive_list(
         return Ok(true);
     }
     if let Some(error) = list.local_error {
-        return Err(RenderError::Fatal(format!("{error:?}")));
+        return Err(RenderError::Fatal(error.to_string()));
     }
     if list.callback_error != 0 {
         return Ok(finish_recursive_listing_sink_failure(

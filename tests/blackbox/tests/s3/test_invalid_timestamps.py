@@ -363,13 +363,9 @@ async def test_sync_upload_warns_of_an_invalid_timestamp_as_its_output_allows(
         # the object's LastModified to local time (utils.py:404-405), which
         # on Windows refuses one before 1970 as it does an mtime, so there
         # the listing fails with `[Errno 22] Invalid argument` and only
-        # native compares the earlier object.
-        pytest.param(
-            EPOCH - timedelta(days=1),
-            True,
-            id="object-before-epoch",
-            marks=pytest.mark.native_only(sys.platform == "win32"),
-        ),
+        # native compares the earlier object, a native divergence on
+        # Windows in failures.txt.
+        pytest.param(EPOCH - timedelta(days=1), True, id="object-before-epoch"),
         pytest.param(
             EPOCH + timedelta(days=1), False, id="object-after-epoch"
         ),

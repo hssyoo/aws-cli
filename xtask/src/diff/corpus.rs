@@ -12,6 +12,11 @@
 //! harness's metadata endpoint as the credentials source
 //! (`tests/diff/capture.py`). A row cannot set the variables the harness
 //! owns ([`OWNED`]).
+//!
+//! `tests/diff/refusals.tsv` names each row the native route declines,
+//! `<id>\t<reason>`; a native side must run every other row
+//! ([`super::admission`]). The generated corpora stay what their generator
+//! writes, so the list lives beside them, not in them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -41,6 +46,10 @@ pub struct Row {
     pub requests: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credentials: Option<Credentials>,
+    /// The reason the native route declines the row, from
+    /// `refusals.tsv`; none for a row it runs.
+    #[serde(skip)]
+    pub refusal: Option<String>,
 }
 
 /// Where a row's credentials come from instead of its environment: the
@@ -123,6 +132,47 @@ pub fn load(root: &Path, files: &[PathBuf], filter: Option<&str>) -> Result<Vec<
         return Err(deps::error("no corpus row was selected"));
     }
     Ok(rows)
+}
+
+/// Sets each row's `refusal` from `text`, the refusal list: one
+/// `<id>\t<reason>` per line, `#` lines and blanks skipped, each id once,
+/// each reason plain. When `whole`, the rows are the whole corpus, and an
+/// entry naming no row fails, so the list cannot keep a row that left;
+/// an entry naming a row of `elsewhere` (the nightly corpus's ids, when a
+/// run leaves it out) names a row, though not one of `rows`.
+pub fn apply_refusals(
+    rows: &mut [Row],
+    text: &str,
+    whole: bool,
+    elsewhere: &BTreeSet<String>,
+) -> Result<(), TaskError> {
+    let mut refusals = BTreeMap::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = |detail: &str| deps::error(format!("refusals.tsv:{}: {detail}", index + 1));
+        let (id, reason) = line
+            .split_once('\t')
+            .ok_or_else(|| at("expected <id>\\t<reason>"))?;
+        let plain =
+            !reason.is_empty() && reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        if !plain {
+            return Err(at("a reason is a refusal's lowercase name"));
+        }
+        if refusals.insert(id, reason).is_some() {
+            return Err(at(&format!("row {id} is listed twice")));
+        }
+    }
+    for row in rows.iter_mut() {
+        row.refusal = refusals.remove(row.id.as_str()).map(str::to_owned);
+    }
+    if whole && let Some(id) = refusals.keys().find(|id| !elsewhere.contains(**id)) {
+        return Err(deps::error(format!(
+            "refusals.tsv names {id}, which no corpus row has; remove it"
+        )));
+    }
+    Ok(())
 }
 
 /// The rows of one file, `name` naming it in errors.

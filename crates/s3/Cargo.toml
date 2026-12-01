@@ -16,13 +16,15 @@ numa = { path = "../numa" }
 crt = { path = "../crt" }
 endpoint-rules = { path = "../endpoint-rules" }
 command = { path = "../command" }
+# The endpoint rules' evaluation and the readers of a resolved endpoint's
+# auth schemes and of `endpoints.json`, which both client stacks share.
+client = { path = "../client" }
 credentials = { path = "../credentials" }
 pyload = { path = "../pyload" }
 pytext = { path = "../pytext" }
 timestamp = { path = "../timestamp" }
 model = { path = "../model" }
 botocore-runtime = { path = "../botocore-runtime" }
-serde_json.workspace = true
 cli-core = { path = "../cli-core" }
 awscli-config = { path = "../awscli-config" }
 awscli-argparse = { path = "../awscli-argparse" }
@@ -34,6 +36,8 @@ http-wire = { path = "../http-wire" }
 arbitrary.workspace = true
 pyload = { path = "../pyload", features = ["testing"] }
 sigv4 = { path = "../sigv4" }
+# The auth-scheme tests' endpoint properties.
+serde_json.workspace = true
 
 [lints]
 workspace = true

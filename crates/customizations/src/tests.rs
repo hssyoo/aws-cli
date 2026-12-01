@@ -11,6 +11,7 @@ use model::shapes::Model;
 use model::value::Value;
 use pytext as _;
 use serde_json as _;
+use service_command as _;
 use std::time::Duration;
 use timestamp as _;
 
