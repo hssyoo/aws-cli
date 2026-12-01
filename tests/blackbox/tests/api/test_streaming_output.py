@@ -9,12 +9,11 @@ the default run answers these natively. A body much larger than any
 buffer leaves the process's peak memory far below the body's size; an
 error response writes nothing; a retried error leaves only the final
 body; a body that breaks off is not retried, leaves what arrived, and
-reports what `StreamingBody.read` raises; a write that fails reports the
-`OSError`.
+reports what `StreamingBody.read` raises. A write's `OSError` is pinned
+by service-command's own tests (/dev/full).
 """
 
 import asyncio
-import os
 import sys
 from pathlib import Path
 from typing import Final
@@ -168,12 +167,3 @@ async def test_a_body_that_stalls_past_the_read_timeout_fails(models):
     assert result.stderr == general_failure('Read timeout on endpoint URL: "None"')
     assert len(result.calls) == 1
     assert out.read_bytes() == BODY[: 3 * 32768]
-
-
-@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full")
-async def test_a_write_that_fails_reports_the_os_error(models):
-    result = await models.run([*COMMAND, "/dev/full"], replies=reply(BODY), expected_rc=255)
-    assert (result.stdout, result.stderr) == (
-        "",
-        general_failure("[Errno 28] No space left on device"),
-    )
