@@ -210,8 +210,8 @@ impl EndpointData {
     pub fn parameters(&self) -> &[ParamDef] {
         &self.parameters
     }
-    /// The decoded rule set and partitions, in the order the CRT engine
-    /// read them, so a rule set that fails reports before its partitions.
+    /// The decoded rule set and partitions, the rule set first, so a rule
+    /// set that fails reports before its partitions.
     fn decoded(&self) -> Result<(&Program, &Partitions), &DecodeError> {
         fn get<T>(
             cell: &Decoded<T>,
@@ -763,15 +763,16 @@ impl ResolvedEndpoint {
 /// declare is dropped.
 ///
 /// # Errors
-/// `EndpointResolutionError`, with the rule's message, for an error rule;
-/// botocore's `InvalidHostLabelError` for one that names an invalid region
-/// in an ARN (`ruleset_error_to_botocore_exception`); the engine's text for
-/// a document it cannot decode or a rule set it cannot evaluate.
+/// `EndpointResolutionError`, with botocore's message, for an error rule
+/// or a provider error; botocore's `InvalidHostLabelError` for one that
+/// names an invalid region in an ARN (`ruleset_error_to_botocore_exception`);
+/// [`Unsupported::EndpointData`] for a document the engine cannot decode
+/// or an evaluation it leaves to Python.
 pub fn resolve(
     data: &EndpointData,
     params: &EndpointParams,
 ) -> Result<ResolvedEndpoint, CallError> {
-    match evaluate(data, params.iter()).map_err(CallError::Endpoint)? {
+    match evaluate(data, params.iter())? {
         // The client sends no endpoint headers (only s3control's rule set
         // returns any today), so a resolution with them is Python's.
         Outcome::Endpoint(endpoint) if !endpoint.headers.is_empty() => {
@@ -790,21 +791,30 @@ pub fn resolve(
 /// not declare is dropped, and a name given twice takes its last value.
 ///
 /// # Errors
-/// The engine's text for a document it cannot decode or a rule set it
-/// cannot evaluate.
+/// As [`resolve`]: botocore's provider error, or a document or evaluation
+/// left to Python.
 pub(crate) fn evaluate<'a>(
     data: &EndpointData,
     params: impl IntoIterator<Item = (&'a str, &'a ParamValue)>,
-) -> Result<Outcome, String> {
-    let (program, partitions) = data.decoded().map_err(ToString::to_string)?;
-    evaluate_rules(program, partitions, params).map_err(|error| error.to_string())
+) -> Result<Outcome, CallError> {
+    let (program, partitions) = data
+        .decoded()
+        .map_err(|_| CallError::Unsupported(Unsupported::EndpointData))?;
+    evaluate_rules(program, partitions, params).map_err(|error| {
+        if error.is_unsupported() {
+            CallError::Unsupported(Unsupported::EndpointData)
+        } else {
+            CallError::Endpoint(rule_error_text(error.detail()))
+        }
+    })
 }
 
 /// [`evaluate`] over a rule set and partitions already decoded, which the
 /// s3 commands hold for a command's every request.
 ///
 /// # Errors
-/// A rule set the engine cannot evaluate.
+/// botocore's provider error, or an evaluation the engine leaves to
+/// Python ([`EvalError::is_unsupported`]).
 pub fn evaluate_rules<'a>(
     program: &Program,
     partitions: &Partitions,
@@ -876,5 +886,7 @@ pub fn auth_schemes(properties: &serde_json::Value) -> Vec<SchemeProps> {
 mod legacy;
 mod ocp;
 
+#[cfg(test)]
+mod differential;
 #[cfg(test)]
 mod tests;
