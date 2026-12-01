@@ -26,7 +26,6 @@ mod process;
 mod profile;
 mod refresh;
 mod services;
-mod source;
 
 #[doc(inline)]
 pub use container::{
@@ -47,8 +46,6 @@ pub use profile::{ConfigProvider, SharedCredentialsProvider};
 pub use refresh::{Clock, RefreshError, Refreshable};
 #[doc(inline)]
 pub use services::{CredentialCache, Factory, Prompter, RegionalClients, ServiceCall, Services};
-#[doc(inline)]
-pub use source::CredentialSource;
 
 use ::process::{EnvMap, SnapshotEnv};
 use awscli_config::ParsedFiles;

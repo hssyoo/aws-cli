@@ -5,8 +5,7 @@
 //! of restating it. [`crate::default_resolver`] builds the native
 //! providers in this order, the router's credential rows are those of the
 //! keys each provider reads (Honored for a native provider, a Python
-//! refusal for one this crate lacks), and the predicted provider
-//! ([`crate::CredentialSource`]) names native providers only.
+//! refusal for one this crate lacks).
 //! Tests hold each of those to this table, so porting a provider starts
 //! by setting its `native` here. A native provider also declares the
 //! User-Agent feature ids it registers when it answers, which the client

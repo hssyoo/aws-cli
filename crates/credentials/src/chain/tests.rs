@@ -1,5 +1,4 @@
 use super::*;
-use crate::CredentialSource;
 use crate::{Profile, Services, default_resolver};
 use ::process::SnapshotEnv;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,76 +52,6 @@ fn the_chains_variables_are_the_native_providers() {
         .flat_map(|info| info.variables.iter().copied())
         .collect();
     assert_eq!(crate::variables().collect::<BTreeSet<_>>(), table);
-}
-
-/// The provider `cli_core` predicts before the walk is always a native
-/// one, and every native provider can be predicted. `config-file` is
-/// named by `shared-credentials-file`, whose feature id it registers.
-#[test]
-fn the_predicted_provider_is_a_native_provider_and_each_is_predicted() {
-    let variants = [
-        CredentialSource::Environment,
-        CredentialSource::SharedProfile,
-        CredentialSource::Process,
-        CredentialSource::Container,
-        CredentialSource::DefaultChain,
-    ];
-    // A variant added to the prediction fails to compile here until it is
-    // listed above.
-    let listed = |source: CredentialSource| match source {
-        CredentialSource::Environment
-        | CredentialSource::SharedProfile
-        | CredentialSource::Process
-        | CredentialSource::Container
-        | CredentialSource::DefaultChain => (),
-    };
-    variants.into_iter().for_each(listed);
-    let predicted: Vec<_> = variants.iter().map(|source| source.method()).collect();
-    assert_eq!(prediction_mismatch(&predicted, PROVIDERS), None);
-}
-
-/// Why the predicted providers' methods are not the native providers'
-/// (`config-file` named by `shared-credentials-file`), if they are not.
-fn prediction_mismatch(predicted: &[&str], providers: &[ProviderInfo]) -> Option<String> {
-    let predicted: BTreeSet<_> = predicted.iter().copied().collect();
-    let native: BTreeSet<_> = providers
-        .iter()
-        .filter(|info| info.native && info.method != "config-file")
-        .map(|info| info.method)
-        .collect();
-    (predicted != native).then(|| format!("predicted {predicted:?}, native {native:?}"))
-}
-
-/// The prediction check attacked: a predicted provider the chain lacks, a
-/// native provider never predicted, and a provider ported in the table but
-/// not in the prediction are each caught.
-#[test]
-fn a_prediction_out_of_step_with_the_table_is_caught() {
-    let predicted = [
-        "env",
-        "shared-credentials-file",
-        "custom-process",
-        "container-role",
-        "iam-role",
-    ];
-    assert_eq!(prediction_mismatch(&predicted, PROVIDERS), None);
-    let missing = [
-        "assume-role",
-        "env",
-        "shared-credentials-file",
-        "custom-process",
-        "container-role",
-        "iam-role",
-    ];
-    assert!(prediction_mismatch(&missing, PROVIDERS).is_some());
-    assert!(prediction_mismatch(&predicted[1..], PROVIDERS).is_some());
-    let mut ported = PROVIDERS.to_vec();
-    for info in &mut ported {
-        if info.method == "login" {
-            info.native = true;
-        }
-    }
-    assert!(prediction_mismatch(&predicted, &ported).is_some());
 }
 
 /// The ids each provider class of botocore's credentials.py registers by

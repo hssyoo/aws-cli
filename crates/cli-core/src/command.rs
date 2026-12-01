@@ -27,9 +27,6 @@ pub fn columns_from_environment(env: &impl EnvMap) -> Option<usize> {
     (value > 0).then(|| usize::try_from(value).unwrap_or(usize::MAX))
 }
 
-#[doc(inline)]
-pub use credentials::CredentialSource;
-
 /// The global option values the native handlers receive, including explicit
 /// empty strings. The main parser keeps the last occurrence at any command
 /// position, as the AWS CLI does.

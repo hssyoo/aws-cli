@@ -1,12 +1,14 @@
 use super::*;
 use crate::client_config::user_agent;
 use botocore_runtime::user_agent::{self as ua, Distribution, Feature, Host, Versions};
-use cli_core::command::CredentialSource;
 /// The header of `config`'s command, its chain answered by the provider
-/// its record predicts (`CredentialSource::select`), which the walk finds.
+/// whose `METHOD` is `method` (botocore's instance metadata provider's,
+/// when the chain reaches its end): none for an unsigned command.
 fn header(config: &ClientConfig, uploads: bool) -> String {
-    let settings = &config.settings;
-    let method = (settings.signing.value).then(|| settings.credential_source.method());
+    header_from(config, uploads, "iam-role")
+}
+fn header_from(config: &ClientConfig, uploads: bool, method: &str) -> String {
+    let method = (config.settings.signing.value).then_some(method);
     user_agent::assemble(
         config,
         &Host {
@@ -278,24 +280,23 @@ fn endpoint_feature_tracks_resolved_override_even_with_deferred_services_error()
     );
     Ok(())
 }
-fn feature_matrix() -> Vec<(ClientConfig, bool)> {
+fn feature_matrix() -> Vec<(ClientConfig, bool, &'static str)> {
     let mut configs = Vec::new();
-    for source in [
-        CredentialSource::Environment,
-        CredentialSource::SharedProfile,
-        CredentialSource::Process,
-        CredentialSource::Container,
-        CredentialSource::DefaultChain,
+    for method in [
+        "env",
+        "shared-credentials-file",
+        "custom-process",
+        "container-role",
+        "iam-role",
     ] {
         for (request, response) in [
             (ChecksumMode::WhenSupported, ChecksumMode::WhenRequired),
             (ChecksumMode::WhenRequired, ChecksumMode::WhenSupported),
         ] {
             let mut config = ClientConfig::new(Command::Ls);
-            config.settings.credential_source = source;
             config.settings.request_checksum = Resolved::new(request, Source::Default);
             config.settings.response_checksum = Resolved::new(response, Source::Default);
-            configs.push((config.clone(), false));
+            configs.push((config.clone(), false, method));
             config.command = Command::Cp;
             for persona in [
                 Persona::CrtPreferred,
@@ -303,8 +304,8 @@ fn feature_matrix() -> Vec<(ClientConfig, bool)> {
                 Persona::NewlyEligible,
             ] {
                 config.persona = Some(Resolved::new(persona, Source::Default));
-                configs.push((config.clone(), false));
-                configs.push((config.clone(), true));
+                configs.push((config.clone(), false, method));
+                configs.push((config.clone(), true, method));
             }
         }
     }
@@ -312,8 +313,7 @@ fn feature_matrix() -> Vec<(ClientConfig, bool)> {
 }
 #[test]
 fn record_features_never_claim_an_exclusive_pair() {
-    for (config, uploads) in feature_matrix() {
-        let method = config.settings.credential_source.method();
+    for (config, uploads, method) in feature_matrix() {
         let features = config.user_agent_features(uploads, Some(method));
         assert!(!features.contains(Feature::RetryModeStandard));
         assert!(!features.contains(Feature::RetryModeAdaptive));
@@ -335,65 +335,38 @@ fn listing_features_name_the_credential_provider() -> Result<(), PythonReason> {
     let profile = "[default]\naws_access_key_id = key\naws_secret_access_key = secret\n";
     let process = "[default]\ncredential_process = cmd\n";
     let container = [("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/creds")];
-    for (text, entries, source, features) in [
-        (
-            "",
-            &keys[..],
-            CredentialSource::Environment,
-            " m/C,E,Z,b,g cfg/",
-        ),
-        (
-            profile,
-            &partial[..],
-            CredentialSource::Environment,
-            " m/C,E,Z,b,g cfg/",
-        ),
+    for (text, entries, method, features) in [
+        ("", &keys[..], "env", " m/C,E,Z,b,g cfg/"),
+        (profile, &partial[..], "env", " m/C,E,Z,b,g cfg/"),
         (
             profile,
             &[][..],
-            CredentialSource::SharedProfile,
+            "shared-credentials-file",
             " m/C,E,Z,b,n cfg/",
         ),
-        (
-            process,
-            &[][..],
-            CredentialSource::Process,
-            " m/C,E,Z,b,v,w cfg/",
-        ),
+        (process, &[][..], "custom-process", " m/C,E,Z,b,v,w cfg/"),
         // The container provider follows the profiles and precedes the
         // instance's.
-        (
-            "",
-            &container[..],
-            CredentialSource::Container,
-            " m/C,E,Z,b,z cfg/",
-        ),
+        ("", &container[..], "container-role", " m/C,E,Z,b,z cfg/"),
         (
             profile,
             &container[..],
-            CredentialSource::SharedProfile,
+            "shared-credentials-file",
             " m/C,E,Z,b,n cfg/",
         ),
-        (
-            "",
-            &[][..],
-            CredentialSource::DefaultChain,
-            " m/C,E,Z,b,0 cfg/",
-        ),
+        ("", &[][..], "iam-role", " m/C,E,Z,b,0 cfg/"),
     ] {
         let config = resolved(text, entries, Command::Ls)?;
-        assert_eq!(config.settings.credential_source, source);
-        assert!(header(&config, false).contains(features), "{source:?}");
+        assert!(
+            header_from(&config, false, method).contains(features),
+            "{method}"
+        );
     }
     let mut unsigned = resolved("", &keys, Command::Ls)?;
     unsigned.settings.signing = Resolved::new(false, Source::Flag("--no-sign-request"));
-    assert!(header(&unsigned, false).contains(" m/C,E,Z,b cfg/"));
+    assert!(header_from(&unsigned, false, "env").contains(" m/C,E,Z,b cfg/"));
     let transfer = resolved("", &keys, Command::Cp)?;
-    assert_eq!(
-        transfer.settings.credential_source,
-        CredentialSource::Environment
-    );
-    assert!(header(&transfer, true).contains(" m/E,G,W,Z,b,Ag cfg/"));
+    assert!(header_from(&transfer, true, "env").contains(" m/E,G,W,Z,b,Ag cfg/"));
     Ok(())
 }
 struct ProviderCase {
@@ -445,7 +418,7 @@ fn provider_config(
         embedded_trust: true,
     })
 }
-fn provider_cases() -> [(ProviderCase, CredentialSource, &'static str); 8] {
+fn provider_cases() -> [(ProviderCase, &'static str, &'static str); 8] {
     const DEFAULT_PAIR: &str = concat!(
         "[default]\n",
         "aws_access_key_id = key\naws_secret_access_key = secret\n"
@@ -462,66 +435,62 @@ fn provider_cases() -> [(ProviderCase, CredentialSource, &'static str); 8] {
         aws_profile,
         cli_profile,
     };
-    use CredentialSource::{DefaultChain, Environment, Process, SharedProfile};
     [
-        (
-            case("", "", false, None, None),
-            DefaultChain,
-            " m/C,E,Z,b,0 ",
-        ),
+        (case("", "", false, None, None), "iam-role", " m/C,E,Z,b,0 "),
         (
             case("", DEFAULT_PAIR, true, None, None),
-            Environment,
+            "env",
             " m/C,E,Z,b,g ",
         ),
         (
             case("", DEFAULT_PAIR, false, None, None),
-            SharedProfile,
+            "shared-credentials-file",
             " m/C,E,Z,b,n ",
         ),
         (
             case(DEFAULT_PAIR, "", false, None, None),
-            SharedProfile,
+            "shared-credentials-file",
             " m/C,E,Z,b,n ",
         ),
         (
             case(PROCESS, "", false, None, None),
-            Process,
+            "custom-process",
             " m/C,E,Z,b,v,w ",
         ),
         (
             case(WORK_PAIR, "", true, Some("work"), None),
-            Environment,
+            "env",
             " m/C,E,Z,b,g ",
         ),
         (
             case(WORK_PAIR, "", true, None, Some("work")),
-            SharedProfile,
+            "shared-credentials-file",
             " m/C,E,Z,b,n ",
         ),
         (
             case("[profile work]\n", "", true, None, Some("work")),
-            DefaultChain,
+            "iam-role",
             " m/C,E,Z,b,0 ",
         ),
     ]
 }
 #[test]
 fn a_signed_listing_s_user_agent_names_its_credential_provider() -> Result<(), PythonReason> {
-    for (case, source, features) in provider_cases() {
+    for (case, method, features) in provider_cases() {
         let listing = provider_config(&case, Command::Ls, false)?;
-        assert_eq!(listing.settings.credential_source, source);
-        assert!(header(&listing, false).contains(features), "{source:?}");
+        assert!(
+            header_from(&listing, false, method).contains(features),
+            "{method}"
+        );
         let unsigned = provider_config(&case, Command::Ls, true)?;
         assert!(
-            header(&unsigned, false).contains(" m/C,E,Z,b "),
-            "{source:?}"
+            header_from(&unsigned, false, method).contains(" m/C,E,Z,b "),
+            "{method}"
         );
         let copy = provider_config(&case, Command::Cp, false)?;
-        assert_eq!(copy.settings.credential_source, source);
         assert!(
-            header(&copy, false).contains(" m/E,G,Z,b,Ag "),
-            "{source:?}"
+            header_from(&copy, false, method).contains(" m/E,G,Z,b,Ag "),
+            "{method}"
         );
     }
     Ok(())
