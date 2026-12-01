@@ -410,6 +410,53 @@ impl EndpointConfig {
             Some(name) => Ok(Some(name.clone())),
         }
     }
+    /// The region and name the client's signer signs with where the
+    /// endpoint's `authSchemes` give none (`ClientEndpointBridge.resolve`,
+    /// which builds the `RequestSigner`): the [`Self::client_region`]'s
+    /// legacy resolution's `credentialScope` region, else the endpoint name
+    /// it resolves to (`_pick_region_values`), which is the partition
+    /// endpoint of a service that is not regionalized; with an endpoint
+    /// given, the client region. The name is the `credentialScope`'s
+    /// service, endpoint or not (`_resolve_signing_name`); `None` leaves the
+    /// model's.
+    ///
+    /// # Errors
+    /// [`Self::client_region`]'s; [`Unsupported::EndpointData`] for an
+    /// `endpoints.json` that is not JSON, and
+    /// [`Unsupported::RegionPattern`] for a partition pattern the legacy
+    /// matcher cannot read.
+    pub fn signer_defaults(&self, data: &EndpointData) -> Result<SignerDefaults, CallError> {
+        let region = self.client_region(data)?;
+        let unscoped = SignerDefaults {
+            region: region.clone(),
+            name: None,
+        };
+        let Some(document) = &data.legacy else {
+            return Ok(unscoped);
+        };
+        let legacy = document
+            .get()
+            .ok_or(CallError::Unsupported(Unsupported::EndpointData))?;
+        let lookup = self.region.as_ref().or(legacy.partition_endpoint.as_ref());
+        let (Some(lookup), Some(partitions)) = (lookup, &legacy.partitions) else {
+            return Ok(unscoped);
+        };
+        let resolution = partitions
+            .signing(lookup, self.variant_dual_stack, self.variant_fips)
+            .map_err(|_| CallError::Unsupported(Unsupported::RegionPattern))?;
+        let Some(resolution) = resolution else {
+            return Ok(unscoped);
+        };
+        let scope = resolution.scope.unwrap_or_default();
+        let region = match self.endpoint_url {
+            Some(_) => region,
+            None => Some(scope.region.unwrap_or(resolution.endpoint_name)),
+        };
+        Ok(SignerDefaults {
+            region,
+            name: scope.service,
+        })
+    }
     /// The built-ins core supplies for `data`'s service. `AWS::Region` is
     /// the [`Self::client_region`], which is what `args.py`'s region rule
     /// passes for every service once a region resolves: the legacy
@@ -612,6 +659,17 @@ pub fn reads_account_id(data: &EndpointData) -> bool {
     data.parameters
         .iter()
         .any(|def| def.builtin.as_deref() == Some("AWS::Auth::AccountId"))
+}
+
+/// What a client's signer signs with where the endpoint says nothing
+/// ([`EndpointConfig::signer_defaults`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignerDefaults {
+    /// `None` only with an endpoint given and no region, which then fails
+    /// with `NoRegionError` where a request is signed.
+    pub region: Option<String>,
+    /// The `credentialScope`'s service; `None` for the model's name.
+    pub name: Option<String>,
 }
 
 /// An `authSchemes` entry of a resolved endpoint's properties.

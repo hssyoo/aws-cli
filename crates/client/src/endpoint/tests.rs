@@ -292,6 +292,168 @@ fn cases() -> Vec<Value> {
         iam(Some("us-east-1"), Some(true)),
     ]);
     cases.extend(variant_cases());
+    cases.extend(signer_cases());
+    cases
+}
+
+/// Where the client's signer, not the endpoint, gives the signing region
+/// or name (`ClientEndpointBridge.resolve`): a service that is not
+/// regionalized (its partition endpoint's `credentialScope`, or its name
+/// where it has none), with FIPS, dual-stack and an endpoint URL; a
+/// variant's own `credentialScope`; a pseudo-region `endpoints.json`
+/// lists; a `credentialScope` that names the service; and regional
+/// services, which sign for their region.
+fn signer_cases() -> Vec<Value> {
+    let mut cases = Vec::new();
+    for (service, operation, region, use_fips, dualstack, endpoint_url) in [
+        (
+            "health",
+            "DescribeEvents",
+            Some("us-west-2"),
+            None,
+            None,
+            None,
+        ),
+        (
+            "health",
+            "DescribeEvents",
+            Some("cn-northwest-1"),
+            None,
+            None,
+            None,
+        ),
+        (
+            "health",
+            "DescribeEvents",
+            Some("us-gov-west-1"),
+            None,
+            None,
+            None,
+        ),
+        (
+            "health",
+            "DescribeEvents",
+            Some("us-west-2"),
+            Some(true),
+            None,
+            None,
+        ),
+        (
+            "health",
+            "DescribeEvents",
+            Some("us-west-2"),
+            None,
+            None,
+            Some("http://localhost:4566"),
+        ),
+        ("health", "DescribeEvents", None, None, None, None),
+        (
+            "health",
+            "DescribeEvents",
+            Some("us-iso-east-1"),
+            None,
+            None,
+            None,
+        ),
+        (
+            "codecatalyst",
+            "ListSpaces",
+            Some("eu-west-1"),
+            None,
+            None,
+            None,
+        ),
+        (
+            "savingsplans",
+            "DescribeSavingsPlans",
+            Some("ap-east-1"),
+            Some(true),
+            None,
+            None,
+        ),
+        (
+            "shield",
+            "ListProtections",
+            Some("eu-west-1"),
+            None,
+            Some(true),
+            None,
+        ),
+        (
+            "waf",
+            "ListWebACLs",
+            Some("eu-west-1"),
+            Some(true),
+            Some(true),
+            None,
+        ),
+        (
+            "ecr",
+            "DescribeRepositories",
+            Some("dkr-us-east-1"),
+            None,
+            None,
+            None,
+        ),
+        (
+            "support",
+            "DescribeServices",
+            Some("aws-cn-global"),
+            None,
+            Some(true),
+            None,
+        ),
+        (
+            "importexport",
+            "ListJobs",
+            Some("us-west-2"),
+            None,
+            None,
+            None,
+        ),
+        (
+            "importexport",
+            "ListJobs",
+            Some("us-west-2"),
+            None,
+            None,
+            Some("http://localhost:4566"),
+        ),
+        (
+            "sts",
+            "GetCallerIdentity",
+            Some("aws-global"),
+            Some(true),
+            None,
+            None,
+        ),
+        ("dynamodb", "ListTables", Some("local"), None, None, None),
+        (
+            "bedrock",
+            "ListFoundationModels",
+            Some("bedrock-ap-northeast-1"),
+            None,
+            None,
+            None,
+        ),
+        (
+            "dynamodb",
+            "ListTables",
+            Some("eu-west-1"),
+            None,
+            Some(true),
+            None,
+        ),
+    ] {
+        cases.push(case(
+            service,
+            operation,
+            region,
+            use_fips,
+            dualstack,
+            endpoint_url,
+        ));
+    }
     cases
 }
 
@@ -453,11 +615,26 @@ fn native(case: &Value) -> TestResult<Value> {
             let signing = endpoint.signing_context().map_err(|e| e.to_string())?;
             let opt = |value: Option<String>| value.map_or(Value::Null, Value::String);
             result.insert("url".into(), Value::String(endpoint.url));
+            let defaults = config.signer_defaults(&data).map_err(|e| e.to_string())?;
+            let schema = model.schema().service();
+            let model_name = schema.sigv4_name().or(schema.endpoint_prefix());
+            let model_name = model_name.unwrap_or(text(case, "service").unwrap_or_default());
+            let region = signing.as_ref().and_then(|s| s.region.clone());
+            let name = signing.as_ref().and_then(|s| s.name.clone());
             result.insert(
-                "signing_region".into(),
-                opt(signing.as_ref().and_then(|s| s.region.clone())),
+                "signer_region".into(),
+                opt(region.clone().or(defaults.region)),
             );
-            result.insert("signing_name".into(), opt(signing.and_then(|s| s.name)));
+            result.insert(
+                "signer_name".into(),
+                opt(Some(
+                    name.clone()
+                        .or(defaults.name)
+                        .unwrap_or(model_name.to_owned()),
+                )),
+            );
+            result.insert("signing_region".into(), opt(region));
+            result.insert("signing_name".into(), opt(name));
         }
         Err(error) => {
             let name = match &error {
@@ -478,7 +655,9 @@ fn native(case: &Value) -> TestResult<Value> {
 /// or fails with its error and text: sts across partitions, with FIPS,
 /// dual-stack, a configured endpoint, a FIPS pseudo-region, `aws-global`,
 /// a region `endpoints.json` lacks, one no partition matches, and none;
-/// dynamodb with and without a region; iam's global endpoint.
+/// dynamodb with and without a region; iam's global endpoint; and the
+/// region and name the request is signed with, the endpoint's else the
+/// client signer's ([`signer_cases`]).
 #[test]
 #[cfg_attr(miri, ignore = "runs CPython and the CRT, which Miri cannot")]
 fn endpoints_resolve_as_botocore_resolves_them() -> TestResult {
@@ -891,4 +1070,133 @@ fn legacy_hostnames_are_the_endpoint_s_own() {
         LegacyDocument::new(b"[]".to_vec(), "s3").hostname("aws-global"),
         None
     );
+}
+
+/// `ClientEndpointBridge.resolve`'s signer: the first `credentialScope`
+/// `_resolve` merges (the variant asked for of the endpoint, the service's
+/// defaults and the partition's, then the endpoint itself, the service's
+/// defaults and the partition's), its region else the endpoint name, which
+/// is the partition endpoint for a service that is not regionalized; with
+/// an endpoint URL, the client's region but still the scope's service.
+#[test]
+fn the_signer_signs_with_the_legacy_credential_scope() -> TestResult {
+    let document = br#"{"partitions":[
+        {"partition":"aws","dnsSuffix":"amazonaws.com","regionRegex":"^(us|eu)\\-\\w+\\-\\d+$",
+         "regions":{"us-east-1":{}},
+         "defaults":{"variants":[{"tags":["dualstack"],"hostname":"x"},
+                                 {"tags":["fips"],"hostname":"x"}]},
+         "services":{
+            "glob":{"partitionEndpoint":"aws-global","isRegionalized":false,"endpoints":{
+                "aws-global":{"credentialScope":{"region":"us-east-1"},
+                    "variants":[{"tags":["fips"],"credentialScope":{"region":"us-east-2"}}]}}},
+            "bare":{"partitionEndpoint":"aws-global","isRegionalized":false,
+                "endpoints":{"aws-global":{}}},
+            "reg":{"defaults":{"credentialScope":{"service":"other"},
+                    "variants":[{"tags":["fips"],"credentialScope":{"region":"eu-west-9"}}]},
+                "endpoints":{"us-east-1":{},
+                    "pseudo":{"credentialScope":{"region":"us-east-1"}},
+                    "scoped":{"credentialScope":{"service":"own"}}}}}}
+    ]}"#;
+    let rules = br#"{"version": "1.0", "parameters": {}, "rules": []}"#;
+    let signer = |prefix: &str, region: Option<&str>, fips: bool, url: Option<&str>| {
+        let data =
+            EndpointData::from_documents(rules.to_vec(), b"{}".to_vec(), Some((document, prefix)))?;
+        let config = EndpointConfig::new(&EndpointInputs {
+            region,
+            use_fips: Some(fips),
+            endpoint_url: url,
+            signing: true,
+            ..EndpointInputs::default()
+        });
+        let defaults = config.signer_defaults(&data)?;
+        Ok::<_, Box<dyn std::error::Error>>((defaults.region, defaults.name))
+    };
+    let owned = |region: Option<&str>, name: Option<&str>| {
+        (region.map(str::to_owned), name.map(str::to_owned))
+    };
+    let url = Some("http://localhost:4566");
+    for (prefix, region, fips, endpoint_url, expected) in [
+        (
+            "glob",
+            Some("us-west-2"),
+            false,
+            None,
+            owned(Some("us-east-1"), None),
+        ),
+        ("glob", None, false, None, owned(Some("us-east-1"), None)),
+        (
+            "glob",
+            Some("us-west-2"),
+            true,
+            None,
+            owned(Some("us-east-2"), None),
+        ),
+        (
+            "glob",
+            Some("us-west-2"),
+            false,
+            url,
+            owned(Some("us-west-2"), None),
+        ),
+        (
+            "bare",
+            Some("eu-west-1"),
+            false,
+            None,
+            owned(Some("aws-global"), None),
+        ),
+        (
+            "reg",
+            Some("us-west-2"),
+            false,
+            None,
+            owned(Some("us-west-2"), Some("other")),
+        ),
+        (
+            "reg",
+            Some("us-west-2"),
+            true,
+            None,
+            owned(Some("eu-west-9"), None),
+        ),
+        (
+            "reg",
+            Some("pseudo"),
+            false,
+            None,
+            owned(Some("us-east-1"), None),
+        ),
+        (
+            "reg",
+            Some("scoped"),
+            false,
+            url,
+            owned(Some("scoped"), Some("own")),
+        ),
+        (
+            "absent",
+            Some("mars-1"),
+            false,
+            None,
+            owned(Some("mars-1"), None),
+        ),
+    ] {
+        let found = signer(prefix, region, fips, endpoint_url)?;
+        assert_eq!(
+            found, expected,
+            "{prefix} {region:?} {fips} {endpoint_url:?}"
+        );
+    }
+    let data = EndpointData::from_documents(rules.to_vec(), b"{}".to_vec(), None)?;
+    let config = EndpointConfig::new(&EndpointInputs {
+        region: Some("us-west-2"),
+        signing: true,
+        ..EndpointInputs::default()
+    });
+    let defaults = config.signer_defaults(&data)?;
+    assert_eq!(
+        (defaults.region, defaults.name),
+        owned(Some("us-west-2"), None)
+    );
+    Ok(())
 }

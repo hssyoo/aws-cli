@@ -96,11 +96,25 @@ fn sigv4(region: Option<&str>, name: Option<&str>) -> AuthSchemeOption {
     }
 }
 
+/// The endpoint data and settings of a client in `region`, without
+/// `endpoints.json`.
+fn endpoint_resolver(region: &str) -> TestResult<EndpointResolver> {
+    Ok(EndpointResolver {
+        data: EndpointData::from_documents(RULES.as_bytes().to_vec(), b"{}".to_vec(), None)?,
+        config: EndpointConfig::new(&EndpointInputs {
+            region: Some(region),
+            signing: true,
+            ..EndpointInputs::default()
+        }),
+    })
+}
+
 fn params<'a>(
     model: &'a Model,
     operation: &str,
     endpoint: &'a ResolvedEndpoint,
     signing_enabled: bool,
+    endpoint_resolver: &'a EndpointResolver,
 ) -> TestResult<AuthSchemeOptionResolverParams<'a>> {
     let operation = model
         .schema()
@@ -113,7 +127,7 @@ fn params<'a>(
         operation,
         endpoint,
         signing_enabled,
-        client_region: Some("us-west-2"),
+        endpoint_resolver,
         payload_signing: None,
     })
 }
@@ -126,11 +140,12 @@ fn the_resolver_gives_botocore_s_one_choice() -> TestResult {
         auth_schemes: Vec::new(),
     };
     let resolver = AuthSchemeOptionResolver;
-    let signed = resolver.resolve(&params(&model, "Signed", &endpoint, true)?)?;
+    let client = endpoint_resolver("us-west-2")?;
+    let signed = resolver.resolve(&params(&model, "Signed", &endpoint, true, &client)?)?;
     assert_eq!(signed, vec![sigv4(Some("us-west-2"), Some("svcsign"))]);
-    let open = resolver.resolve(&params(&model, "Open", &endpoint, true)?)?;
+    let open = resolver.resolve(&params(&model, "Open", &endpoint, true, &client)?)?;
     assert_eq!(open, vec![AuthSchemeOption::no_auth()]);
-    let unsigned = resolver.resolve(&params(&model, "Signed", &endpoint, false)?)?;
+    let unsigned = resolver.resolve(&params(&model, "Signed", &endpoint, false, &client)?)?;
     assert_eq!(unsigned, vec![AuthSchemeOption::no_auth()]);
     Ok(())
 }
@@ -307,14 +322,12 @@ fn resolve_on(
     };
     let operation = model.schema().service().operation("Op");
     let operation = operation.ok_or_else(|| CallError::Internal("no Op".into()))?;
-    select(
-        model,
-        service,
-        operation,
-        &endpoint,
-        true,
-        Some("us-west-2"),
-    )
+    select(model, service, operation, &endpoint, true, || {
+        Ok(SignerDefaults {
+            region: Some("us-west-2".to_owned()),
+            name: None,
+        })
+    })
 }
 
 fn option(id: AuthSchemeId, region: &str, name: &str, dde: Option<bool>) -> AuthSchemeOption {
@@ -477,8 +490,9 @@ fn only_s3_s_option_carries_the_payload_signing_setting() -> TestResult {
     };
     let s3v4 = s3_model(r#", "signatureVersion": "s3v4""#, "")?;
     let plain = Model::from_json(MODEL)?;
+    let client = endpoint_resolver("us-west-2")?;
     for (model, operation, carried) in [(&s3v4, "Op", Some(false)), (&plain, "Signed", None)] {
-        let mut p = params(model, operation, &endpoint, true)?;
+        let mut p = params(model, operation, &endpoint, true, &client)?;
         p.payload_signing = Some(false);
         let options = resolver.resolve(&p)?;
         assert_eq!(options.len(), 1);
@@ -606,5 +620,79 @@ fn s3_sigv4_refuses_an_anonymous_identity_or_a_missing_region() -> TestResult {
         .err()
         .ok_or("signed")?;
     assert!(matches!(error, CallError::NoRegion), "{error:?}");
+    Ok(())
+}
+
+/// The client signer's region and name sign where the endpoint's scheme
+/// gives none, and are not asked for where it gives both or the call is
+/// unsigned.
+#[test]
+fn the_client_signer_fills_what_the_endpoint_leaves_out() -> TestResult {
+    let model = Model::from_json(MODEL)?;
+    let operation = model
+        .schema()
+        .service()
+        .operation("Signed")
+        .ok_or("no op")?;
+    let asked = std::cell::Cell::new(0);
+    let signer = || {
+        asked.set(asked.get() + 1);
+        Ok(SignerDefaults {
+            region: Some("us-east-1".to_owned()),
+            name: Some("scoped".to_owned()),
+        })
+    };
+    let bare = ResolvedEndpoint {
+        url: "https://svc.example.com".into(),
+        auth_schemes: Vec::new(),
+    };
+    let chosen = select(&model, "svc", operation, &bare, true, signer)?;
+    assert_eq!(chosen, sigv4(Some("us-east-1"), Some("scoped")));
+    let scheme = |region: Option<&str>, name: Option<&str>| ResolvedEndpoint {
+        url: "https://svc.example.com".into(),
+        auth_schemes: vec![crate::endpoint::SchemeProps {
+            name: "sigv4".to_owned(),
+            signing_name: name.map(str::to_owned),
+            signing_region: region.map(str::to_owned),
+            ..crate::endpoint::SchemeProps::default()
+        }],
+    };
+    let named = select(
+        &model,
+        "svc",
+        operation,
+        &scheme(None, Some("own")),
+        true,
+        signer,
+    )?;
+    assert_eq!(named, sigv4(Some("us-east-1"), Some("own")));
+    let placed = select(
+        &model,
+        "svc",
+        operation,
+        &scheme(Some("eu-west-1"), None),
+        true,
+        signer,
+    )?;
+    assert_eq!(placed, sigv4(Some("eu-west-1"), Some("scoped")));
+    assert_eq!(asked.get(), 3);
+    let full = scheme(Some("eu-west-1"), Some("own"));
+    let both = select(&model, "svc", operation, &full, true, signer)?;
+    assert_eq!(both, sigv4(Some("eu-west-1"), Some("own")));
+    let unsigned = select(&model, "svc", operation, &bare, false, signer)?;
+    assert_eq!(unsigned, AuthSchemeOption::no_auth());
+    let open = model.schema().service().operation("Open").ok_or("no op")?;
+    let none = select(&model, "svc", open, &bare, true, signer)?;
+    assert_eq!(none, AuthSchemeOption::no_auth());
+    assert_eq!(
+        asked.get(),
+        3,
+        "the signer is asked only where the endpoint leaves a gap"
+    );
+    let failing = || Err(CallError::NoRegion);
+    assert!(matches!(
+        select(&model, "svc", operation, &bare, true, failing),
+        Err(CallError::NoRegion)
+    ));
     Ok(())
 }
