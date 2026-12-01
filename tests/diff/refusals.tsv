@@ -88,7 +88,6 @@ fakes-zrestxml-create-gadget	unsupported_option
 fakes-zrestxml-put-widget	unsupported_trait
 fakes-zrestxml-patch-widget	unsigned_payload
 fakes-zrestxml-upload-widget-data	unsupported_auth
-fakes-zrestxml-get-widget-data	unsupported_trait
 fakes-zec2-run-gadgets	unsupported_option
 fakes-zcbor-put-record	unsupported_option
 fakes-zrestjson2-put-gadget	unsupported_option
@@ -118,14 +117,6 @@ fakes-zcborqc-send-metric	unsupported_option
 fakes-zrestjson2-put-gadget-data-missing	unsupported_value
 fakes-zrestjson2-put-gadget-data-directory	unsupported_value
 fakes-zrestjson2-put-gadget-data-paramfile	unsupported_value
-fakes-zrestjson2-get-gadget-data	unsupported_trait
-fakes-zrestjson2-get-gadget-data-large	unsupported_trait
-fakes-zrestjson2-get-gadget-data-empty	unsupported_trait
-fakes-zrestjson2-get-gadget-data-missing	unsupported_trait
-fakes-zrestjson2-get-gadget-data-file	unsupported_trait
-fakes-zrestjson2-get-gadget-data-unwritable	unsupported_trait
-fakes-zrestjson2-get-gadget-data-directory	unsupported_trait
-fakes-zrestxml-get-widget-data-stdout	unsupported_trait
 fakes-zpages-wait-bare	unsupported_subcommand
 fakes-zpages-wait-nosuch	unsupported_subcommand
 fakes-zpages-wait-bad-query	python_only_global

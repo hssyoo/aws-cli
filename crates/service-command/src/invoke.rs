@@ -236,16 +236,30 @@ impl Invocation for ServiceInvocation {
         // same for each page).
         let interrupt = cli_core::interrupt::process_state();
         let mut scope = cli_core::interrupt::Scope::enter(interrupt);
-        let called = client.send(prepared);
+        let mut sink = self.admitted.outfile.as_ref().map(|outfile| OutfileSink {
+            path: &outfile.path,
+            directory: cx.directory,
+            file: None,
+            failure: None,
+        });
+        let called = match sink.as_mut() {
+            Some(sink) => client.send_into(prepared, sink),
+            None => client.send(prepared),
+        };
         let called = if interrupt.is_requested() {
             Err(CallError::Interrupted)
         } else {
             called
         };
         scope.leave();
+        // `save_file`'s own `OSError` is what the call raises.
+        if let Some(failure) = sink.as_mut().and_then(|sink| sink.failure.take()) {
+            return Err(failure);
+        }
+        let streamed = sink.is_some_and(|sink| sink.file.is_some());
         match called {
             Ok(output) => {
-                let value = self.save_file(cx, output.value)?;
+                let value = self.save_file(cx, output.value, streamed)?;
                 self.print(cx, ready, value)
             }
             Err(error) => self.call_failed(cx, error),
@@ -286,8 +300,14 @@ impl ServiceInvocation {
     /// member written to `outfile`, created or truncated, then removed
     /// from the response the formatter prints. An `OSError` opening or
     /// writing the file reaches the general handler, the response
-    /// unprinted.
-    fn save_file(&self, cx: &Context<'_>, response: Value) -> Result<Value, CommandFailure> {
+    /// unprinted. A body `streamed` went to the file as it arrived
+    /// ([`OutfileSink`]); one the client read whole is written here.
+    fn save_file(
+        &self,
+        cx: &Context<'_>,
+        response: Value,
+        streamed: bool,
+    ) -> Result<Value, CommandFailure> {
         let Some(outfile) = &self.admitted.outfile else {
             return Ok(response);
         };
@@ -300,8 +320,47 @@ impl ServiceInvocation {
         let Value::Blob(bytes) = &body else {
             return Err(general(b"the streamed member is not bytes".to_vec()));
         };
-        write_outfile(&outfile.path, cx.directory, bytes)?;
+        if !streamed {
+            write_outfile(&outfile.path, cx.directory, bytes)?;
+        }
         Ok(Value::Map(parsed))
+    }
+}
+
+/// `save_file`'s file, written as the body arrives: opened (`open(...,
+/// 'wb')`) once a successful response's headers are in, so an error
+/// response leaves it untouched, then each part written in order. The
+/// first `OSError` stops the request and is the call's failure.
+struct OutfileSink<'a> {
+    path: &'a str,
+    directory: &'a std::path::Path,
+    file: Option<std::fs::File>,
+    failure: Option<CommandFailure>,
+}
+
+impl client::transport::BodySink for OutfileSink<'_> {
+    fn begin(
+        &mut self,
+        _status: u16,
+        _headers: &client::http::Headers,
+    ) -> Result<bool, client::transport::Stopped> {
+        match open_outfile(self.path, self.directory) {
+            Ok(file) => self.file = Some(file),
+            Err(failure) => {
+                self.failure = Some(failure);
+                return Err(client::transport::Stopped);
+            }
+        }
+        Ok(true)
+    }
+    fn write(&mut self, part: &[u8]) -> Result<(), client::transport::Stopped> {
+        let Some(file) = self.file.as_mut() else {
+            return Err(client::transport::Stopped);
+        };
+        write_part(file, part).map_err(|failure| {
+            self.failure = Some(failure);
+            client::transport::Stopped
+        })
     }
 }
 
@@ -333,14 +392,19 @@ fn read_input_file(
     (bytes.len() as u64 <= INPUT_FILE_BYTES_MAX).then_some(bytes)
 }
 
-/// `open(path, 'wb')` and its writes: `str()` of the `OSError` either
+/// `open(path, 'wb')` and its write: `str()` of the `OSError` either
 /// raises, the path named for the open's.
 fn write_outfile(
     path: &str,
     directory: &std::path::Path,
     bytes: &[u8],
 ) -> Result<(), CommandFailure> {
-    use std::io::Write as _;
+    write_part(&mut open_outfile(path, directory)?, bytes)
+}
+
+/// `open(path, 'wb')`: `str()` of the `OSError` it raises, which names the
+/// path.
+fn open_outfile(path: &str, directory: &std::path::Path) -> Result<std::fs::File, CommandFailure> {
     let named = |error: std::io::Error| {
         let text = os_error(&error);
         let repr = awscli_argparse::pyrepr::os(std::ffi::OsStr::new(path));
@@ -352,7 +416,12 @@ fn write_outfile(
     } else {
         directory.join(path)
     };
-    let mut file = std::fs::File::create(full).map_err(named)?;
+    std::fs::File::create(full).map_err(named)
+}
+
+/// `fp.write(data)`: `str()` of the `OSError` it raises, without the path.
+fn write_part(file: &mut std::fs::File, bytes: &[u8]) -> Result<(), CommandFailure> {
+    use std::io::Write as _;
     file.write_all(bytes)
         .and_then(|()| file.flush())
         .map_err(|error| general(os_error(&error).into_bytes()))
@@ -776,12 +845,9 @@ impl LazyTransport {
     }
 }
 
-impl Transport for LazyTransport {
-    fn send(
-        &self,
-        request: &HttpRequest,
-        timeouts: Timeouts,
-    ) -> Result<HttpResponse, TransportError> {
+impl LazyTransport {
+    /// The transport, built on first use.
+    fn transport(&self) -> Result<&Arc<dyn Transport>, TransportError> {
         // A Ctrl-C recorded while a call or a paginated call's pages are
         // fetched: no further request starts, as KeyboardInterrupt ends
         // Python's call or iteration (`run`, `paged`).
@@ -797,10 +863,25 @@ impl Transport for LazyTransport {
             };
             (self.build)(trust, keep_alive, env, debug)
         });
-        match built {
-            Ok(transport) => transport.send(request, timeouts),
-            Err(error) => Err(error.clone()),
-        }
+        built.as_ref().map_err(Clone::clone)
+    }
+}
+
+impl Transport for LazyTransport {
+    fn send(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+    ) -> Result<HttpResponse, TransportError> {
+        self.transport()?.send(request, timeouts)
+    }
+    fn send_into(
+        &self,
+        request: &HttpRequest,
+        timeouts: Timeouts,
+        sink: &mut dyn client::transport::BodySink,
+    ) -> Result<HttpResponse, TransportError> {
+        self.transport()?.send_into(request, timeouts, sink)
     }
 }
 

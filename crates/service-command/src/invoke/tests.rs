@@ -333,6 +333,44 @@ fn an_input_file_is_read_as_unpack_scalar_cli_arg_opens_it() -> crate::testing::
     Ok(())
 }
 
+/// The streamed outfile opens at the status, as `open(path, 'wb')`, and
+/// takes each part; the first `OSError`, of the open or of a write, stops
+/// the request and is kept as the call's failure.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_streamed_outfile_stops_at_its_first_os_error() -> crate::testing::Result<()> {
+    use client::transport::{BodySink as _, Stopped};
+    let scratch = Scratch::new("streamed")?;
+    let headers = client::http::Headers::new();
+    let message = |sink: &OutfileSink<'_>| {
+        let failure = sink.failure.as_ref().map(|failure| failure.message.clone());
+        failure.map(|message| String::from_utf8_lossy(&message).into_owned())
+    };
+    let sink = |path| OutfileSink {
+        path,
+        directory: &scratch.0,
+        file: None,
+        failure: None,
+    };
+    let mut written = sink("out.bin");
+    assert_eq!(written.begin(200, &headers), Ok(true));
+    assert_eq!(
+        (written.write(b"ab"), written.write(b"c")),
+        (Ok(()), Ok(()))
+    );
+    assert_eq!(std::fs::read(scratch.0.join("out.bin"))?, b"abc");
+    let mut unopened = sink("no-dir/out.bin");
+    assert_eq!(unopened.begin(200, &headers), Err(Stopped));
+    let expected = "[Errno 2] No such file or directory: 'no-dir/out.bin'";
+    assert_eq!(message(&unopened).as_deref(), Some(expected));
+    let mut full = sink("/dev/full");
+    assert_eq!(full.begin(200, &headers), Ok(true));
+    assert_eq!(full.write(b"x"), Err(Stopped));
+    let expected = "[Errno 28] No space left on device";
+    assert_eq!(message(&full).as_deref(), Some(expected));
+    Ok(())
+}
+
 /// `save_file`'s `open(path, 'wb')`: the bytes replace whatever the file
 /// held; an open that fails is `str()` of its `OSError`, the path as given.
 #[test]

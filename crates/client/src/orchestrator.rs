@@ -54,6 +54,7 @@ use crate::hooks::HookError;
 use model::schema::OperationSchema;
 use model::shapes::Model;
 
+mod body;
 mod configure;
 mod prepare;
 mod send;
