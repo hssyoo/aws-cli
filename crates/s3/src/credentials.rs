@@ -54,9 +54,7 @@
 //! sessions, on the refresh thread; the CRT's threads, which deliver the
 //! answers, never wait for one. Each wait ends at the service's configured
 //! timeout: see [`crt::http`].
-use ::credentials::{
-    Credentials, LoadError, Loaded, Profile, RefreshError, Resolver, default_resolver,
-};
+use ::credentials::{Credentials, LoadError, Loaded, Profile, RefreshError, Resolver};
 /// The credential chain's services bundle and what builds it, named here
 /// so the binary, which builds them for both command stacks, needs no
 /// `credentials` dependency.
@@ -154,9 +152,8 @@ impl Chain {
         profile: Profile<'_>,
         services: &Services,
     ) -> Result<Self, LoadError> {
-        let env = ::credentials::environment(env);
-        let resolver = default_resolver(&env, files, profile, services)?;
-        Resolved::load(&resolver).map(Self)
+        let walk = ::credentials::Walk::new(env, files, profile, services.clone());
+        walk.walk().map(Resolved::new).map(Self)
     }
     /// The runtime option that signs with what the chain found.
     pub fn source(&self) -> Source {

@@ -195,6 +195,36 @@ fn an_explicit_profile_drops_the_environment_provider() -> TestResult {
     Ok(())
 }
 
+/// `--profile` alone makes a selection explicit, and the walk reads the
+/// profile it is given as the chain does: an explicit one skips the
+/// environment's keys.
+#[test]
+fn a_walk_reads_the_selected_profile_as_the_chain_does() -> TestResult {
+    assert_eq!(Profile::selected("dev", true), Profile::Explicit("dev"));
+    assert_eq!(Profile::selected("dev", false), Profile::Ambient("dev"));
+    assert_eq!(Profile::Explicit("dev").name(), "dev");
+    let parsed = files(BOTH_FILES.0, BOTH_FILES.1);
+    let full = env(&[
+        ("AWS_ACCESS_KEY_ID", "AKIDENV"),
+        ("AWS_SECRET_ACCESS_KEY", "env-secret"),
+    ]);
+    let found = |profile| -> Result<_, LoadError> {
+        let walk = Walk::new(&full, &parsed, profile, Services::offline());
+        Ok(walk.walk()?.and_then(|loaded| loaded.outside_advisory()))
+    };
+    let explicit = found(Profile::selected("dev", true))?.ok_or(MISSING)?;
+    assert_eq!(
+        (explicit.method(), explicit.access_key_id()),
+        ("config-file", "AKIDDEV")
+    );
+    let ambient = found(Profile::selected("dev", false))?.ok_or(MISSING)?;
+    assert_eq!(
+        (ambient.method(), ambient.access_key_id()),
+        ("env", "AKIDENV")
+    );
+    Ok(())
+}
+
 /// The CRT's chain goes on to the profile when the environment has half a
 /// key pair; botocore stops.
 #[test]

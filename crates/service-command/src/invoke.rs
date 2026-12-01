@@ -763,13 +763,8 @@ fn credentials(
         return Arc::new(ChainCredentials::new(None));
     }
     let selected = cx.globals.profile.as_deref();
-    let profile = crate::credentials::Selected {
-        name: aws_profile::select_or_default(cx.env, selected)
-            .to_str()
-            .unwrap_or("default")
-            .to_owned(),
-        explicit: aws_profile::is_explicit(selected),
-    };
+    let name = aws_profile::chain_name(cx.env, selected);
+    let profile = ::credentials::Profile::selected(name, aws_profile::is_explicit(selected));
     let services = services(trust(cx.settings, embedded_trust), cx.env, cx.globals.debug);
     Arc::new(crate::credentials::LazyChain::new(
         cx.env,

@@ -30,6 +30,14 @@ pub fn select<'a>(env: &'a impl EnvMap, cli_profile: Option<&'a str>) -> Option<
 pub fn select_or_default<'a>(env: &'a impl EnvMap, cli_profile: Option<&'a str>) -> &'a OsStr {
     select(env, cli_profile).unwrap_or(OsStr::new("default"))
 }
+/// The name of the profile the credential chain reads: the [`select`]ed
+/// or `default` one. The router admits a selected profile only when it has
+/// a section, and the shared files are UTF-8, so the name is Unicode.
+pub fn chain_name<'a>(env: &'a impl EnvMap, cli_profile: Option<&'a str>) -> &'a str {
+    select_or_default(env, cli_profile)
+        .to_str()
+        .unwrap_or("default")
+}
 /// Whether `--profile` selected the profile. botocore drops the environment
 /// credentials provider from its chain only in that case, never for a
 /// profile the environment named (`create_credential_resolver`).

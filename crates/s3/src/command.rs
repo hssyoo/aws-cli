@@ -136,16 +136,8 @@ fn signing_credentials(
         return Ok(None);
     }
     let selected = context.globals.profile.as_deref();
-    // The router admits a selected profile only when it has a section, so
-    // its name is Unicode.
-    let name = aws_profile::select_or_default(context.env, selected)
-        .to_str()
-        .unwrap_or("default");
-    let profile = if aws_profile::is_explicit(selected) {
-        ::credentials::Profile::Explicit(name)
-    } else {
-        ::credentials::Profile::Ambient(name)
-    };
+    let name = aws_profile::chain_name(context.env, selected);
+    let profile = ::credentials::Profile::selected(name, aws_profile::is_explicit(selected));
     let services = (context.services)(command_trust(context), context.env, context.globals.debug);
     let chain = Chain::walk(context.env, context.shared_files, profile, &services)
         .map_err(|error| failure(error.to_string()))?;

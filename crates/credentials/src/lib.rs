@@ -26,6 +26,7 @@ mod process;
 mod profile;
 mod refresh;
 mod services;
+mod walk;
 
 #[doc(inline)]
 pub use container::{
@@ -46,6 +47,8 @@ pub use profile::{ConfigProvider, SharedCredentialsProvider};
 pub use refresh::{Clock, RefreshError, Refreshable};
 #[doc(inline)]
 pub use services::{CredentialCache, Factory, Prompter, RegionalClients, ServiceCall, Services};
+#[doc(inline)]
+pub use walk::Walk;
 
 use ::process::{EnvMap, SnapshotEnv};
 use awscli_config::ParsedFiles;
@@ -465,6 +468,23 @@ pub enum Profile<'a> {
     Ambient(&'a str),
 }
 
+impl<'a> Profile<'a> {
+    /// The profile named `name`, which `--profile` selected when
+    /// `explicit`.
+    pub const fn selected(name: &'a str, explicit: bool) -> Self {
+        if explicit {
+            Self::Explicit(name)
+        } else {
+            Self::Ambient(name)
+        }
+    }
+    /// The profile's name, however it was selected.
+    pub const fn name(self) -> &'a str {
+        let (Self::Explicit(name) | Self::Ambient(name)) = self;
+        name
+    }
+}
+
 /// The environment variables [`default_resolver`]'s providers and
 /// [`InstanceMetadataSettings::resolve`] read.
 pub fn variables() -> impl Iterator<Item = &'static str> {
@@ -532,8 +552,7 @@ pub fn default_resolver<'a, E>(
 where
     E: EnvMap + Clone + Send + Sync + 'static,
 {
-    let (Profile::Explicit(name) | Profile::Ambient(name)) = profile;
-    let settings = InstanceMetadataSettings::resolve(env, files, name)?;
+    let settings = InstanceMetadataSettings::resolve(env, files, profile.name())?;
     let instance = services.metadata.session(&settings.base_url, true);
     let instance = Fetcher::new(settings, Some(imds::user_agent()), instance)
         .with_clock(services.clock.clone());
