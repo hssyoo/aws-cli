@@ -404,3 +404,191 @@ fn prefixes(regex: &str) -> Option<Vec<String>> {
     }
     Some(out)
 }
+
+/// `endpoints.json` cut to what the resolver reads for the service at
+/// `prefix`: every member as written, except that each partition's
+/// `services` keeps only `prefix`'s entry. Parsing the cut is about a sixth
+/// of parsing the document, which every signed call would otherwise pay
+/// ([`Legacy::signing`]). `None` for a document this scan does not follow:
+/// one that is not an object of `partitions` objects, a key it would have to
+/// unescape, or content after the document; the caller then parses all of
+/// it. Values it skips are not validated.
+pub fn service_document(bytes: &[u8], prefix: &str) -> Option<Vec<u8>> {
+    let mut scan = Scan { bytes, at: 0 };
+    let mut out = Vec::with_capacity(16 * 1024);
+    let copy = |scan: &mut Scan<'_>, key: &[u8], out: &mut Vec<u8>| {
+        let value = scan.value()?;
+        member(out, key);
+        out.extend_from_slice(value);
+        Some(())
+    };
+    scan.members(&mut out, |scan, key, out| match key {
+        b"partitions" => {
+            member(out, key);
+            scan.elements(out, |scan, out| {
+                scan.members(out, |scan, key, out| match key {
+                    b"services" => {
+                        member(out, key);
+                        scan.members(out, |scan, key, out| match key == prefix.as_bytes() {
+                            true => copy(scan, key, out),
+                            false => scan.value().map(drop),
+                        })
+                    }
+                    _ => copy(scan, key, out),
+                })
+            })
+        }
+        _ => copy(scan, key, out),
+    })?;
+    scan.space();
+    (scan.at == bytes.len()).then_some(out)
+}
+
+/// Writes `"key":`, after a comma unless it opens its object.
+fn member(out: &mut Vec<u8>, key: &[u8]) {
+    if out.last() != Some(&b'{') {
+        out.push(b',');
+    }
+    out.push(b'"');
+    out.extend_from_slice(key);
+    out.extend_from_slice(b"\":");
+}
+
+/// A cursor over JSON text.
+struct Scan<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Scan<'a> {
+    fn space(&mut self) {
+        while self
+            .bytes
+            .get(self.at)
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            self.at += 1;
+        }
+    }
+
+    /// Consumes `byte`, after any whitespace.
+    fn eat(&mut self, byte: u8) -> Option<()> {
+        self.space();
+        (self.bytes.get(self.at) == Some(&byte)).then(|| self.at += 1)
+    }
+
+    /// The text of the string at the cursor, escapes and all, without its
+    /// quotes.
+    fn string(&mut self) -> Option<&'a [u8]> {
+        self.eat(b'"')?;
+        let start = self.at;
+        loop {
+            let rest = self.bytes.get(self.at..)?;
+            self.at += rest.iter().position(|b| matches!(b, b'"' | b'\\'))?;
+            match self.bytes.get(self.at)? {
+                b'"' => break,
+                _ => self.at += 2,
+            }
+        }
+        self.at += 1;
+        self.bytes.get(start..self.at - 1)
+    }
+
+    /// The text of the value at the cursor: a string, an object or array to
+    /// its matching close, or a scalar up to its delimiter.
+    fn value(&mut self) -> Option<&'a [u8]> {
+        self.space();
+        let start = self.at;
+        match self.bytes.get(start)? {
+            b'"' => {
+                self.string()?;
+            }
+            b'{' | b'[' => {
+                let mut depth = 0usize;
+                loop {
+                    let rest = self.bytes.get(self.at..)?;
+                    self.at += rest
+                        .iter()
+                        .position(|b| matches!(b, b'"' | b'{' | b'[' | b'}' | b']'))?;
+                    match self.bytes.get(self.at)? {
+                        b'"' => {
+                            self.string()?;
+                            continue;
+                        }
+                        b'{' | b'[' => depth += 1,
+                        b'}' | b']' => depth -= 1,
+                        _ => {}
+                    }
+                    self.at += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            _ => {
+                while self.bytes.get(self.at).is_some_and(|b| {
+                    !matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r')
+                }) {
+                    self.at += 1;
+                }
+                if self.at == start {
+                    return None;
+                }
+            }
+        }
+        self.bytes.get(start..self.at)
+    }
+
+    /// An object's members, each key handed to `each` with the cursor at
+    /// its value, which `each` consumes and writes, if at all, with its
+    /// key; the object is written to `out` as `{...}`.
+    fn members(
+        &mut self,
+        out: &mut Vec<u8>,
+        mut each: impl FnMut(&mut Self, &'a [u8], &mut Vec<u8>) -> Option<()>,
+    ) -> Option<()> {
+        self.eat(b'{')?;
+        out.push(b'{');
+        self.space();
+        if self.eat(b'}').is_none() {
+            loop {
+                let key = self.string()?;
+                if key.contains(&b'\\') {
+                    return None;
+                }
+                self.eat(b':')?;
+                each(self, key, out)?;
+                if self.eat(b',').is_none() {
+                    self.eat(b'}')?;
+                    break;
+                }
+            }
+        }
+        out.push(b'}');
+        Some(())
+    }
+
+    /// An array's elements, each handed to `each` with the cursor at it;
+    /// written to `out` as `[...]`.
+    fn elements(
+        &mut self,
+        out: &mut Vec<u8>,
+        mut each: impl FnMut(&mut Self, &mut Vec<u8>) -> Option<()>,
+    ) -> Option<()> {
+        self.eat(b'[')?;
+        out.push(b'[');
+        self.space();
+        if self.eat(b']').is_none() {
+            loop {
+                each(self, out)?;
+                if self.eat(b',').is_none() {
+                    self.eat(b']')?;
+                    break;
+                }
+                out.push(b',');
+            }
+        }
+        out.push(b']');
+        Some(())
+    }
+}

@@ -104,9 +104,10 @@ pub struct EndpointData {
     partition_table: Decoded<Partitions>,
     parameters: Arc<[ParamDef]>,
     /// `endpoints.json` and the service's key there, parsed only for a call
-    /// that needs it ([`Legacy`]): parsing the whole document costs about
-    /// 6 ms, and a call with a region and neither FIPS nor dual-stack needs
-    /// none of it.
+    /// that needs it ([`Legacy`]): one with no region, with FIPS or
+    /// dual-stack, or signed where the endpoint gives no signing region or
+    /// name. It is cut to the service before it is parsed
+    /// ([`legacy::service_document`]): the whole document costs about 6 ms.
     legacy: Option<Arc<LegacyDocument>>,
 }
 
@@ -150,7 +151,12 @@ impl LegacyDocument {
     fn get(&self) -> Option<&Legacy> {
         self.parsed
             .get_or_init(|| {
-                let document = document(&self.bytes, "endpoints.json").ok()?;
+                // The service's cut, else the whole document, which is how
+                // a document the cut does not follow is judged.
+                let cut = legacy::service_document(&self.bytes, &self.prefix);
+                let document = cut
+                    .and_then(|cut| document(&cut, "endpoints.json").ok())
+                    .or_else(|| document(&self.bytes, "endpoints.json").ok())?;
                 Some(Legacy {
                     partition_endpoint: partition_endpoint(&document, &self.prefix).ok()?,
                     partitions: legacy::Legacy::parse(&document, &self.prefix),

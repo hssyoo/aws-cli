@@ -623,9 +623,33 @@ fn s3_sigv4_refuses_an_anonymous_identity_or_a_missing_region() -> TestResult {
     Ok(())
 }
 
-/// The client signer's region and name sign where the endpoint's scheme
-/// gives none, and are not asked for where it gives both or the call is
-/// unsigned.
+/// The client signer's region and name, as [`select`] is given them,
+/// counting each time it asks.
+fn counted(asked: &std::cell::Cell<usize>) -> impl Fn() -> Result<SignerDefaults, CallError> {
+    || {
+        asked.set(asked.get() + 1);
+        Ok(SignerDefaults {
+            region: Some("us-east-1".to_owned()),
+            name: Some("scoped".to_owned()),
+        })
+    }
+}
+
+/// An endpoint whose one SigV4 scheme gives this region and name.
+fn sigv4_endpoint(region: Option<&str>, name: Option<&str>) -> ResolvedEndpoint {
+    ResolvedEndpoint {
+        url: "https://svc.example.com".into(),
+        auth_schemes: vec![crate::endpoint::SchemeProps {
+            name: "sigv4".to_owned(),
+            signing_name: name.map(str::to_owned),
+            signing_region: region.map(str::to_owned),
+            ..crate::endpoint::SchemeProps::default()
+        }],
+    }
+}
+
+/// The client signer's region and name sign where the endpoint gives no
+/// scheme, or a scheme that leaves either out.
 #[test]
 fn the_client_signer_fills_what_the_endpoint_leaves_out() -> TestResult {
     let model = Model::from_json(MODEL)?;
@@ -635,64 +659,58 @@ fn the_client_signer_fills_what_the_endpoint_leaves_out() -> TestResult {
         .operation("Signed")
         .ok_or("no op")?;
     let asked = std::cell::Cell::new(0);
-    let signer = || {
-        asked.set(asked.get() + 1);
-        Ok(SignerDefaults {
-            region: Some("us-east-1".to_owned()),
-            name: Some("scoped".to_owned()),
-        })
-    };
     let bare = ResolvedEndpoint {
         url: "https://svc.example.com".into(),
         auth_schemes: Vec::new(),
     };
-    let chosen = select(&model, "svc", operation, &bare, true, signer)?;
-    assert_eq!(chosen, sigv4(Some("us-east-1"), Some("scoped")));
-    let scheme = |region: Option<&str>, name: Option<&str>| ResolvedEndpoint {
-        url: "https://svc.example.com".into(),
-        auth_schemes: vec![crate::endpoint::SchemeProps {
-            name: "sigv4".to_owned(),
-            signing_name: name.map(str::to_owned),
-            signing_region: region.map(str::to_owned),
-            ..crate::endpoint::SchemeProps::default()
-        }],
-    };
-    let named = select(
-        &model,
-        "svc",
-        operation,
-        &scheme(None, Some("own")),
-        true,
-        signer,
-    )?;
-    assert_eq!(named, sigv4(Some("us-east-1"), Some("own")));
-    let placed = select(
-        &model,
-        "svc",
-        operation,
-        &scheme(Some("eu-west-1"), None),
-        true,
-        signer,
-    )?;
-    assert_eq!(placed, sigv4(Some("eu-west-1"), Some("scoped")));
+    for (endpoint, expected) in [
+        (bare, sigv4(Some("us-east-1"), Some("scoped"))),
+        (
+            sigv4_endpoint(None, Some("own")),
+            sigv4(Some("us-east-1"), Some("own")),
+        ),
+        (
+            sigv4_endpoint(Some("eu-west-1"), None),
+            sigv4(Some("eu-west-1"), Some("scoped")),
+        ),
+    ] {
+        let chosen = select(&model, "svc", operation, &endpoint, true, counted(&asked))?;
+        assert_eq!(chosen, expected);
+    }
     assert_eq!(asked.get(), 3);
-    let full = scheme(Some("eu-west-1"), Some("own"));
-    let both = select(&model, "svc", operation, &full, true, signer)?;
-    assert_eq!(both, sigv4(Some("eu-west-1"), Some("own")));
-    let unsigned = select(&model, "svc", operation, &bare, false, signer)?;
-    assert_eq!(unsigned, AuthSchemeOption::no_auth());
-    let open = model.schema().service().operation("Open").ok_or("no op")?;
-    let none = select(&model, "svc", open, &bare, true, signer)?;
-    assert_eq!(none, AuthSchemeOption::no_auth());
-    assert_eq!(
-        asked.get(),
-        3,
-        "the signer is asked only where the endpoint leaves a gap"
-    );
     let failing = || Err(CallError::NoRegion);
-    assert!(matches!(
-        select(&model, "svc", operation, &bare, true, failing),
-        Err(CallError::NoRegion)
-    ));
+    let refused = select(
+        &model,
+        "svc",
+        operation,
+        &sigv4_endpoint(None, None),
+        true,
+        failing,
+    );
+    assert!(matches!(refused, Err(CallError::NoRegion)));
+    Ok(())
+}
+
+/// The client signer is not asked for a call whose endpoint gives both,
+/// nor for one that is not signed.
+#[test]
+fn the_client_signer_is_asked_only_for_a_gap() -> TestResult {
+    let model = Model::from_json(MODEL)?;
+    let service = model.schema().service();
+    let signed = service.operation("Signed").ok_or("no op")?;
+    let open = service.operation("Open").ok_or("no op")?;
+    let asked = std::cell::Cell::new(0);
+    let bare = ResolvedEndpoint {
+        url: "https://svc.example.com".into(),
+        auth_schemes: Vec::new(),
+    };
+    let full = sigv4_endpoint(Some("eu-west-1"), Some("own"));
+    let both = select(&model, "svc", signed, &full, true, counted(&asked))?;
+    assert_eq!(both, sigv4(Some("eu-west-1"), Some("own")));
+    let unsigned = select(&model, "svc", signed, &bare, false, counted(&asked))?;
+    assert_eq!(unsigned, AuthSchemeOption::no_auth());
+    let none = select(&model, "svc", open, &bare, true, counted(&asked))?;
+    assert_eq!(none, AuthSchemeOption::no_auth());
+    assert_eq!(asked.get(), 0);
     Ok(())
 }
