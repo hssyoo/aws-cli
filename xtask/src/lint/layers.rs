@@ -38,8 +38,9 @@ const ALLOWED: &[(&str, u8, &[&str])] = &[
     ("build-support", 0, &[]),
     ("crt-sys", 0, &["build-support"]),
     // The endpoint rules engine: a rule set's decoder and evaluator, and
-    // the partitions it reads, over `serde_json` only.
-    ("endpoint-rules", 0, &[]),
+    // the partitions it reads, over `serde_json` and CPython's text
+    // primitives.
+    ("endpoint-rules", 0, &["pytext"]),
     // The expat-compatible XML reader: ElementTree's tree and expat's
     // errors, for every XML body either client stack reads.
     ("expat-xml", 0, &[]),
@@ -145,6 +146,11 @@ const SIBLINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "timestamp",
+        "pytext",
+        "CPython's text primitives are the leaves' own",
+    ),
+    (
+        "endpoint-rules",
         "pytext",
         "CPython's text primitives are the leaves' own",
     ),

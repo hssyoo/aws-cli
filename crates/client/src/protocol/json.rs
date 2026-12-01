@@ -275,9 +275,8 @@ fn any_error_code(code: Value) -> Result<Value, ParseError> {
     let holds = |sign: &str| match &code {
         Value::List(items) => Ok(items.iter().any(|item| *item == Value::String(sign.into()))),
         Value::Map(map) => Ok(map.get(sign).is_some()),
-        other => Err(ParseError::new(format!(
-            "argument of type '{}' is not a container or iterable",
-            common::short_type(other)
+        other => Err(ParseError::new(pytext::typeerror::not_a_container(
+            common::short_type(other),
         ))),
     };
     match &code {

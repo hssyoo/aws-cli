@@ -64,31 +64,51 @@ impl<'s> Streamed<'s> {
             return None;
         }
         let pending = std::mem::take(&mut self.pending);
-        let lost = match result {
-            Ok(_) | Err(TransportError::Interrupted) => false,
-            Err(TransportError::ReadTimeout) => true,
-            Err(_) => self.length.is_none(),
+        // Every outcome is named, so a new one must say how the body ends.
+        let broke = match result {
+            Ok(_) | Err(TransportError::Interrupted) => None,
+            Err(TransportError::ReadTimeout) => Some(BrokeOff::Timeout),
+            Err(
+                TransportError::Connect
+                | TransportError::ConnectTimeout
+                | TransportError::ConnectionClosed
+                | TransportError::Tls { .. }
+                | TransportError::Proxy { .. }
+                | TransportError::Client { .. }
+                | TransportError::InvalidUrl
+                | TransportError::NoRoute,
+            ) => Some(BrokeOff::Early),
+        };
+        let lost = match broke {
+            None => false,
+            Some(BrokeOff::Timeout) => true,
+            Some(BrokeOff::Early) => self.length.is_none(),
         };
         if !pending.is_empty() && !lost {
             // A sink that stops keeps its own reason.
             let _ = self.sink.write(&pending);
         }
-        let error = match result {
-            Ok(_) | Err(TransportError::Interrupted) => return None,
-            Err(error) => error,
-        };
-        let text = match (error, self.length) {
-            (TransportError::ReadTimeout, _) => botocore_runtime::exceptions::read_timeout("None"),
-            (_, Some(length)) => {
+        let text = match (broke?, self.length) {
+            (BrokeOff::Timeout, _) => botocore_runtime::exceptions::read_timeout("None"),
+            (BrokeOff::Early, Some(length)) => {
                 format!("{} read, but total bytes expected is {length}.", self.read)
             }
-            (_, None) => {
+            (BrokeOff::Early, None) => {
                 let read = format!("IncompleteRead({} bytes read)", pending.len());
                 format!("('Connection broken: {read}', {read})")
             }
         };
         Some(CallError::BodyRead(text))
     }
+}
+
+/// How a streamed body that the sink took ended short.
+#[derive(Clone, Copy)]
+enum BrokeOff {
+    /// A read timed out.
+    Timeout,
+    /// The connection or the client failed during the body.
+    Early,
 }
 
 impl BodySink for Streamed<'_> {

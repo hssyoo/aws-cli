@@ -1,7 +1,7 @@
 //! One owner per shared primitive: Python truthiness, `OSError` text,
 //! urllib quoting, HTTP reason phrases, civil-date arithmetic, Python's
 //! `repr`, the expat-compatible XML reader, region-name validation, FIPS
-//! pseudo-regions and botocore's exception texts
+//! pseudo-regions, the `TypeError` of `in` and botocore's exception texts
 //! each live in one crate. A definition of one elsewhere in a product
 //! crate's non-test source is a copy, a diagnostic unless
 //! `xtask/lint/primitive-copies.tsv` lists it, by (concept, file, item),
@@ -33,7 +33,7 @@ struct Concept {
 
 /// The concepts and their owners (the design review's Theme G); where no
 /// owner exists yet, the prefix names where it will live.
-const CONCEPTS: [Concept; 11] = [
+const CONCEPTS: [Concept; 12] = [
     // `bool()` of each kind and of a `json.loads` value in pytext; of the
     // model's `Value` and argparse's `JsonValue` with each type, which
     // pytext cannot see, built on pytext's number rule.
@@ -56,9 +56,19 @@ const CONCEPTS: [Concept; 11] = [
         Defines::Function(&["strerror", "os_error_text", "errno_text"]),
         &["crates/pytext/"],
     ),
+    // `urllib.parse.quote` and botocore's `normalize_url_path`, which its
+    // signer and its endpoint rules' `parseURL` apply before quoting.
     concept(
         "urllib-quote",
-        Defines::Function(&["url_quote", "urlquote", "quote_plus", "uri_quote"]),
+        Defines::Function(&[
+            "quote",
+            "url_quote",
+            "urlquote",
+            "quote_plus",
+            "uri_quote",
+            "normalize_url_path",
+            "remove_dot_segments",
+        ]),
         &["crates/pytext/"],
     ),
     concept(
@@ -104,6 +114,13 @@ const CONCEPTS: [Concept; 11] = [
         "fips-pseudo-region",
         Defines::Function(&["normalize_fips_region", "fips_pseudo_region"]),
         &["crates/botocore-runtime/"],
+    ),
+    // The `TypeError` of `in` over a value that is neither a container
+    // nor iterable, which several parsers and the output reach.
+    concept(
+        "in-not-a-container",
+        Defines::Literal("is not a container or iterable"),
+        &["crates/pytext/"],
     ),
     concept(
         "botocore-exception-text",

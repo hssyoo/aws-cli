@@ -180,7 +180,9 @@ pub enum PythonReason {
     /// the failing argument.
     PagingHandler,
     /// The operation's auth is one the native client cannot sign with:
-    /// anything but SigV4 and none, by the name botocore resolves.
+    /// anything but SigV4, S3's SigV4 and none, by the name botocore
+    /// resolves; for an s3 command, an endpoint auth scheme other than
+    /// SigV4 for `s3`, such as S3 Express's or SigV4a.
     UnsupportedAuth,
     /// The operation's payload goes unsigned under SigV4 (`unsignedPayload`).
     UnsignedPayload,

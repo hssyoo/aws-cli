@@ -133,6 +133,7 @@ dependencies = [
 name = "endpoint-rules"
 version = "0.1.0"
 dependencies = [
+ "pytext",
  "serde_json",
 ]
 

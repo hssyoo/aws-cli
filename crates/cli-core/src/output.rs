@@ -1,5 +1,6 @@
-//! Standard text streams and byte-preserving S3 listing names, dates, sizes,
-//! and alignment.
+//! The standard streams as CPython writes them: a text stream's newline
+//! translation ([`TextStream`]), `io.BufferedWriter`'s buffering
+//! ([`BufferedStream`]), and flushed diagnostic output.
 #![forbid(unsafe_code)]
 use std::io::{self, Write};
 

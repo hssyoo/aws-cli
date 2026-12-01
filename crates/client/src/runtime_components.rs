@@ -4,7 +4,9 @@
 //! A slot with one implementation is a concrete type (the
 //! standard retry strategy, the endpoint resolver, the auth option
 //! resolver); a trait object only where two or more exist (protocol, auth
-//! schemes, identity, transport, runtime).
+//! schemes, identity, transport, runtime). smithy-rs puts a trait object
+//! in every slot; here a slot becomes a trait in the change that adds its
+//! second implementation, so no indirection goes unused.
 //! Plugins configure a client by data ([`crate::runtime_plugin`]) and never
 //! receive the components.
 use crate::auth::{AUTH_SCHEMES, AuthScheme, AuthSchemeId, AuthSchemeOptionResolver};

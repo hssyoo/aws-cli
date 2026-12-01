@@ -64,8 +64,8 @@ impl std::fmt::Debug for Rules {
 impl Rules {
     /// The service's latest `endpoint-rule-set-1`, `partitions` and
     /// `endpoints` from `source`, as botocore's client creation loads
-    /// them; the rule set decodes before the partitions, as the CRT engine
-    /// read them.
+    /// them; the rule set decodes before the partitions, so a bad rule set
+    /// is the error reported when both are bad.
     pub fn load(source: &impl Source, service: &str) -> Result<Self, RulesError> {
         let (_, rules) = load_service_bytes(source, service, Kind::EndpointRuleSet)?;
         let partitions = load_data_bytes(source, "partitions")?;
