@@ -68,6 +68,15 @@ native route unpacks (`command::models::unpack`):
   shorthand errors, on the real models, or on the fake ones
   (`data_path`), each declaring whether it sends.
 
+`services` writes `corpus/services.jsonl`: for each command the verdicts
+admit an operation of, in name order, up to three admitted operations
+(`services_rows` gives the ranking: an outfile command first, then signed
+requests that get a filled reply), filled as above. A filled reply holds
+every member of the operation's output (`filled_output`, bounded in depth
+and size), serialized by `tests/awswire.py` in the protocol botocore
+resolves, and is kept only when botocore's parser reads it back non-empty;
+the paginator's output token is left out, so one page ends the call.
+
 `--out FILE` writes the corpus; `--check FILE` fails unless FILE is what
 the generator writes; `--list` prints each corpus's name, one per line, and
 `cargo xtask diff --check-corpus` checks `corpus/<name>.jsonl` for each. Either first attacks the check with drifts it must
@@ -90,6 +99,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
 import json
 import sys
 from pathlib import Path
@@ -222,10 +232,10 @@ def required(operation: Any) -> list[str]:
 
 
 def arguments(
-    operation: Any, xform_name: Any, skip: str | None
+    operation: Any, xform_name: Any, skip: str | None, fill: Any = sample
 ) -> tuple[list[str], dict[str, Any]]:
-    """The filled required arguments but `skip`, and the parameters they
-    bind."""
+    """The filled required arguments but `skip`, each by `fill`, and the
+    parameters they bind."""
     argv: list[str] = []
     params: dict[str, Any] = {}
     for name in required(operation):
@@ -240,7 +250,7 @@ def arguments(
             argv.append(flag)
             params[name] = {"Value": True}
         else:
-            value = sample(member)
+            value = fill(member)
             argv += [flag, text(value)]
             params[name] = value
     return argv, params
@@ -328,10 +338,11 @@ def row(
     sends: bool,
     xform_name: Any,
     command_name: str = "ec2",
+    fill: Any = sample,
 ) -> dict[str, Any]:
     """One row; the member `extra_params` binds is given by `extra` alone."""
     skip = next(iter(extra_params), None)
-    argv, params = arguments(operation, xform_name, skip)
+    argv, params = arguments(operation, xform_name, skip, fill)
     params.update(extra_params)
     built: dict[str, Any] = {
         "id": f"{command_name}-{cli_name}{suffix}",
@@ -829,9 +840,263 @@ def structured_self_test(written: str, verdicts: Path) -> None:
     print(f"self-test: {len(evasions(written))} evasions refused, {len(rows)} rows well-formed")
 
 
+# How deep the services corpus fills an output shape, and the locations a
+# reply cannot hold (a request's, and the status code, which the reply's
+# own status gives).
+OUTPUT_DEPTH: Final = 4
+NOT_IN_REPLY: Final = frozenset({"uri", "querystring", "statusCode"})
+# The file an operation with a streaming output writes, a positional
+# argument, in the run's working directory.
+OUTFILE: Final = "outfile.bin"
+# The most values a filled reply holds.
+OUTPUT_VALUES: Final = 48
+
+
+def filled_output(shape: Any, budget: list[int], stack: tuple[str, ...] = ()) -> Any:
+    """A filled value of an output `shape`, members set in model order as
+    deep as `OUTPUT_DEPTH`, no recursive shape twice, and at most
+    `budget[0]` values in all; None for one too deep or past the budget."""
+    from datetime import datetime, timezone
+
+    from awscli.utils import is_document_type
+    from botocore.utils import is_json_value_header
+
+    if len(stack) > OUTPUT_DEPTH or shape.name in stack or budget[0] <= 0:
+        return None
+    budget[0] -= 1
+    if is_json_value_header(shape) or is_document_type(shape):
+        return {"k": "v"}
+    kind = shape.type_name
+    inner = (*stack, shape.name)
+    if kind == "timestamp":
+        return datetime(2015, 8, 30, 12, 36, tzinfo=timezone.utc)
+    if kind == "blob":
+        return b"blob"
+    if kind == "list":
+        item = filled_output(shape.member, budget, inner)
+        return None if item is None else [item]
+    if kind == "map":
+        value = filled_output(shape.value, budget, inner)
+        return None if value is None else {sample(shape.key): value}
+    if kind != "structure":
+        return sample(shape)
+    value = {}
+    for name, member in shape.members.items():
+        if member.serialization.get("location") in NOT_IN_REPLY or member.serialization.get("eventstream"):
+            continue
+        filled = filled_output(member, budget, inner)
+        if filled is not None:
+            value[name] = filled
+            if shape.metadata.get("union"):
+                break
+    return value
+
+
+# The ARNs endpoint rules parse that `arn_sample` cannot spell, by shape.
+RULE_ARNS: Final = {"KvsARN": "arn:aws:cloudfront::123456789012:key-value-store/x"}
+
+
+def arn_sample(model: Any) -> Any:
+    """`sample`, but a string shape named for an ARN (`<Type>Arn`) is one
+    of `model`'s service and that resource type, which endpoint rules that
+    parse it accept, or its `RULE_ARNS` entry."""
+    prefix = model.endpoint_prefix
+
+    def fill(shape: Any) -> Any:
+        name = shape.name
+        if shape.type_name == "string" and not shape.metadata.get("enum") \
+                and name.lower().endswith("arn"):
+            kind = name[:-3].lower() or "x"
+            return RULE_ARNS.get(name, f"arn:aws:{prefix}:us-west-2:123456789012:{kind}/x")
+        return sample(shape)
+
+    return fill
+
+
+def paged_out(value: dict[str, Any], paginator: dict[str, Any] | None) -> dict[str, Any]:
+    """`value` without the members the paginator's output token names, and
+    its more-results flag false, so the CLI's pagination ends after one
+    page instead of looping on a token that never changes."""
+    if paginator is None:
+        return value
+    tokens = paginator.get("output_token", [])
+    tokens = [tokens] if isinstance(tokens, str) else tokens
+    more = paginator.get("more_results")
+    for expression in [*tokens, *([more] if more else [])]:
+        for alternative in expression.split("||"):
+            head = alternative.strip().split(".")[0].split("[")[0]
+            value.pop(head, None)
+    return value
+
+
+def streams_output(operation: Any) -> bool:
+    """Whether `operation` writes its output to a file, which the CLI takes
+    as a positional argument."""
+    return operation.has_streaming_output and not operation.has_event_stream_output
+
+
+def filled_reply(
+    operation: Any, wire: Any, paginator: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """A reply holding every member of `operation`'s output, as awswire
+    serializes it, if botocore parses it back to a non-empty output."""
+    from botocore.awsrequest import HeadersDict
+    from botocore.parsers import create_parser
+
+    shape = operation.output_shape
+    if shape is None or operation.has_event_stream_output:
+        return None
+    value = paged_out(filled_output(shape, [OUTPUT_VALUES]), paginator)
+    if not value:
+        return None
+    try:
+        response = wire.serialize_parsed_response(operation, value)
+    except Exception:  # noqa: BLE001  (a shape awswire cannot write)
+        return None
+    headers = [
+        [name.decode("latin-1"), item.decode("latin-1")]
+        for name, item in response.headers.raw
+        if name.lower() != b"content-length"
+    ]
+    body = bytes(response.body)
+    if not streams_output(operation):
+        try:
+            parsed = create_parser(operation.service_model.resolved_protocol).parse(
+                {"status_code": response.status, "headers": HeadersDict(headers), "body": body},
+                shape,
+            )
+        except Exception:  # noqa: BLE001  (a reply botocore cannot read)
+            return None
+        if "Error" in parsed or not set(parsed) - {"ResponseMetadata"}:
+            return None
+    built: dict[str, Any] = {"status": response.status, "headers": headers}
+    try:
+        built["body"] = body.decode("utf-8")
+    except UnicodeDecodeError:
+        built["body_base64"] = base64.b64encode(body).decode()
+    return built
+
+
+def services_corpus(source: Path, verdicts: Path) -> str:
+    """Up to `SAMPLED` rows per command whose operations the verdicts
+    admit, each command in name order; see `services_rows`."""
+    sys.path.insert(0, str(source))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import awscli  # noqa: F401  (aliases botocore to the in-tree copy)
+    from awscli.clidriver import create_clidriver
+    from awswire import AwsWireProtocol
+    from botocore import xform_name
+
+    driver = create_clidriver()
+    table = driver._get_command_table()
+    rows = []
+    for command_name in sorted(admitted_commands(verdicts)):
+        model = table[command_name]._get_service_model()
+        wire = AwsWireProtocol({model.service_name: model}, {})
+        try:
+            paginators = driver.session.get_paginator_model(model.service_name)._paginator_config
+        except Exception:  # noqa: BLE001  (a service with no paginators)
+            paginators = {}
+        rows += services_rows(
+            command_name, model, admitted(verdicts, command_name), wire, xform_name, paginators
+        )
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+
+
+def admitted_commands(verdicts: Path) -> set[str]:
+    lines = verdicts.read_text(encoding="utf-8").splitlines()
+    return {
+        fields[0]
+        for fields in (line.split("\t") for line in lines[1:])
+        if not fields[4].startswith("refused")
+    }
+
+
+def services_rows(
+    command_name: str,
+    model: Any,
+    wanted: set[str],
+    wire: Any,
+    xform_name: Any,
+    paginators: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """`command_name`'s rows: of its admitted operations, in turn the
+    best-ranked (one writing a file; one that sends a signed request and
+    gets a filled reply; an unsigned one that does; one that sends, signed
+    then unsigned, with the empty answer; one that sends nothing), the
+    first in model order on a tie, each with the reply it ranked by; in
+    model order. Replies are filled in that order until `SAMPLED` are.
+
+    An argument named for an ARN is one (`arn_sample`); the file a
+    streaming output is written to comes before the options, which a list
+    option would otherwise take; and a row giving `--version`, which the
+    CLI's own option takes first (it prints its version), sends nothing."""
+    candidates = []
+    for position, name in enumerate(model.operation_names):
+        cli_name = xform_name(name, "-")
+        if cli_name not in wanted:
+            continue
+        operation = model.operation_model(name)
+        outfile = streams_output(operation)
+        built = row(operation, cli_name, "", [], {}, True, xform_name, command_name,
+                    arn_sample(model))
+        built["id"] = f"services-{built['id']}"
+        if outfile:
+            built["argv"].insert(2, OUTFILE)
+        if "--version" in built["argv"]:
+            built["requests"] = 0
+        unsigned = operation.auth_type == "none" or "smithy.api#noAuth" in (operation.auth or [])
+        if "requests" in built:
+            rank = 5
+        elif outfile:
+            rank = 0
+        else:
+            rank = 3 + unsigned
+        candidates.append([rank, position, built, operation])
+    filled = 0
+    for candidate in sorted(candidates, key=lambda item: item[:2]):
+        rank, _, built, operation = candidate
+        if filled >= SAMPLED or rank == 5:
+            break
+        reply_filled = filled_reply(operation, wire, paginators.get(operation.name))
+        if reply_filled is not None:
+            built["responses"] = [reply_filled]
+            filled += 1
+            candidate[0] = rank - 2 if rank in (3, 4) else rank
+    chosen = sorted(candidates, key=lambda item: item[:2])[:SAMPLED]
+    return [item[2] for item in sorted(chosen, key=lambda item: item[1])]
+
+
+def services_self_test(written: str, verdicts: Path) -> None:
+    """Attack `--check`, then check the rows' shape: unique ids, every
+    command the verdicts admit with one to `SAMPLED` rows, each of an
+    admitted operation."""
+    attack(written)
+    rows = [json.loads(line) for line in written.splitlines()]
+    ids = [row["id"] for row in rows]
+    if len(ids) != len(set(ids)):
+        raise SystemExit("row ids repeat")
+    by_command: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_command.setdefault(row["argv"][0], []).append(row)
+    commands = admitted_commands(verdicts)
+    if set(by_command) != commands:
+        raise SystemExit(f"commands differ from the admitted set: {sorted(set(by_command) ^ commands)}")
+    for command_name, mine in by_command.items():
+        wanted = admitted(verdicts, command_name)
+        if not 1 <= len(mine) <= SAMPLED:
+            raise SystemExit(f"{command_name}: {len(mine)} rows")
+        for row in mine:
+            if row["argv"][1] not in wanted:
+                raise SystemExit(f"{row['id']} is not admitted")
+    print(f"self-test: {len(evasions(written))} evasions refused, {len(rows)} rows "
+          f"well-formed, {len(by_command)} commands")
+
+
 CORPORA: Final = {
     "ec2": (ec2_corpus, lambda written, verdicts: self_test(written, admitted(verdicts))),
     "command-adders": (adders_corpus, adders_self_test),
+    "services": (services_corpus, services_self_test),
     "structured": (structured_corpus, structured_self_test),
 }
 
