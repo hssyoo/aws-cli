@@ -56,9 +56,19 @@ const CONCEPTS: [Concept; 11] = [
         Defines::Function(&["strerror", "os_error_text", "errno_text"]),
         &["crates/pytext/"],
     ),
+    // `urllib.parse.quote` and botocore's `normalize_url_path`, which its
+    // signer and its endpoint rules' `parseURL` apply before quoting.
     concept(
         "urllib-quote",
-        Defines::Function(&["url_quote", "urlquote", "quote_plus", "uri_quote"]),
+        Defines::Function(&[
+            "quote",
+            "url_quote",
+            "urlquote",
+            "quote_plus",
+            "uri_quote",
+            "normalize_url_path",
+            "remove_dot_segments",
+        ]),
         &["crates/pytext/"],
     ),
     concept(

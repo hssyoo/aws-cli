@@ -9,6 +9,7 @@ use crate::ir::{
     Condition, EvalValue, Expr, Header, ParamType, Path, Prop, Rule, RuleSet, Slot, TemplatePart,
 };
 use crate::{Endpoint, Library, Outcome, Params, stdlib};
+use pytext::repr::{bool_repr, str_repr};
 
 type Result<T> = std::result::Result<T, EvalError>;
 
@@ -81,31 +82,14 @@ fn no_endpoint(rules: &RuleSet, args: &Params) -> Result<EvalError> {
     Ok(EvalError::resolution(text))
 }
 
-/// `str` of a tuple of strings, `('a', 'b')`, each item as `repr` quotes
-/// printable ASCII: in `"` when it holds `'` and no `"`, else in `'` with
-/// `'` escaped, and `\` doubled. Any other item is left to Python.
+/// `str` of a tuple of strings, `('a', 'b')`, each item its `repr`. An
+/// item that is not printable ASCII is left to Python.
 fn tuple_text(items: &[EvalValue]) -> Result<String> {
-    let repr = |item: &EvalValue| {
-        let EvalValue::Str(text) = item else {
-            return Err(EvalError::unsupported("the repr of a tuple item"));
-        };
-        if !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
-            return Err(EvalError::unsupported("the repr of a tuple item"));
+    let repr = |item: &EvalValue| match item {
+        EvalValue::Str(text) if text.bytes().all(|b| (b' '..=b'~').contains(&b)) => {
+            Ok(str_repr(text))
         }
-        let quote = if text.contains('\'') && !text.contains('"') {
-            '"'
-        } else {
-            '\''
-        };
-        let mut out = String::from(quote);
-        for c in text.chars() {
-            if c == '\\' || c == quote {
-                out.push('\\');
-            }
-            out.push(c);
-        }
-        out.push(quote);
-        Ok(out)
+        _ => Err(EvalError::unsupported("the repr of a tuple item")),
     };
     let items = items.iter().map(repr).collect::<Result<Vec<_>>>()?;
     Ok(match &items[..] {
@@ -118,8 +102,7 @@ fn tuple_text(items: &[EvalValue]) -> Result<String> {
 pub(crate) fn py_str(value: &EvalValue) -> Result<std::borrow::Cow<'_, str>> {
     Ok(match value {
         EvalValue::Str(text) => (**text).into(),
-        EvalValue::Bool(true) => "True".into(),
-        EvalValue::Bool(false) => "False".into(),
+        EvalValue::Bool(flag) => bool_repr(*flag).into(),
         EvalValue::Int(number) => number.to_string().into(),
         EvalValue::Array(_) | EvalValue::Record(_) => {
             return Err(EvalError::unsupported("the str of a list or dict"));

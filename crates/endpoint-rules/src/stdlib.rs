@@ -9,6 +9,7 @@ use crate::Partitions;
 use crate::error::EvalError;
 use crate::eval::py_str;
 use crate::ir::{EvalValue, FnId};
+use pytext::urllib::{normalize_url_path, quote};
 use std::sync::Arc;
 
 type Arg = Option<EvalValue>;
@@ -78,9 +79,7 @@ pub(crate) fn call(id: FnId, args: &[Arg], partitions: &Partitions) -> Result<Op
         },
         (FnId::UriEncode, [text]) => Ok(match text {
             None => None,
-            Some(value) => Some(EvalValue::Str(
-                quote(py_str(value)?.as_bytes(), b"-_.~").into(),
-            )),
+            Some(value) => Some(EvalValue::Str(quote(&py_str(value)?, "-_.~").into())),
         }),
         (FnId::Substring, [text, start, stop, reverse]) => {
             let Some(EvalValue::Str(text)) = text else {
@@ -224,23 +223,6 @@ fn substring(text: &str, start: i64, stop: i64, reverse: bool) -> Option<EvalVal
     Some(EvalValue::str(text.get(from..to.max(from))?))
 }
 
-/// `urllib.parse.quote(text, safe)`: every byte but letters, digits,
-/// `_.-~` and `safe` as `%XX`.
-fn quote(text: &[u8], safe: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(text.len());
-    for &byte in text {
-        if byte.is_ascii_alphanumeric() || b"_.-~".contains(&byte) || safe.contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 15)]));
-        }
-    }
-    out
-}
-
 /// `parse_url` over `urlparse`, which first drops leading controls and
 /// spaces and every tab and line break, for a URL then of printable ASCII
 /// with no userinfo, percent escape, `;` parameters or backslash:
@@ -296,7 +278,7 @@ fn parse_url(url: &str) -> Result<Option<EvalValue>> {
     if host.is_empty() {
         return unsupported();
     }
-    let mut normalized = quote(remove_dot_segments(path).as_bytes(), b"/");
+    let mut normalized = quote(&normalize_url_path(path), "/");
     if !normalized.ends_with('/') {
         normalized.push('/');
     }
@@ -327,32 +309,6 @@ fn host_port(authority: &str) -> Option<(&str, &str)> {
         None if fits && after.is_empty() => Some((host, "")),
         _ => None,
     }
-}
-
-/// botocore's `normalize_url_path`: `/` for an empty path, else the path
-/// with empty, `.` and `..` segments resolved, its leading and trailing
-/// `/` kept.
-fn remove_dot_segments(path: &str) -> String {
-    if path.is_empty() {
-        return "/".into();
-    }
-    let mut out: Vec<&str> = Vec::new();
-    for segment in path.split('/') {
-        match segment {
-            "" | "." => {}
-            ".." => {
-                out.pop();
-            }
-            segment => out.push(segment),
-        }
-    }
-    let first = if path.starts_with('/') { "/" } else { "" };
-    let last = if path.ends_with('/') && !out.is_empty() {
-        "/"
-    } else {
-        ""
-    };
-    format!("{first}{}{last}", out.join("/"))
 }
 
 /// An IPv6 address `ipaddress` accepts, of hex digits and colons only: up

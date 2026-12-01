@@ -2,7 +2,7 @@
 //! [`pytext::repr`]: `str.__repr__`'s escapes, what `str.isprintable`
 //! rejects included.
 use crate::Value;
-use pytext::repr::{quote_for, write_escaped};
+use pytext::repr::{bool_repr, quote_for, write_escaped};
 /// Quote strings as `str.__repr__` does.
 pub fn repr(text: &str) -> String {
     quoted(text.as_bytes(), |each| decode_bytes(text.as_bytes(), each))
@@ -141,7 +141,7 @@ pub fn limited(text: impl AsRef<std::ffi::OsStr>, limit: usize) -> String {
 pub fn value(value: &Value, ordered: bool) -> String {
     match value {
         Value::Null => "None".into(),
-        Value::Bool(v) => if *v { "True" } else { "False" }.into(),
+        Value::Bool(v) => bool_repr(*v).into(),
         Value::Number(v) => v.to_string(),
         Value::String(v) => repr(v),
         Value::OsString(v) => os(v),

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use timestamp::Timestamp;
 
 use pytext::number;
-use pytext::repr::{bytes_repr, str_repr, str_repr_text};
+use pytext::repr::{bool_repr, bytes_repr, str_repr, str_repr_text};
 pub use pytext::repr::{float_repr, is_printable};
 
 /// `float(text)`: [`pytext::number::float`] of the text as CPython reads
@@ -115,8 +115,7 @@ pub fn py_type(value: &Value) -> &'static str {
 fn write_repr(out: &mut String, value: &Value) {
     match value {
         Value::Null => out.push_str("None"),
-        Value::Bool(true) => out.push_str("True"),
-        Value::Bool(false) => out.push_str("False"),
+        Value::Bool(flag) => out.push_str(bool_repr(*flag)),
         Value::Integer(number) => out.push_str(&number.to_string()),
         Value::BigInteger(text) => out.push_str(text),
         Value::Float(number) => out.push_str(&float_repr(*number)),
