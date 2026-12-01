@@ -54,6 +54,59 @@ fn the_chains_variables_are_the_native_providers() {
     assert_eq!(crate::variables().collect::<BTreeSet<_>>(), table);
 }
 
+/// Why a provider's refused names are out of step with it, if they are: a
+/// refused name must be one of the provider's own keys or variables, and
+/// only a native provider lists any, a missing one refusing them all.
+fn refused_mismatch(providers: &[ProviderInfo]) -> Option<String> {
+    providers.iter().find_map(|info| {
+        let stray = info
+            .refused
+            .iter()
+            .find(|name| !info.profile_keys.contains(name) && !info.variables.contains(name));
+        if let Some(name) = stray {
+            return Some(format!(
+                "{} refuses {name}, which it does not read",
+                info.method
+            ));
+        }
+        (!info.native && !info.refused.is_empty())
+            .then(|| format!("{} is missing and lists refused names", info.method))
+    })
+}
+
+/// A native provider reads natively every name it does not refuse; a
+/// missing one reads none.
+#[test]
+fn each_provider_s_refused_names_are_its_own() {
+    assert_eq!(refused_mismatch(PROVIDERS), None);
+    let partial = edited("assume-role", |info| {
+        info.native = true;
+        info.refused = &["mfa_serial"];
+    });
+    assert_eq!(refused_mismatch(&partial), None);
+    let assume_role = partial.iter().find(|info| info.method == "assume-role");
+    assert_eq!(
+        assume_role.map(|info| info.reads_natively("role_arn")),
+        Some(true)
+    );
+    assert_eq!(
+        assume_role.map(|info| info.reads_natively("mfa_serial")),
+        Some(false)
+    );
+    let reads = |method, name| provider(method).map(|info| info.reads_natively(name));
+    assert_eq!(reads("sso", "sso_region"), Some(false));
+    assert_eq!(reads("env", "AWS_ACCESS_KEY_ID"), Some(true));
+    for (name, table) in [
+        ("stray", edited("env", |info| info.refused = &["role_arn"])),
+        (
+            "missing",
+            edited("sso", |info| info.refused = &["sso_region"]),
+        ),
+    ] {
+        assert!(refused_mismatch(&table).is_some(), "{name} was not caught");
+    }
+}
+
 /// The ids each provider class of botocore's credentials.py registers by
 /// literal (`register_feature_id('…')`), by `METHOD`, as their `m/` codes
 /// (useragent.py `_USERAGENT_FEATURE_MAPPINGS`). `None` for a class that
