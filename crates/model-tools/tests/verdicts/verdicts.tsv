@@ -1804,7 +1804,7 @@ bedrock-agentcore	get-workload-access-token	-	-	scalar_arguments	-	2024-02-28
 bedrock-agentcore	get-workload-access-token-for-jwt	-	-	scalar_arguments	-	2024-02-28
 bedrock-agentcore	get-workload-access-token-for-user-id	-	-	scalar_arguments	-	2024-02-28
 bedrock-agentcore	ingest-data	-	-	scalar_arguments	-	2024-02-28
-bedrock-agentcore	invoke-agent-runtime	-	-	required_not_scalar	-	2024-02-28
+bedrock-agentcore	invoke-agent-runtime	-	-	refused:unsupported_trait	-	2024-02-28
 bedrock-agentcore	invoke-browser	-	-	scalar_arguments	-	2024-02-28
 bedrock-agentcore	invoke-web-search	-	-	scalar_arguments	-	2024-02-28
 bedrock-agentcore	list-ab-tests	-	-	no_arguments	native in=nextToken out=nextToken more=- result=abTests keep=- limit=maxResults	2024-02-28
@@ -3305,7 +3305,7 @@ codeartifact	dispose-package-versions	-	-	scalar_arguments	-	2018-09-22
 codeartifact	get-associated-package-group	-	-	scalar_arguments	-	2018-09-22
 codeartifact	get-authorization-token	-	-	scalar_arguments	-	2018-09-22
 codeartifact	get-domain-permissions-policy	-	-	scalar_arguments	-	2018-09-22
-codeartifact	get-package-version-asset	-	-	scalar_arguments	-	2018-09-22
+codeartifact	get-package-version-asset	-	-	refused:unsupported_trait	-	2018-09-22
 codeartifact	get-package-version-readme	-	-	scalar_arguments	-	2018-09-22
 codeartifact	get-repository-endpoint	-	-	scalar_arguments	-	2018-09-22
 codeartifact	get-repository-permissions-policy	-	-	scalar_arguments	-	2018-09-22
@@ -6132,7 +6132,7 @@ dynamodbstreams	get-records	-	-	scalar_arguments	-	2012-08-10
 dynamodbstreams	get-shard-iterator	-	-	scalar_arguments	-	2012-08-10
 dynamodbstreams	list-streams	-	-	no_arguments	-	2012-08-10
 ebs	complete-snapshot	-	-	scalar_arguments	-	2019-11-02
-ebs	get-snapshot-block	-	-	scalar_arguments	-	2019-11-02
+ebs	get-snapshot-block	-	-	refused:unsupported_trait	-	2019-11-02
 ebs	list-changed-blocks	-	-	scalar_arguments	-	2019-11-02
 ebs	list-snapshot-blocks	-	-	scalar_arguments	-	2019-11-02
 ebs	put-snapshot-block	unsupported_auth	v4-unsigned-body	refused:unsupported_auth	-	2019-11-02
@@ -10515,13 +10515,13 @@ kinesis	update-shard-count	-	-	scalar_arguments	-	2013-12-02
 kinesis	update-stream-mode	-	-	scalar_arguments	-	2013-12-02
 kinesis	update-stream-record-distribution-strategy	-	-	scalar_arguments	-	2013-12-02
 kinesis	update-stream-warm-throughput	-	-	scalar_arguments	-	2013-12-02
-kinesis-video-archived-media	get-clip	-	-	scalar_arguments	-	2017-09-30
+kinesis-video-archived-media	get-clip	-	-	refused:unsupported_trait	-	2017-09-30
 kinesis-video-archived-media	get-dash-streaming-session-url	-	-	no_arguments	-	2017-09-30
 kinesis-video-archived-media	get-hls-streaming-session-url	-	-	no_arguments	-	2017-09-30
 kinesis-video-archived-media	get-images	-	-	scalar_arguments	native in=NextToken out=NextToken more=- result=Images keep=- limit=MaxResults	2017-09-30
-kinesis-video-archived-media	get-media-for-fragment-list	-	-	scalar_arguments	-	2017-09-30
+kinesis-video-archived-media	get-media-for-fragment-list	-	-	refused:unsupported_trait	-	2017-09-30
 kinesis-video-archived-media	list-fragments	-	-	no_arguments	native in=NextToken out=NextToken more=- result=Fragments keep=- limit=MaxResults	2017-09-30
-kinesis-video-media	get-media	-	-	scalar_arguments	-	2017-09-30
+kinesis-video-media	get-media	-	-	refused:unsupported_trait	-	2017-09-30
 kinesis-video-signaling	get-ice-server-config	-	-	scalar_arguments	-	2019-12-04
 kinesis-video-signaling	send-alexa-offer-to-master	-	-	scalar_arguments	-	2019-12-04
 kinesis-video-webrtc-storage	join-storage-session	-	-	scalar_arguments	-	2018-05-10
@@ -10709,7 +10709,7 @@ lakeformation	get-temporary-data-location-credentials	-	-	no_arguments	-	2017-03
 lakeformation	get-temporary-glue-function-credentials	-	-	scalar_arguments	-	2017-03-31
 lakeformation	get-temporary-glue-partition-credentials	-	-	scalar_arguments	-	2017-03-31
 lakeformation	get-temporary-glue-table-credentials	-	-	scalar_arguments	-	2017-03-31
-lakeformation	get-work-unit-results	-	-	scalar_arguments	-	2017-03-31
+lakeformation	get-work-unit-results	-	-	refused:unsupported_trait	-	2017-03-31
 lakeformation	get-work-units	-	-	scalar_arguments	native in=NextToken out=NextToken more=- result=WorkUnitRanges keep=QueryId limit=PageSize	2017-03-31
 lakeformation	grant-permissions	-	-	scalar_arguments	-	2017-03-31
 lakeformation	list-data-cells-filter	-	-	no_arguments	native in=NextToken out=NextToken more=- result=DataCellsFilters keep=- limit=MaxResults	2017-03-31
@@ -10936,7 +10936,7 @@ lex-runtime	delete-session	-	-	scalar_arguments	-	2016-11-28
 lex-runtime	get-session	-	-	scalar_arguments	-	2016-11-28
 lex-runtime	post-content	unsupported_auth	v4-unsigned-body	refused:unsupported_auth	-	2016-11-28
 lex-runtime	post-text	-	-	scalar_arguments	-	2016-11-28
-lex-runtime	put-session	-	-	scalar_arguments	-	2016-11-28
+lex-runtime	put-session	-	-	refused:unsupported_trait	-	2016-11-28
 lexv2-models	batch-create-custom-vocabulary-item	-	-	scalar_arguments	-	2020-08-07
 lexv2-models	batch-delete-custom-vocabulary-item	-	-	scalar_arguments	-	2020-08-07
 lexv2-models	batch-update-custom-vocabulary-item	-	-	scalar_arguments	-	2020-08-07
@@ -11985,7 +11985,7 @@ medialive	describe-account-configuration	-	-	no_arguments	-	2017-10-14
 medialive	describe-channel	-	-	scalar_arguments	-	2017-10-14
 medialive	describe-input	-	-	scalar_arguments	-	2017-10-14
 medialive	describe-input-device	-	-	scalar_arguments	-	2017-10-14
-medialive	describe-input-device-thumbnail	-	-	scalar_arguments	-	2017-10-14
+medialive	describe-input-device-thumbnail	-	-	refused:unsupported_trait	-	2017-10-14
 medialive	describe-input-security-group	-	-	scalar_arguments	-	2017-10-14
 medialive	describe-multiplex	-	-	scalar_arguments	-	2017-10-14
 medialive	describe-multiplex-program	-	-	scalar_arguments	-	2017-10-14
@@ -12171,7 +12171,7 @@ mediastore	tag-resource	-	-	scalar_arguments	-	2017-09-01
 mediastore	untag-resource	-	-	scalar_arguments	-	2017-09-01
 mediastore-data	delete-object	-	-	scalar_arguments	-	2017-09-01
 mediastore-data	describe-object	-	-	scalar_arguments	-	2017-09-01
-mediastore-data	get-object	-	-	scalar_arguments	-	2017-09-01
+mediastore-data	get-object	-	-	refused:unsupported_trait	-	2017-09-01
 mediastore-data	list-items	-	-	no_arguments	native in=NextToken out=NextToken more=- result=Items keep=- limit=MaxResults	2017-09-01
 mediastore-data	put-object	unsupported_auth	v4-unsigned-body	refused:unsupported_auth	-	2017-09-01
 mediatailor	configure-logs-for-channel	-	-	scalar_arguments	-	2018-04-23
@@ -12228,9 +12228,9 @@ medical-imaging	delete-datastore	-	-	scalar_arguments	-	2023-07-19
 medical-imaging	delete-image-set	-	-	scalar_arguments	-	2023-07-19
 medical-imaging	get-dicom-import-job	-	-	scalar_arguments	-	2023-07-19
 medical-imaging	get-datastore	-	-	scalar_arguments	-	2023-07-19
-medical-imaging	get-image-frame	-	-	scalar_arguments	-	2023-07-19
+medical-imaging	get-image-frame	-	-	refused:unsupported_trait	-	2023-07-19
 medical-imaging	get-image-set	-	-	scalar_arguments	-	2023-07-19
-medical-imaging	get-image-set-metadata	-	-	scalar_arguments	-	2023-07-19
+medical-imaging	get-image-set-metadata	-	-	refused:unsupported_trait	-	2023-07-19
 medical-imaging	list-dicom-import-jobs	-	-	scalar_arguments	native in=nextToken out=nextToken more=- result=jobSummaries keep=- limit=maxResults	2023-07-19
 medical-imaging	list-datastores	-	-	no_arguments	native in=nextToken out=nextToken more=- result=datastoreSummaries keep=- limit=maxResults	2023-07-19
 medical-imaging	list-image-set-versions	-	-	scalar_arguments	native in=nextToken out=nextToken more=- result=imageSetPropertiesList keep=- limit=maxResults	2023-07-19
@@ -12679,7 +12679,7 @@ neptune-graph	create-private-graph-endpoint	-	-	scalar_arguments	-	2023-11-29
 neptune-graph	delete-graph	-	-	scalar_arguments	-	2023-11-29
 neptune-graph	delete-graph-snapshot	-	-	scalar_arguments	-	2023-11-29
 neptune-graph	delete-private-graph-endpoint	-	-	scalar_arguments	-	2023-11-29
-neptune-graph	execute-query	-	-	scalar_arguments	-	2023-11-29
+neptune-graph	execute-query	-	-	refused:unsupported_trait	-	2023-11-29
 neptune-graph	get-export-task	-	-	scalar_arguments	-	2023-11-29
 neptune-graph	get-graph	-	-	scalar_arguments	-	2023-11-29
 neptune-graph	get-graph-snapshot	-	-	scalar_arguments	-	2023-11-29
@@ -13268,12 +13268,12 @@ omics	get-annotation-store	-	-	scalar_arguments	-	2022-11-28
 omics	get-annotation-store-version	-	-	scalar_arguments	-	2022-11-28
 omics	get-batch	-	-	scalar_arguments	-	2022-11-28
 omics	get-configuration	-	-	scalar_arguments	-	2022-11-28
-omics	get-read-set	-	-	scalar_arguments	-	2022-11-28
+omics	get-read-set	-	-	refused:unsupported_trait	-	2022-11-28
 omics	get-read-set-activation-job	-	-	scalar_arguments	-	2022-11-28
 omics	get-read-set-export-job	-	-	scalar_arguments	-	2022-11-28
 omics	get-read-set-import-job	-	-	scalar_arguments	-	2022-11-28
 omics	get-read-set-metadata	-	-	scalar_arguments	-	2022-11-28
-omics	get-reference	-	-	scalar_arguments	-	2022-11-28
+omics	get-reference	-	-	refused:unsupported_trait	-	2022-11-28
 omics	get-reference-import-job	-	-	scalar_arguments	-	2022-11-28
 omics	get-reference-metadata	-	-	scalar_arguments	-	2022-11-28
 omics	get-reference-store	-	-	scalar_arguments	-	2022-11-28
@@ -16745,7 +16745,7 @@ sagemaker-geospatial	export-earth-observation-job	-	-	scalar_arguments	-	2020-05
 sagemaker-geospatial	export-vector-enrichment-job	-	-	scalar_arguments	-	2020-05-27
 sagemaker-geospatial	get-earth-observation-job	-	-	scalar_arguments	-	2020-05-27
 sagemaker-geospatial	get-raster-data-collection	-	-	scalar_arguments	-	2020-05-27
-sagemaker-geospatial	get-tile	-	-	scalar_arguments	-	2020-05-27
+sagemaker-geospatial	get-tile	-	-	refused:unsupported_trait	-	2020-05-27
 sagemaker-geospatial	get-vector-enrichment-job	-	-	scalar_arguments	-	2020-05-27
 sagemaker-geospatial	list-earth-observation-jobs	-	-	no_arguments	native in=NextToken out=NextToken more=- result=EarthObservationJobSummaries keep=- limit=MaxResults	2020-05-27
 sagemaker-geospatial	list-raster-data-collections	-	-	no_arguments	native in=NextToken out=NextToken more=- result=RasterDataCollectionSummaries keep=- limit=MaxResults	2020-05-27
@@ -16764,14 +16764,14 @@ sagemaker-runtime	invoke-endpoint	-	-	required_not_scalar	-	2017-05-13
 sagemaker-runtime	invoke-endpoint-async	-	-	scalar_arguments	-	2017-05-13
 sagemakerjobruntime	complete-rollout	-	-	scalar_arguments	-	2026-02-01
 sagemakerjobruntime	sample	-	-	required_not_scalar	-	2026-02-01
-sagemakerjobruntime	sample-with-response-stream	-	-	required_not_scalar	-	2026-02-01
+sagemakerjobruntime	sample-with-response-stream	-	-	refused:unsupported_trait	-	2026-02-01
 sagemakerjobruntime	update-reward	-	-	scalar_arguments	-	2026-02-01
 sagemakertrainingsessionruntime	execute-sampling-operation	-	-	scalar_arguments	-	2025-02-10
 sagemakertrainingsessionruntime	execute-training-operation	-	-	scalar_arguments	-	2025-02-10
 sagemakertrainingsessionruntime	get-sampling-operation-result	-	-	scalar_arguments	-	2025-02-10
 sagemakertrainingsessionruntime	get-training-operation-result	-	-	scalar_arguments	-	2025-02-10
 sagemakertrainingsessionruntime	sample-training-session	-	-	scalar_arguments	-	2025-02-10
-sagemakertrainingsessionruntime	sample-training-session-with-response-stream	-	-	scalar_arguments	-	2025-02-10
+sagemakertrainingsessionruntime	sample-training-session-with-response-stream	-	-	refused:unsupported_trait	-	2025-02-10
 savingsplans	create-savings-plan	-	-	scalar_arguments	-	2019-06-28
 savingsplans	delete-queued-savings-plan	-	-	scalar_arguments	-	2019-06-28
 savingsplans	describe-savings-plan-rates	-	-	scalar_arguments	-	2019-06-28
@@ -19271,7 +19271,7 @@ workmail	update-mobile-device-access-rule	-	-	scalar_arguments	-	2017-10-01
 workmail	update-primary-email-address	-	-	scalar_arguments	-	2017-10-01
 workmail	update-resource	-	-	scalar_arguments	-	2017-10-01
 workmail	update-user	-	-	scalar_arguments	-	2017-10-01
-workmailmessageflow	get-raw-message-content	-	-	scalar_arguments	-	2019-05-01
+workmailmessageflow	get-raw-message-content	-	-	refused:unsupported_trait	-	2019-05-01
 workmailmessageflow	put-raw-message-content	-	-	scalar_arguments	-	2019-05-01
 workspaces	accept-account-link-invitation	-	-	scalar_arguments	-	2015-04-08
 workspaces	associate-connection-alias	-	-	scalar_arguments	-	2015-04-08
