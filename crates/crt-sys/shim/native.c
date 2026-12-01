@@ -798,9 +798,10 @@ static bool s_connection_dropped(struct aws_http_connection *connection) {
  *
  * It is put in on a connection's first request, on the connection's own thread (the manager hands
  * connections over there), and re-armed before each request, which is sent on that thread too, so
- * no byte of the response is read before it is armed. The pool's connections are made without
- * read back-pressure (the manager's `enable_read_back_pressure` is left false), so its window,
- * which it passes on, holds nothing back. The channel frees it with the connection. */
+ * no byte of the response is read before it is armed. Its read window starts as the HTTP slot's
+ * own and takes every increment the HTTP handler grants (the channel's window update walks from
+ * the right), and every byte it passes on comes off both, so it never lets in more than the HTTP
+ * handler would and grants upstream nothing of its own. The channel frees it with the connection. */
 enum zaws_head_state { ZAWS_HEAD_OFF, ZAWS_HEAD_READING, ZAWS_HEAD_DONE };
 struct zaws_head_sniffer {
     struct aws_channel_handler handler;
@@ -841,9 +842,10 @@ static int s_head_on_shutdown(struct aws_channel_handler *handler, struct aws_ch
     (void)handler;
     return aws_channel_slot_on_handler_shutdown_complete(slot, dir, error, free_scarce_resources_immediately);
 }
+/* None of its own: s_head_sniffer_arm gives it the HTTP slot's. */
 static size_t s_head_window(struct aws_channel_handler *handler) {
     (void)handler;
-    return SIZE_MAX;
+    return 0;
 }
 static size_t s_head_overhead(struct aws_channel_handler *handler) {
     (void)handler;
@@ -877,6 +879,7 @@ static struct zaws_head_sniffer *s_head_sniffer_arm(struct aws_http_connection *
         s->handler = (struct aws_channel_handler){ .vtable = &s_head_sniffer_vtable, .alloc = allocator, .impl = s };
         aws_channel_slot_insert_left(http, slot);
         aws_channel_slot_set_handler(slot, &s->handler);
+        slot->window_size = http->window_size;
     }
     s->state = ZAWS_HEAD_READING;
     s->start_len = 0;
