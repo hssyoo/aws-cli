@@ -262,9 +262,29 @@ fn decide(
     if coverage::uncovered(matches, customizations, &service.name, operation.name()).is_some() {
         return Err(PythonReason::UnportedCustomization);
     }
+    if unbounded_output(operation) {
+        return Err(PythonReason::UnsupportedTrait);
+    }
     Ok(Decided {
         endpoints,
         paginator,
+    })
+}
+
+/// Whether the operation's output payload is a blob marked `streaming`,
+/// which has no bound the model declares: the client reads a response
+/// whole, where botocore streams it to the `outfile`, so such an output is
+/// Python's. A blob payload not marked `streaming` is one every SDK reads
+/// whole.
+fn unbounded_output(operation: model::schema::OperationSchema<'_>) -> bool {
+    use model::schema::Flag;
+    operation.output().is_some_and(|output| {
+        output
+            .payload()
+            .and_then(|payload| output.member(payload))
+            .is_some_and(|member| {
+                member.shape_type() == ShapeType::Blob && member.flag(Flag::Streaming)
+            })
     })
 }
 
