@@ -3,11 +3,14 @@
 //! resolved, and evaluates it for a call's parameters to an endpoint or a
 //! rule's error.
 //!
-//! Its semantics are the CRT engine's (`aws-c-sdkutils`), which the
-//! client resolves with today, quirks included: an unset or mistyped
-//! function argument fails evaluation, a matched tree rule is final, only
-//! a required parameter takes its default, and template text after the
-//! last `{` is kept as written. Its errors display that engine's texts.
+//! Its semantics are those of botocore's `EndpointProvider`
+//! (`botocore/endpoint_provider.py`), which the Python route resolves
+//! with: any unset parameter takes its default, a tree whose rules all
+//! fail falls through to its siblings, a condition fails only on `False`
+//! or `None`, and the errors botocore raises as `EndpointResolutionError`
+//! display its texts. What botocore raises another exception for, the
+//! engine reports as unsupported ([`EvalError::is_unsupported`]), and a
+//! rule set it cannot read it refuses, for the caller to leave to Python.
 //!
 //! ```
 //! use endpoint_rules::{EvalValue, Library, Outcome, Params, Partitions, Program};
@@ -72,8 +75,7 @@ impl Program {
 }
 
 /// A call's parameter values, by [`ParameterDef::slot`]. The evaluator
-/// applies defaults; like the CRT engine it does not check a value
-/// against its parameter's type, which a function then refuses.
+/// applies defaults and checks each value against its parameter's type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params(Vec<Option<EvalValue>>);
 

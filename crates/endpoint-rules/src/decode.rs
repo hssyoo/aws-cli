@@ -1,12 +1,14 @@
-//! `endpoint-rule-set-1.json` → [`RuleSet`]. The decoder accepts what the
-//! CRT engine's parser accepts, keys it ignores included, and refuses
-//! besides what that engine would only fail on when it reached it: a
-//! reference to a name not in scope, an assignment that shadows a name, a
-//! call with the wrong number of arguments, a `getAttr` path that is not a
-//! literal, a number that is not an integer.
+//! `endpoint-rule-set-1.json` → [`RuleSet`], read as botocore's `RuleSet`
+//! reads it. Besides what botocore refuses when it builds the provider (an
+//! unknown rule type or key), the decoder refuses what botocore raises on
+//! only when an evaluation reaches it: a template reference to a name not
+//! in scope, an assignment that shadows a name, a call with the wrong
+//! number of arguments, an unknown function, a `getAttr` path that is not
+//! a literal, a number that is not an integer. A refused rule set is left
+//! to the Python route.
 use crate::error::DecodeError;
 use crate::ir::{
-    Condition, EvalValue, Expr, FnId, ParamType, ParameterDef, PathPart, Rule, RuleSet, Slot,
+    Condition, EvalValue, Expr, FnId, ParamType, ParameterDef, Path, Prop, Rule, RuleSet, Slot,
     TemplatePart,
 };
 use crate::template;
@@ -23,6 +25,16 @@ pub fn decode_rule_set(json: &[u8]) -> Result<RuleSet> {
     let root: Value =
         serde_json::from_slice(json).or_else(|error| fail(format!("not JSON: {error}")))?;
     let root = object(&root, "the rule set")?;
+    known_keys(
+        root,
+        &[
+            "version",
+            "parameters",
+            "rules",
+            "documentation",
+            "serviceId",
+        ],
+    )?;
     let version = text(root.get("version"), "version")?;
     optional_text(root.get("serviceId"), "serviceId")?;
     let params = parameters(root.get("parameters"))?;
@@ -43,6 +55,15 @@ fn object<'v>(value: &'v Value, what: &str) -> Result<&'v Map<String, Value>> {
     value
         .as_object()
         .map_or_else(|| fail(format!("{what} is not an object")), Ok)
+}
+
+/// botocore builds each part with its keys as keyword arguments: any other
+/// key is a `TypeError`.
+fn known_keys(value: &Map<String, Value>, keys: &[&str]) -> Result<()> {
+    match value.keys().find(|key| !keys.contains(&key.as_str())) {
+        Some(key) => fail(format!("unknown key {key:?}")),
+        None => Ok(()),
+    }
 }
 
 fn text<'v>(value: Option<&'v Value>, what: &str) -> Result<&'v str> {
@@ -133,11 +154,10 @@ struct Decoder {
 }
 
 impl Decoder {
-    fn slot(&self, name: &str) -> Result<Slot> {
-        match self.names.iter().rposition(|known| &**known == name) {
-            Some(index) => Ok(Slot(slot_index(index)?)),
-            None => fail(format!("{name:?} is not in scope")),
-        }
+    /// The slot of `name` in scope; slots fit `u16`, as `bind` checks.
+    fn slot(&self, name: &str) -> Option<Slot> {
+        let index = self.names.iter().rposition(|known| &**known == name)?;
+        u16::try_from(index).ok().map(Slot)
     }
 
     fn bind(&mut self, name: &str) -> Result<Slot> {
@@ -159,23 +179,28 @@ impl Decoder {
 
     fn rule(&mut self, value: &Value) -> Result<Rule> {
         let rule = object(value, "a rule")?;
-        let kind = text(rule.get("type"), "a rule's type")?.to_ascii_lowercase();
+        let kind = text(rule.get("type"), "a rule's type")?;
+        let body = match kind {
+            "endpoint" | "error" => kind,
+            "tree" => "rules",
+            other => return fail(format!("unknown rule type {other:?}")),
+        };
+        known_keys(rule, &["type", "conditions", "documentation", body])?;
         let mark = self.names.len();
         let when = array(rule.get("conditions"), "a rule's conditions")?
             .iter()
             .map(|condition| self.condition(condition))
             .collect::<Result<Box<[_]>>>()?;
-        let decoded = match kind.as_str() {
+        let decoded = match kind {
             "endpoint" => self.endpoint(when, rule.get("endpoint"))?,
             "error" => Rule::Error {
                 when,
-                message: self.result_expr(rule.get("error"), "an error rule's error")?,
+                message: self.required(rule.get("error"), "an error rule's error")?,
             },
-            "tree" => Rule::Tree {
+            _ => Rule::Tree {
                 when,
                 rules: self.rules(rule.get("rules"))?,
             },
-            other => return fail(format!("unknown rule type {other:?}")),
         };
         optional_text(rule.get("documentation"), "a rule's documentation")?;
         self.names.truncate(mark);
@@ -194,16 +219,10 @@ impl Decoder {
 
     fn endpoint(&self, when: Box<[Condition]>, value: Option<&Value>) -> Result<Rule> {
         let endpoint = object(value.unwrap_or(&Value::Null), "an endpoint rule's endpoint")?;
-        let url = match endpoint.get("url") {
-            None => Expr::Lit(EvalValue::str("")),
-            url => self.result_expr(url, "an endpoint's url")?,
-        };
+        let url = self.required(endpoint.get("url"), "an endpoint's url")?;
         let properties = endpoint
             .get("properties")
-            .map(|value| {
-                let blob = serde_json::to_string(value).or_else(|e| fail(e.to_string()))?;
-                template::split(&blob, true, |text| self.reference(text))
-            })
+            .map(|value| self.prop(value))
             .transpose()?;
         let headers = match endpoint.get("headers") {
             None => Box::default(),
@@ -224,59 +243,67 @@ impl Decoder {
         })
     }
 
-    /// An endpoint's url or an error rule's error: a string, a reference
-    /// or a call.
-    fn result_expr(&self, value: Option<&Value>, what: &str) -> Result<Expr> {
-        match value {
-            Some(Value::String(text)) => self.string_expr(text),
-            Some(value @ Value::Object(_)) => self.expr(value),
-            _ => fail(format!("{what} is not a string, reference or call")),
-        }
+    /// An endpoint's url or an error rule's error, which botocore indexes.
+    fn required(&self, value: Option<&Value>, what: &str) -> Result<Expr> {
+        self.expr(value.map_or_else(|| fail(format!("{what} is missing")), Ok)?)
     }
 
+    /// `resolve_value`: a call, a reference, a template string, or any
+    /// other value as written (a list's items are not resolved).
     fn expr(&self, value: &Value) -> Result<Expr> {
         match value {
-            Value::String(text) => self.string_expr(text),
-            Value::Bool(flag) => Ok(Expr::Lit(EvalValue::Bool(*flag))),
-            Value::Number(number) => number.as_i64().map_or_else(
-                || fail(format!("{number} is not an integer")),
-                |n| Ok(Expr::Lit(EvalValue::Int(n))),
-            ),
-            Value::Array(items) => Ok(Expr::Array(
+            Value::Object(fields) if fields.contains_key("fn") => self.call(fields),
+            Value::Object(fields) if fields.contains_key("ref") => {
+                let name = text(fields.get("ref"), "a reference")?;
+                Ok(self.slot(name).map_or(Expr::Unset, Expr::Ref))
+            }
+            Value::String(text) if template::is_template(text) => {
+                Ok(Expr::Template(template::split(text, |inner| {
+                    self.reference(inner)
+                })?))
+            }
+            Value::Null => Ok(Expr::Unset),
+            value => Ok(Expr::Lit(literal(value)?)),
+        }
+    }
+
+    /// `resolve_properties`: template strings resolve, at any depth.
+    fn prop(&self, value: &Value) -> Result<Prop> {
+        Ok(match value {
+            Value::String(text) if template::is_template(text) => {
+                Prop::Template(template::split(text, |inner| self.reference(inner))?)
+            }
+            Value::Array(items) => Prop::Array(
                 items
                     .iter()
-                    .map(|item| self.expr(item))
+                    .map(|item| self.prop(item))
                     .collect::<Result<_>>()?,
-            )),
-            Value::Object(fields) => match fields.get("ref") {
-                Some(name) => Ok(Expr::Ref(self.slot(text(Some(name), "a reference")?)?)),
-                None => self.call(fields),
-            },
-            Value::Null => fail("null is not an expression"),
-        }
+            ),
+            Value::Object(fields) => Prop::Object(
+                fields
+                    .iter()
+                    .map(|(key, item)| Ok((key.as_str().into(), self.prop(item)?)))
+                    .collect::<Result<_>>()?,
+            ),
+            value => Prop::Value(value.clone()),
+        })
     }
 
-    fn string_expr(&self, text: &str) -> Result<Expr> {
-        if text.contains('{') {
-            let parts = template::split(text, false, |inner| self.reference(inner))?;
-            Ok(Expr::Template(parts))
-        } else {
-            Ok(Expr::Lit(EvalValue::str(text)))
-        }
-    }
-
-    /// A template's `name` or `name#path`; like the CRT engine, a second
-    /// `#` ends the path.
+    /// A template's `name` or `name#key#…`, each `#` one more key.
     fn reference(&self, inner: &str) -> Result<TemplatePart> {
         let mut pieces = inner.split('#');
-        let name = pieces.next().unwrap_or_default();
-        if name.is_empty() {
-            return fail(format!("template reference {inner:?} has no name"));
+        let slot = self.slot(pieces.next().unwrap_or_default()).map_or_else(
+            || fail(format!("template reference {inner:?} is not in scope")),
+            Ok,
+        )?;
+        let keys: Box<[Box<str>]> = pieces.map(Into::into).collect();
+        if keys.iter().any(|key| key.is_empty()) {
+            return fail(format!("template reference {inner:?} has an empty key"));
         }
-        let slot = self.slot(name)?;
-        Ok(match pieces.next() {
-            None => TemplatePart::Var(slot),
-            Some(at) => TemplatePart::Path(slot, path(at)?),
+        Ok(if keys.is_empty() {
+            TemplatePart::Var(slot)
+        } else {
+            TemplatePart::Path(slot, keys)
         })
     }
 
@@ -304,7 +331,7 @@ impl Decoder {
 
     fn get_attr(&self, argv: &[Value]) -> Result<Expr> {
         match argv {
-            [target, Value::String(at)] if !at.contains('{') => {
+            [target, Value::String(at)] if !template::is_template(at) => {
                 Ok(Expr::GetAttr(Box::new(self.expr(target)?), path(at)?))
             }
             _ => fail("getAttr takes a value and a literal path"),
@@ -312,33 +339,69 @@ impl Decoder {
     }
 }
 
-/// A `getAttr` path: `.`-separated names, the last of which may end in
-/// `[index]` (or be only `[index]`). Paths the CRT engine would walk
-/// differently for an array than for a record are refused.
-fn path(text: &str) -> Result<Box<[PathPart]>> {
-    let mut parts = Vec::new();
-    let mut segments = text.split('.').peekable();
-    while let Some(segment) = segments.next() {
-        let (name, index) = match segment.split_once('[') {
-            None => (segment, None),
-            Some((name, rest)) => (name, Some(index(rest, segments.peek().is_none())?)),
-        };
-        if !name.is_empty() {
-            parts.push(PathPart::Key(name.into()));
-        } else if index.is_none() {
-            return fail(format!("empty segment in path {text:?}"));
-        }
-        parts.extend(index.map(PathPart::Index));
-    }
-    Ok(parts.into())
+/// A value as written: what `resolve_value` returns for anything that is
+/// not a call, a reference or a template.
+fn literal(value: &Value) -> Result<EvalValue> {
+    Ok(match value {
+        Value::String(text) => EvalValue::str(text),
+        Value::Bool(flag) => EvalValue::Bool(*flag),
+        Value::Number(number) => EvalValue::Int(
+            number
+                .as_i64()
+                .map_or_else(|| fail(format!("{number} is not an integer")), Ok)?,
+        ),
+        Value::Array(items) => EvalValue::Array(items.iter().map(literal).collect::<Result<_>>()?),
+        Value::Object(fields) => EvalValue::Record(
+            fields
+                .iter()
+                .map(|(key, item)| Ok((key.as_str().into(), literal(item)?)))
+                .collect::<Result<_>>()?,
+        ),
+        Value::Null => return fail("null inside a literal"),
+    })
 }
 
-/// `rest` of `name[rest`: an index and `]`, in the path's last segment.
-fn index(rest: &str, last: bool) -> Result<i64> {
-    let digits = rest
-        .strip_suffix(']')
-        .filter(|d| last && !d.starts_with('+'));
-    digits
-        .and_then(|digits| digits.parse().ok())
-        .map_or_else(|| fail(format!("bad path index [{rest}")), Ok)
+/// A `getAttr` path as `get_attr` walks it: `.`-separated keys up to the
+/// first segment where `(\w*)\[(\d+)\]` is found, which names a key (if
+/// any) and an index and ends the walk.
+fn path(text: &str) -> Result<Path> {
+    if !text.is_ascii() {
+        return fail(format!("path {text:?} is not ASCII"));
+    }
+    let mut keys = Vec::new();
+    for segment in text.split('.') {
+        if let Some((name, index)) = indexed(segment) {
+            let name = (!name.is_empty()).then(|| name.into());
+            return Ok(Path {
+                keys: keys.into(),
+                index: Some((name, index)),
+            });
+        }
+        keys.push(segment.into());
+    }
+    Ok(Path {
+        keys: keys.into(),
+        index: None,
+    })
+}
+
+/// The first `name[digits]` in `segment`, `name` the word characters just
+/// before the `[`; an index past `usize` is past any array's end.
+fn indexed(segment: &str) -> Option<(&str, usize)> {
+    let bytes = segment.as_bytes();
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    (0..bytes.len()).find_map(|open| {
+        let digits = bytes[open + 1..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if bytes[open] != b'[' || digits == 0 || bytes.get(open + 1 + digits) != Some(&b']') {
+            return None;
+        }
+        let start = open - bytes[..open].iter().rev().take_while(|b| word(b)).count();
+        let index = segment[open + 1..open + 1 + digits]
+            .parse()
+            .unwrap_or(usize::MAX);
+        Some((&segment[start..open], index))
+    })
 }

@@ -18,13 +18,27 @@ impl EvalValue {
     pub fn str(value: &str) -> Self {
         Self::Str(value.into())
     }
-    /// The CRT engine's truthiness: `false` and zero are false, any other
-    /// value true (an unset value is false, outside this type).
+    /// Python's truthiness (`not` reads it): `False`, zero and an empty
+    /// string, list or dict are false (an unset value, `None`, is false
+    /// too, outside this type).
     pub(crate) fn truthy(&self) -> bool {
         match self {
             Self::Bool(value) => *value,
             Self::Int(value) => *value != 0,
-            Self::Str(_) | Self::Array(_) | Self::Record(_) => true,
+            Self::Str(text) => !text.is_empty(),
+            Self::Array(items) => !items.is_empty(),
+            Self::Record(fields) => !fields.is_empty(),
+        }
+    }
+    /// The Python type botocore's messages name; `None` for an array, a
+    /// tuple or a list depending on where it came from.
+    pub(crate) fn type_name(&self) -> Option<&'static str> {
+        match self {
+            Self::Str(_) => Some("str"),
+            Self::Bool(_) => Some("bool"),
+            Self::Int(_) => Some("int"),
+            Self::Record(_) => Some("dict"),
+            Self::Array(_) => None,
         }
     }
     /// The value of the first `key` of a record.
@@ -83,8 +97,7 @@ impl ParameterDef {
     pub fn required(&self) -> bool {
         self.required
     }
-    /// The default, which the engine applies only to a required parameter
-    /// (as the CRT engine does).
+    /// The default, which an unset parameter takes.
     pub fn default(&self) -> Option<&EvalValue> {
         self.default.as_ref()
     }
@@ -113,10 +126,7 @@ pub(crate) enum Rule {
     Endpoint {
         when: Box<[Condition]>,
         url: Expr,
-        /// The `properties` object as the CRT engine resolves it: its
-        /// compact JSON text with the template references inside its
-        /// strings, re-read as JSON once resolved.
-        properties: Option<Box<[TemplatePart]>>,
+        properties: Option<Prop>,
         headers: Box<[Header]>,
     },
     Error {
@@ -139,6 +149,16 @@ impl Rule {
     }
 }
 
+/// An endpoint's `properties`, walked as botocore's `resolve_properties`
+/// walks it: a template string resolves, anything else stays as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Prop {
+    Value(serde_json::Value),
+    Template(Box<[TemplatePart]>),
+    Array(Box<[Prop]>),
+    Object(Box<[(Box<str>, Prop)]>),
+}
+
 /// A header's name and the expressions of its values.
 pub(crate) type Header = (Box<str>, Box<[Expr]>);
 
@@ -152,28 +172,29 @@ pub(crate) struct Condition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Expr {
     Lit(EvalValue),
+    /// A reference to a name the rule set never binds, which is `None`.
+    Unset,
     Template(Box<[TemplatePart]>),
     Ref(Slot),
     Fn(FnId, Box<[Expr]>),
-    GetAttr(Box<Expr>, Box<[PathPart]>),
-    Array(Box<[Expr]>),
+    GetAttr(Box<Expr>, Path),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TemplatePart {
     Lit(Box<str>),
-    /// `{name}`: a string in scope.
+    /// `{name}`: a value in scope.
     Var(Slot),
-    /// `{name#path}`: a string at `path` of a value in scope.
-    Path(Slot, Box<[PathPart]>),
+    /// `{name#key#…}`: the value at those keys of a record in scope.
+    Path(Slot, Box<[Box<str>]>),
 }
 
-/// One step of a `getAttr` path: `name` or `[index]`. An index ends a
-/// path.
+/// A `getAttr` path: its keys, then what the first `name[index]` segment
+/// names, where botocore's walk ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PathPart {
-    Key(Box<str>),
-    Index(i64),
+pub(crate) struct Path {
+    pub(crate) keys: Box<[Box<str>]>,
+    pub(crate) index: Option<(Option<Box<str>>, usize)>,
 }
 
 /// The functions of the rules language.
